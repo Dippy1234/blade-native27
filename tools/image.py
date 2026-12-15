@@ -1,0 +1,58 @@
+"""Fresh, disposable regular files only. No mounts, loop devices or installer."""
+from pathlib import Path
+import os,struct,subprocess,tempfile,json,hashlib
+from pe import verify
+from inspect_macho import require
+def run(*args,**kw):
+    return subprocess.run(args,check=True,**kw)
+def make():
+    os.umask(0o077)
+    out=Path(tempfile.mkdtemp(dir='build',prefix='diagnostic-'))
+    img=out/'disk.img'
+    esp=out/'esp.img'
+    loader=Path('build/EFI/BOOT/BOOTX64.EFI').read_bytes()
+    verify(loader)
+    with img.open('xb') as f:f.truncate(512<<20)
+    with esp.open('xb') as f:f.truncate(64<<20)
+    layout="""label: gpt
+start=2048,size=131072,type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B,name=Diagnostic
+start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
+"""
+    run('sfdisk','--no-reread','--no-tell-kernel',img,input=layout,text=True)
+    run('sfdisk','--verify',img)
+    parts=json.loads(subprocess.check_output(['sfdisk','--json',img]))['partitiontable']['partitions']
+    require([(p['start'],p['type'].upper()) for p in parts]==[(2048,'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'),(133120,'7C3457EF-0000-11AA-AA11-00306543ECAC')])
+    run('mkfs.fat','-F','32','-s','1','-h','2048','-n','BLADE27',esp)
+    data=bytearray(esp.read_bytes())
+    reserved=struct.unpack_from('<H',data,14)[0]
+    fat=struct.unpack_from('<I',data,36)[0]
+    require(data[13]==1 and data[16]==2 and data[44:48]==b'\2\0\0\0')
+    def offset(c):return (reserved+2*fat+c-2)*512
+    def entry(c,i,name,target,size=0):
+        require(len(name)==11)
+        struct.pack_into('<11sB14xHI',data,offset(c)+32*i,name,32 if size else 16,target,size)
+    count=(len(loader)+511)//512
+    require(count<64000 and offset(5+count)<=len(data))
+    for c in range(3,5+count):
+        for copy in range(2):
+            struct.pack_into('<I',data,(reserved+copy*fat)*512+4*c,c+1 if 5<=c<4+count else 0xfffffff)
+    entry(2,1,b'EFI        ',3)
+    for c in [3,4]:
+        entry(c,0,b'.          ',c)
+        entry(c,1,b'..         ',0 if c==3 else 3)
+    entry(3,2,b'BOOT       ',4)
+    entry(4,2,b'BOOTX64 EFI',5,len(loader))
+    data[offset(5):offset(5)+len(loader)]=loader
+    for sec in (1,7):
+        struct.pack_into('<II',data,512*sec+488,(len(data)-offset(5+count))//512,5+count)
+    esp.write_bytes(data)
+    run('fsck.fat','-vn',esp)
+    with img.open('r+b') as f:
+        f.seek(2048*512)
+        f.write(data)
+        f.seek(2048*512)
+        require(f.read(len(data))==data)
+        f.seek(133120*512)
+        require(f.read(4096)==bytes(4096))
+    print(img,hashlib.sha256(loader).hexdigest(),'NO APFS / NO ROOT')
+if __name__=='__main__':make()

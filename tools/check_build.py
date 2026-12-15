@@ -8,9 +8,9 @@ def run(*args):
     return sp.check_output(args,text=True)
 rev=run('git','-C',src,'rev-parse','HEAD').strip()
 print(rev,run('clang','--version'))
-if rev!='ac9718fb1af618d5ce8678d0dc6e8a58f252216f':
+if rev!='b51c3e042d71e1e6a72de1fd4681f5f9d8a8dc86':
     sys.exit('Review new revision first')
-(out/'changes.patch').write_text(run('git','-C',src,'diff','HEAD'))
+(out/'changes.patch').write_text(run('git','-C',src,'diff','ac9718fb1af618d5ce8678d0dc6e8a58f252216f'))
 for t in 'make clang ld64.lld xcrun mig migcom dsymutil iig kmutil codesign'.split():
     print(t,shutil.which(t))
 for unit in ('bcopy','bzero','start'):

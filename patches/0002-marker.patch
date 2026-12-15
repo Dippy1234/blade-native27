@@ -1,0 +1,12 @@
+diff --git a/osfmk/i386/i386_init.c b/osfmk/i386/i386_init.c
+index d66e3f8..39e5c33 100644
+--- a/osfmk/i386/i386_init.c
++++ b/osfmk/i386/i386_init.c
+@@ -852,6 +852,7 @@ i386_init(void)
+ 	rtclock_early_init();   /* mach_absolute_time() now functional */
+ 
+ 	kernel_debug_string_early("i386_init");
++	kernel_debug_string_early("Blade Native 27 XNU i386_init");
+ 	pstate_trace();
+ 
+ #if CONFIG_MCA

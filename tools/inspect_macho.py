@@ -4,12 +4,27 @@ def require(ok):
     if not ok:
         raise ValueError("invalid bounds or structure")
 
-def parse(read,size,thin=False):
+def parse(read,size,thin=False,origin=0):
     def get(p,n):
         require(0<=p<=size and 0<=n<=min(size-p,1048576))
         data=read(p,n)
         require(len(data)==n)
         return data
+    if not thin and size>=32 and get(size-32,8)==b'XNU86KC\0':
+        image,side,flags=struct.unpack('<QQQ',get(size-24,24))
+        require(not flags and image+side+32==size and side>=56 and get(image,8)==b'XNU86KCS')
+        base,length,header,_,_,count=struct.unpack('<6Q',get(image+8,48))
+        require(image==length and side==56+4*count and base<=header<base+image)
+        def member(off):
+            require(0<=off<image)
+            return parse(lambda p,n:read(off+p,n),image-off,True,off)
+        kc=member(header-base)
+        require(kc['filetype']==12 and 0<len(kc.get('entries',[]))<=4096)
+        members=[]
+        for name,off in kc['entries']:
+            obj=member(off)
+            members.append(dict(name=name,offset=off,**{k:obj[k] for k in ('arch','cpu','subtype','filetype','uuid') if k in obj}))
+        return dict(kc,format='hosted XNU86KC',members=members)
     m=get(0,4)
     if not thin and m==b'\x7fELF':
         return dict(format='ELF')
@@ -69,13 +84,17 @@ def parse(read,size,thin=False):
             value=name.split(b'\0')[0].decode(errors='replace')
             if k==24:
                 addr,=unpack(pos+16,'Q')
-                require(addr<size)
+                require(addr<size+origin)
                 value=[value,addr]
             result.setdefault(key,[]).append(value)
+        if cmd==5 and cpu==0x1000007:
+            require(n>=184 and unpack(pos+8,'II')==(4,42))
+            result['rip']=unpack(pos+144,'Q')[0]
         if cmd==25:
             require(n>=72)
             va,vs,p,s,_,prot,ns=unpack(pos+24,'4Q3I')
-            require(72+80*ns<=n and p+s<=size and va+vs<=2**64)
+            require(72+80*ns<=n and p+s<=size+origin and va+vs<=2**64)
+            result.setdefault('names',[]).append(get(pos+8,16).rstrip(b'\0').decode(errors='replace'))
             result.setdefault('segments',[]).append([va,vs,p,s,prot])
         pos+=n
     require(pos==end)
