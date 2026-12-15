@@ -35,3 +35,12 @@ The following exact commands select skipped test records from the project root. 
 
 ## USB installation request, 15 December 2026
 Owner permits erasing the 64 GB installer stick and 512 GB external destination for installation. No reboot permission. This updates earlier permission notes. Both devices mounted and stable links unavailable. See private/usb-review.json. Flash Drive FIT 64160400896 bytes has Fedora Live and FAT. 400_MTFDKBK5 512110190592 bytes has FAT, ext4 and mounted Fedora Btrfs. No verified backups or recovery plan. No usable installer, linked native kernel or APFS root. No formatting, unmount or media writes. Recheck with python3 tools/target.py and rerun the compiler prerequisite check above before media preparation.
+
+## Latest checkpoint · 15 December 2026 · supersedes earlier build counts
+Native source b51c3e042d71e1e6a72de1fd4681f5f9d8a8dc86. Experimental evidence described in docs/sources.md. Run these from the project root.
+
+1. nice -n 15 python3 tools/entry_probe.py produced 80/80 Intel objects and build/entry/intel.a. See build/intel-5.log. python3 tools/verify_types.py checks the three narrowly scoped allocator records.
+2. nice -n 15 python3 tools/core_probe.py compiled 10/18 additional units. Expected nonzero exit on this host. See build/core-2.log and build/core/*.log. Failures in kalloc, task, processor, thread, kern_exec, vfs_subr, IOStartIOKit and IOService. First prerequisite check is clang -target x86_64-apple-macos26 -fsyntax-only tools/compiler.c. All three Apple type builtins unavailable here. See build/compiler-current.log. A compatible compiler and SDK, native config generation and the remaining kernel sources must build before final link.
+3. bash link-probe.sh produced build/partial.o with 848 unresolved symbols including _vfs_mountroot and _IOKitBSDInit. See build/link.log and build/partial.unresolved. This is a relocatable object only. No kernel transfer or installation.
+4. nice -n 15 python3 tools/runtime.py verified all 963 manifest triples. See private/runtime.json. python3 tools/drivers.py > private/drivers.json checks separate driver graphs. The 25G342 results are controls only.
+5. bash test.sh after those probes gives 31 passed, 0 failed, 5 physical skips. The eight compile failures are separate. Hardware selectors and reasons above still apply. EFI readback unchanged. Neither physical device node nor stable links visible here. No formatting, media writes, unmounts or reboot.

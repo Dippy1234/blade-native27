@@ -1,0 +1,44 @@
+"""Test native startup and userspace entry dependencies. Never replay hosted commands."""
+from pathlib import Path
+import subprocess as sp,json,re,hashlib
+from inspect_macho import require
+src=Path('src/xnu').resolve()
+out=Path('build/core')
+out.mkdir(exist_ok=True)
+base=Path.home()/'w/dvm/out/x12377'
+root=base/'build/xnu/x86-obj'
+config=root/'DEVELOPMENT_X86_64'
+db=json.loads((config/'compile_commands.json').read_text())
+prefix=str(Path.home()/'w/dvm/out/k27/xnu')+'/'
+units='''osfmk/kern/startup.c osfmk/kern/sched_prim.c osfmk/kern/kalloc.c osfmk/kern/task.c osfmk/kern/processor.c osfmk/kern/thread.c osfmk/kern/bootprofile.c osfmk/vm/vm_init.c bsd/kern/bsd_init.c bsd/kern/kern_exec.c bsd/kern/ubc_subr.c bsd/vfs/vfs_subr.c iokit/Kernel/IOStartIOKit.cpp iokit/Kernel/IOService.cpp pexpert/i386/pe_init.c pexpert/i386/pe_bootargs.c pexpert/i386/pe_kprintf.c pexpert/i386/pe_interrupt.c'''.split()
+failed=[]
+for u in units:
+    unit=Path(u)
+    name=unit.parts[0]
+    records=[d for d in db if d['file']==prefix+u]
+    if not records:
+        print(u,'no config')
+        failed.append(u)
+        continue
+    a=records[0]['arguments']
+    defs=[a[i+1] for i,v in enumerate(a) if v=='-D' and not a[i+1].startswith(('XNULINUX','XNU_NATIVE_CS','GUNYAH','FKI'))]
+    require(all(re.fullmatch(r'[A-Za-z_0-9=. ()*/]+',x) for x in defs))
+    cfg=config/name/'DEVELOPMENT'
+    groups='osfmk bsd libkern iokit pexpert libsa security san'.split()
+    inc=[cfg,src/name,src,src/'osfmk',Path('build/entry')]+[src/x for x in groups]+[src/'EXTERNAL_HEADERS',src/'osfmk/libsa',base/'kdk/System/Library/KernelSupport']+[root/'EXPORT_HDRS'/x for x in groups]
+    private=base/'kdk/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders'
+    inc.extend([base/'fakeroot-x86/usr/local/include/kernel',base/'fakeroot-x86/usr/local/include',private,private/'platform',Path(sp.check_output(['clang','-print-resource-dir'],text=True).strip())/'include'])
+    opts=['-std=gnu++20','-fno-rtti','-fno-exceptions'] if unit.suffix=='.cpp' else ['-std=gnu17']
+    if (cfg/'meta_features.h').exists():opts+=['-include','meta_features.h']
+    obj=out/(unit.stem+'.o')
+    args=['clang','-target','x86_64-apple-macos26','-nostdinc','-ffreestanding','-mkernel','-mno-red-zone','-msoft-float','-fblocks','-fno-common','-O2',*['-I'+str(i) for i in inc],*['-D'+x for x in defs],*opts,'-c',str(src/u),'-o',str(obj)]
+    obj.with_suffix('.json').write_text(json.dumps(args))
+    r=sp.run(args,text=True,capture_output=True)
+    obj.with_suffix('.log').write_text(r.stderr)
+    if r.returncode:
+        failed.append(u)
+        print(u,next((l.split('error:')[-1] for l in r.stderr.splitlines() if 'error:' in l),r.stderr[:140]))
+    else:
+        print(u,'OK',hashlib.sha256(obj.read_bytes()).hexdigest())
+print(len(units)-len(failed),'of',len(units))
+if failed:raise SystemExit(1)
