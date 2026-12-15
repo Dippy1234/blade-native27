@@ -1,0 +1,9 @@
+private/
+build/
+src/
+*.img
+*.log
+*.dylib
+*.kc
+*.efi
+__pycache__/

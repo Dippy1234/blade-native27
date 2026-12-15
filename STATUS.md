@@ -1,0 +1,5 @@
+# Blade Native 27
+Apple control ac9718fb1af618d5ce8678d0dc6e8a58f252216f throughout. No physical actions approved.
+
+## Inventory
+Blade confirmed. Internal NVMe and mounted USB excluded. See private/host-*.txt and private/26B131.jsonl. First compatibility blocker is stock ARM-only launchd. Recheck via bash scan.sh and python3 tools/cache.py.
