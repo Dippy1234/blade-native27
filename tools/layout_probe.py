@@ -15,7 +15,7 @@ def annotation(cursor):
             return {'blade_ptr':1,'blade_data':2,'blade_dual':3}[attr.spelling]
     return None
 
-def signature(t):
+def signature(t,*,nvram=False):
     size=t.get_size()
     require(0<size<=65536)
     bits=[0]*((size+7)//8)
@@ -31,11 +31,23 @@ def signature(t):
             decl=t.get_declaration()
             decl=decl.get_definition() or decl
             bases=list(t.get_bases()) if decl.kind in (C.CLASS_DECL,C.STRUCT_DECL) else []
+            if nvram and len(bases)==2 and decl.spelling in ('IONVRAMCHRPHandler','IONVRAMV3Handler'):
+                primary,mixin=bases
+                mt=mixin.type.get_canonical()
+                require(primary.type.spelling=='IODTNVRAMFormatHandler')
+                require(mt.spelling==f'IOTypedOperatorsMixin<{decl.spelling}>')
+                require(not mixin.is_virtual_base() and mixin.get_base_offsetof(decl)==0)
+                require(mt.get_size()==1 and not list(mt.get_fields()) and not list(mt.get_bases()))
+                bases=[primary]
             require(len(bases)<=1)
             if bases:
                 base=bases[0]
                 require(not base.is_virtual_base() and base.get_base_offsetof(decl)==0)
                 walk(base.type,offset)
+            elif nvram and decl.spelling=='IODTNVRAMFormatHandler':
+                require(offset==0 and t.get_size()==24 and [f.get_field_offsetof() for f in fields]==[64,96,128])
+                require(any(c.kind==C.CXX_METHOD and c.is_virtual_method() for c in decl.get_children()))
+                bits[0]|=1
             elif decl.spelling=='OSMetaClassBase':
                 require(t.get_size()==8 and not fields and offset%64==0)
                 bits[offset//64]|=1

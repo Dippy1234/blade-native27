@@ -15,7 +15,9 @@ def condition(name,size):
         return f'!__builtin_strcmp(type_name<T>(),"const char *blade::type_name() [T = {ty}]") && sizeof(T)=={size}'
     return f'!__builtin_strcmp(name,"{name}") && sizeof(T)=={size}'
 
-def compile_class(key):
+def compile_class(key,*,nvram=False):
+    require(not nvram or key=='iokit__Kernel__IONVRAM.cpp')
+    dest=Path('build/kernel-cpp') if nvram else out
     a=json.loads((base/(key+'.json')).read_text())
     require(a[0]=='clang' and a[-5]=='tools/typed_cpp.h' and a[-3].endswith('.cpp'))
     cdefs=Path('src/xnu/bsd/sys/cdefs.h').resolve()
@@ -50,7 +52,7 @@ def compile_class(key):
             if ty not in classes:continue
             if name=='T' or name.startswith('typeof('):name='@'+ty
             t,=classes[ty]
-            entry=(t.get_size(),signature(t))
+            entry=(t.get_size(),signature(t,nvram=nvram))
             require(layouts.setdefault(name,entry)==entry)
         if 'describe<OSTaggedSharedPtr<const OSMetaClassBase, OSCollection>>(&"ArrayPtrType"' in log:
             t,=classes['ArrayPtrType']
@@ -65,9 +67,10 @@ def compile_class(key):
         for name,(size,sig) in sorted(layouts.items()):
             mask=sum(1<<int(x) for x in set(sig))
             lines.append(f'    if ({condition(name,size)}) return {{{mask},"{sig}"}};')
-        h=out/(key+'.h')
+        h=dest/(key+'.h')
         h.write_text(template[template.index("namespace blade"):template.index('#define SITE')]+ '\n'.join(lines)+'\n'+template[template.index('    __builtin_trap();'):])
-        obj=out/(key+'.o')
+        obj=dest/(key+'.o')
+        if nvram and i==0:a[1:1]=['-fno-c++-static-destructors','-fapple-kext','-mllvm','-disable-atexit-based-global-dtor-lowering']
         a[-5]=str(h)
         a[-1]=str(obj)
         r=sp.run(a,capture_output=True,text=True)

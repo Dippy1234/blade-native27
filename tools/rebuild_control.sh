@@ -11,4 +11,5 @@ for stage in classes source flat native; do
     python3 tools/map_imports.py "--$stage"
 done
 python3 tools/driverkit_inputs.py
+bash tools/build_abi.sh
 bash test.sh

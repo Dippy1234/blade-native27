@@ -9,6 +9,7 @@ group.add_argument('--classes',dest='prefix',action='store_const',const='class-'
 group.add_argument('--source',dest='prefix',action='store_const',const='source-')
 group.add_argument('--flat',dest='prefix',action='store_const',const='flat-')
 group.add_argument('--native',dest='prefix',action='store_const',const='native-')
+group.add_argument('--abi',dest='prefix',action='store_const',const='abi-')
 prefix=parser.parse_args().prefix or ''
 target=prefix+'control' if prefix else 'control-only'
 s=set(Path(f'build/{target}.unresolved').read_text().split())
