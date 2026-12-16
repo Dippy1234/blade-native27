@@ -131,8 +131,28 @@ class Handoff(unittest.TestCase):
         with self.assertRaises(ValueError):self.check()
 
 class Physical(unittest.TestCase):
-    @unittest.skip('No approved media or maintenance window')
-    def test_uefi(self):pass
+    def test_uefi(self):
+        # Historical evidence reviewed 2026-12-16. This does not initiate a boot.
+        import hashlib,json
+        from install_survey import PARTUUID
+        photos={
+            '20261216_214249.jpg':'b780ac6823aa21cc8c85b0b838fc88bdcdf1e7c571b280812a13bf3bf08fd653',
+            '20261216_214252.jpg':'aea5c120f0134a0e2f4f97c1e3db14ea35f23dc31569d6751caf33eb92df0015',
+        }
+        digest='2ebad33adaa501b0c6df4e6ece27eebe5bbcf2958b020c5bf5a0720d01190eb0'
+        receipt=pathlib.Path('private/efi-backups/BLADEEFI-2h18agtd/verified.json')
+        loader=pathlib.Path('private/confirmed-surveys')/digest/'BOOTX64.EFI'
+        files={pathlib.Path.home()/'Downloads'/name:value for name,value in photos.items()}
+        files[loader]=digest
+        if not all(p.is_file() for p in [receipt,*files]):
+            self.skipTest('Private 16 December F12 evidence unavailable')
+        for path,expected in files.items():
+            with path.open('rb') as f:
+                self.assertEqual(hashlib.file_digest(f,'sha256').hexdigest(),expected)
+        record=json.loads(receipt.read_text())
+        self.assertEqual((record['sha256'],record['size']),(digest,8192))
+        # GPT partition 1 transcribed from the second photo.
+        self.assertEqual(PARTUUID,'3dcbf6d9-fd02-45c8-9f52-99fc6b4a60b4')
     @unittest.skip('Research kernel linked, no physical XNU entry trace')
     def test_xnu(self):pass
     @unittest.skip('No post-handoff IOKit ancestry or external marker read')

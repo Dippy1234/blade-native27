@@ -33,7 +33,11 @@ static void banner(Gop *g){
 static void visible_wait(System *st,Gop *g){
  U (*stall)(U)=st->boot->slot[28];
  SurveyInput *input=st->in;
+#ifdef BLADE_PREFLIGHT
+ puts16(L"\r\nBLADE 27 - Preflight complete. XNU not started. Esc to return.\r\n");
+#else
  puts16(L"\r\nBLADE 27 - EFI diagnostic loaded. Esc to return.\r\n");
+#endif
  if(!stall)return;
  banner(g);
  for(D tick=0;tick<300;tick++){
