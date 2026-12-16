@@ -10,6 +10,10 @@ class Vstart(unittest.TestCase):
 
     def test_isolated_build(self):
         subprocess.run([sys.executable,'tools/vstart.py'],check=True)
+        from initial_tables import check
+        report=check()
+        self.assertEqual(report['end']-report['start'],506*4096)
+        self.assertFalse(report['cr3_loaded'])
 
     def test_high_framebuffer(self):
         subprocess.run(['clang','-Wall','-Werror','-O2','tests/window.c',

@@ -15,7 +15,7 @@ research=b/'iig-research'
 def run(*args):
     sp.run(args,check=True)
 
-def kernel(out,idt,platform):
+def kernel(out,idt,platform,tables):
     out.mkdir(exist_ok=True)
     src=Path('src/xnu/osfmk/i386/i386_init.c')
     orig=src.read_text()
@@ -36,6 +36,16 @@ def kernel(out,idt,platform):
         require(orig.count(before)==1)
         headers='#include <pexpert/device_tree.h>\n#include "verify_tree.h"\n'
         modified=orig.replace(before,headers+before).replace(needle,Path('entry/platform.inc').read_text())
+    if tables:
+        # Stop before randomization and the privileged CR3 switch.
+        check='        blade_checkpoint((const boot_args *)boot_args_start, (uint64_t)physfree);'
+        require(modified.count(check)==1)
+        modified=modified.replace(check,Path('entry/tables.inc').read_text().rstrip())
+        stop='\tpostcode(VSTART_PHYSMAP_INIT);'
+        require(modified.count(stop)==1)
+        modified=modified.replace(stop,'\treturn; /* diagnostic only */\n'+stop)
+        modified=modified.replace('#include "verify_tree.h"','#include "verify_tree.h"\n#include "initial_tables.h"')
+    table_flags=['-DBLADE_TABLES','-mno-sse','-mno-sse2','-mno-mmx'] if tables else []
     local=out/src.name
     local.write_text(modified)
     (out/'checkpoint.patch').write_text(''.join(difflib.unified_diff(
@@ -43,14 +53,14 @@ def kernel(out,idt,platform):
     opts=json.loads((b/'entry/flags.json').read_text())
     require(opts[:3]==['clang','-target','x86_64-apple-macos26'])
     obj=out/'i386_init.o'
-    run(*opts,'-include','meta_features.h','-std=gnu17','-I'+str(src.parent),
+    run(*opts,*table_flags,'-include','meta_features.h','-std=gnu17','-I'+str(src.parent),
         '-Ientry','-fno-stack-protector','-c',local,'-o',obj)
     archive=out/'intel.a'
     shutil.copyfile(b/'blade-cpu/intel.a',archive)
     run('llvm-ar','rcsD',archive,obj)
     require(sp.check_output(['llvm-ar','p',archive,obj.name])==obj.read_bytes())
     marker=out/'marker.o'
-    run(*opts[:3],*(['-DBLADE_PLATFORM'] if platform else []),*(['-DBLADE_IDT'] if idt else []),'-fno-stack-protector','-ffreestanding','-mno-red-zone','-mno-sse',
+    run(*opts[:3],*table_flags,*(['-DBLADE_PLATFORM'] if platform else []),*(['-DBLADE_IDT'] if idt else []),'-fno-stack-protector','-ffreestanding','-mno-red-zone','-mno-sse',
         '-mno-sse2','-mno-mmx','-mkernel','-O2','-Isrc/xnu/pexpert','-c','entry/marker.c','-o',marker)
     sym=research/'symbolsets'
     path=out/'kernel'
@@ -71,10 +81,11 @@ def kernel(out,idt,platform):
     (out/'kernel.json').write_text(json.dumps(dict(meta=meta,layout=layout,bootstrap=report),indent=2))
     return layout['entry'],image
 
-def build(idt=False,platform=False):
+def build(idt=False,platform=False,tables=False):
+    platform=platform or tables
     idt=idt or platform
-    out=b/('platform-entry' if platform else 'idt' if idt else 'vstart')
-    entry,image=kernel(out,idt,platform)
+    out=b/('tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
+    entry,image=kernel(out,idt,platform,tables)
     def instructions(symbol):
         result=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+symbol,
                                 out/'kernel'],text=True)
@@ -95,17 +106,28 @@ def build(idt=False,platform=False):
         if jump[1]=='jne':
             require(early.count(label)==1)
             early=early[:early.index('jne')]+early[early.index(label):]
-        else:require(label not in early and label in start)
+        elif label in early:
+            # Clang placed the non-returning AP block between BSP blocks.
+            before,ap=early.split(label)
+            slave,after=ap.split('<_x86_init_wrapper>\n')
+            require('<_lapic_init_slave>' in slave and '%cr3' in slave)
+            require('0x'+after.split(':',1)[0] in before)
+            early=before+after
+        else:require(label in start)
         require(early.index('<_fix_desc64>')<early.index('lidt')<early.index('wrmsr')
                 <early.index('<_physfree>') and early.count('callq')>=2)
         if platform:
             require(early.index('<_PE_init_platform>')<early.index('<_SecureDTLookupEntry>')<
                     early.index('<_SecureDTGetProperty>'))
             require('<_pal_serial_init>' not in early and '<_Idle_PTs_init>' not in early)
+            if tables:
+                require(early.count('<_bzero>')==4)
+                require('<_IdlePML4>' in early and '<_early_random>' not in early and '%cr3' not in early)
             paths=['PE_init_platform','pe_init_debug','pe_identify_machine','PE_parse_boot_argn',
                    'PE_parse_boot_argn_internal','PE_boot_args','PE_i_can_has_debugger','csr_check',
                    'SecureDTInit','SecureDTLookupEntry','SecureDTGetProperty','SecureDTGetPropertyInternal',
                    'skipProperties','skipTree','strlcpy','strncmp','strcmp','strlen','ml_static_ptovirt','memcpy']
+            if tables:paths.append('bzero')
             platform_dis=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+','.join(
                 '_'+s for s in paths),out/'kernel'],text=True)
             require(all('<_'+s+'>:' in platform_dis for s in paths))
@@ -136,10 +158,10 @@ def build(idt=False,platform=False):
     stub=raw[p:p+n]
     validate(stub)
     run(*cc,f'-DPAYLOAD_PATH="{out}/payload.bin"','entry/embed.S','-o',out/'embed.obj')
-    run(*cc,*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
+    run(*cc,*(['-DBLADE_TABLES'] if tables else []),*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
         '-Wall','-Wextra','-Werror','entry/loader.c','-o',out/'loader.obj')
-    target=out/('PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
+    target=out/('TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
     run('lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application',
         '/entry:efi_main','/base:0x10000000','/out:'+str(target),out/'loader.obj',out/'transition.obj',out/'embed.obj')
     data=target.read_bytes()
@@ -154,3 +176,4 @@ if __name__=='__main__':
     build()
     build(idt=True)
     build(platform=True)
+    build(tables=True)

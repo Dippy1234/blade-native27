@@ -12,7 +12,12 @@
 #else
 #define TREE_BYTES 0
 #endif
-enum { START=0x100000, MAP_BYTES=256*1024, EXTRA=8192+4096+MAP_BYTES+TREE_BYTES };
+#ifdef BLADE_TABLES
+#define TABLE_BYTES (506*4096)
+#else
+#define TABLE_BYTES 0
+#endif
+enum { START=0x100000, MAP_BYTES=256*1024, EXTRA=8192+4096+MAP_BYTES+TREE_BYTES+TABLE_BYTES };
 #define INVALID_KEY 0x8000000000000002ULL
 _Static_assert(sizeof(boot_args)==4096,"Intel boot_args");
 _Static_assert(PAYLOAD_BYTES>=0x100000 && PAYLOAD_BYTES%4096==0 && START+PAYLOAD_BYTES+EXTRA<0xffffffff,"low pages");
@@ -46,7 +51,7 @@ static int video(Mode *m,boot_args *a){
     a->Revision=kBootArgsRevision1;
     a->Version=kBootArgsVersion;
     a->kaddr=0x200000;
-    a->ksize=START+PAYLOAD_BYTES+EXTRA-a->kaddr;
+    a->ksize=START+PAYLOAD_BYTES+EXTRA-TABLE_BYTES-a->kaddr;
     a->efiMode=kBootArgsEfiMode64;
     a->Video.v_display=GRAPHICS_MODE;
     a->Video.v_baseAddr=m->base;
@@ -132,7 +137,7 @@ U efi_main(void *image,System *st){
     for(;;)__asm__ volatile("cli; hlt");
 cancel:
 #ifdef BLADE_PLATFORM
-    if(address==START)wipe_seed_page((B*)(address+PAYLOAD_BYTES+EXTRA-TREE_BYTES));
+    if(address==START)wipe_seed_page((B*)(address+PAYLOAD_BYTES+EXTRA-TREE_BYTES-TABLE_BYTES));
 #endif
     release(address,count);
     return reject(st,reason);

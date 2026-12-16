@@ -41,7 +41,7 @@ static _Alignas(4096) B ram[4096+256*1024+4096];
 static _Alignas(4096) B image[PAYLOAD_BYTES+EXTRA];
 static int maps,exits;
 static U getmap(U *n,B *dest,U *key,U *stride,D *version){
-    assert(maps==exits && *n==MAP_BYTES && dest==image+sizeof(image)-4096-MAP_BYTES);
+    assert(maps==exits && *n==MAP_BYTES && dest==image+sizeof(image)-TABLE_BYTES-4096-MAP_BYTES);
     memset(dest,0,*n);
     U desc[5]={2,START,0,sizeof(image)/4096,0};
     memcpy(dest,desc,sizeof(desc));
@@ -56,6 +56,7 @@ static U finish(void *handle,U key){
     assert(a->MemoryMap==START+PAYLOAD_BYTES+12288);
     assert(a->deviceTreeP==a->MemoryMap+MAP_BYTES);
     assert(a->deviceTreeP+4096==a->kaddr+a->ksize);
+    assert(a->kaddr+a->ksize+TABLE_BYTES==START+sizeof(image));
     SecureDTInit(image+(a->deviceTreeP-START),a->deviceTreeLength);
     assert(blade_tree_ok());
     return exits==1?INVALID_KEY:0;

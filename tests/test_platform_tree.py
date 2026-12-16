@@ -11,6 +11,7 @@ class PlatformTree(unittest.TestCase):
             path=Path('src/xnu/pexpert')/src
             (out/path.name).write_text(''.join(line for line in path.read_text().splitlines(True)
                                                 if not line.startswith('#include ')))
-        subprocess.run(['clang','-fshort-wchar','-O2','-Wall','-Werror','-I'+str(out),'-Isrc/xnu/pexpert',
+        for opts in ([],['-DBLADE_TABLES']):
+            subprocess.run(['clang',*opts,'-fshort-wchar','-O2','-Wall','-Werror','-I'+str(out),'-Isrc/xnu/pexpert',
                         'tests/platform.c','-o',out/'mock'],check=True)
-        subprocess.run([out/'mock'],check=True)
+            subprocess.run([out/'mock'],check=True)
