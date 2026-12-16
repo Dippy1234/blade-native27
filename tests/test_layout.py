@@ -67,6 +67,42 @@ class Layout(unittest.TestCase):
         self.assertLess(len(after),len(before))
         self.assertEqual(before-after,set((root/'class-control.resolved').read_text().splitlines()))
         self.assertEqual(after-before,set((root/'class-control.new').read_text().splitlines()))
+    def test_single_pass_link(self):
+        from pathlib import Path
+        import subprocess as sp
+        from inspect_macho import inspect
+        root=Path('build')
+        previous=set((root/'source-control.unresolved').read_text().splitlines())
+        for name in ('flat-control','native-control'):
+            obj=root/(name+'.o')
+            meta=inspect(str(obj))
+            self.assertEqual((meta['arch'],meta['filetype']),('x86_64',1))
+            missing=set(sp.check_output(['llvm-nm','-u','-j',obj],text=True).splitlines())
+            self.assertEqual(missing,set(obj.with_suffix('.unresolved').read_text().splitlines()))
+            self.assertEqual(previous-missing,set(obj.with_suffix('.resolved').read_text().splitlines()))
+            self.assertFalse(missing-previous)
+            self.assertNotIn('_ipc_port_copy_send_any_locked',missing)
+            members=obj.with_suffix('.members').read_text().splitlines()
+            self.assertEqual(len(members),len(set(members)))
+            self.assertIn(str((root/'rootprobe/IOKitBSDInit.o').resolve()),members)
+            previous=missing
+        self.assertFalse({'_kextd_ping','_cpc_cycles','_kpc_get_classes','_version','_last_kernel_symbol'} & previous)
+    def test_driverkit_sources(self):
+        from driverkit_inputs import inventory
+        import json
+        from pathlib import Path
+        inputs=inventory()
+        self.assertEqual(len(inputs),18)
+        self.assertIn('OSObject.iig',inputs['IOService.iig']['includes'])
+        self.assertEqual(inputs,json.loads(Path('build/driverkit-inputs.json').read_text()))
+        self.assertTrue(inputs['IOService.iig']['imports'])
+    def test_template_layouts(self):
+        from pathlib import Path
+        import json
+        report=json.loads(Path('build/classes.json').read_text())
+        self.assertEqual(report['libkern__c++__OSArray.cpp']['layouts']['ArrayPtrType'],[8,'1'])
+        self.assertEqual(report['iokit__Kernel__IOMemoryDescriptor.cpp']['layouts']['@SerData'],[16,'22'])
+        self.assertEqual(report['iokit__Kernel__IOMemoryDescriptor.cpp']['state'],'different')
     def test_expanded_link(self):
         import subprocess as sp
         from inspect_macho import inspect

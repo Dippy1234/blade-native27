@@ -5,6 +5,16 @@ base=Path('build/platform')
 out=Path('build/classes')
 out.mkdir(exist_ok=True)
 template=Path('tools/typed_cpp.h').read_text()
+template=template.replace('namespace blade {',"""namespace blade {
+template<class T> constexpr const char *type_name() {return __PRETTY_FUNCTION__;}
+""")
+def condition(name,size):
+    if name.startswith('@'):
+        ty=name[1:]
+        require(re.fullmatch(r'[\w:]+|\(unnamed struct at [/\w.+-]+:\d+:\d+\)',ty))
+        return f'!__builtin_strcmp(type_name<T>(),"const char *blade::type_name() [T = {ty}]") && sizeof(T)=={size}'
+    return f'!__builtin_strcmp(name,"{name}") && sizeof(T)=={size}'
+
 def compile_class(key):
     a=json.loads((base/(key+'.json')).read_text())
     require(a[0]=='clang' and a[-5]=='tools/typed_cpp.h' and a[-3].endswith('.cpp'))
@@ -23,22 +33,38 @@ def compile_class(key):
             if d.kind in (C.CLASS_DECL,C.STRUCT_DECL) and d.is_definition():
                 classes.setdefault(d.type.spelling,[]).append(d.type)
                 visit(d)
+            elif key.endswith('__OSArray.cpp') and d.kind==C.TYPEDEF_DECL and d.spelling=='ArrayPtrType' and cur.spelling=='OSArray':
+                classes.setdefault('ArrayPtrType',[]).append(d.underlying_typedef_type)
             elif d.kind in (C.NAMESPACE,C.LINKAGE_SPEC):visit(d)
+            elif d.kind in (C.CXX_METHOD,C.FUNCTION_DECL) and d.is_definition() and d.location.file and d.location.file.name==a[-3]:
+                for local in d.walk_preorder():
+                    if local.kind in (C.STRUCT_DECL,C.CLASS_DECL) and local.is_definition() and local.spelling:
+                        types=classes.setdefault(local.spelling,[])
+                        if local.type not in types:types.append(local.type)
     visit(unit.cursor)
     log=(base/(key+'.log')).read_text()
     layouts={}
     for i in range(8):
         prev=len(layouts)
-        for ty,name in re.findall(r'describe<([\w:]+)>\(&"((?:struct )?[\w:]+)"',log):
-            if ty not in classes or name=='T':continue
+        for ty,name in re.findall(r'describe<([\w:]+)>\(&"((?:struct )?[\w:]+|typeof\(accountingList\[0\]\))"',log):
+            if ty not in classes:continue
+            if name=='T' or name.startswith('typeof('):name='@'+ty
             t,=classes[ty]
             entry=(t.get_size(),signature(t))
             require(layouts.setdefault(name,entry)==entry)
+        if 'describe<OSTaggedSharedPtr<const OSMetaClassBase, OSCollection>>(&"ArrayPtrType"' in log:
+            t,=classes['ArrayPtrType']
+            require(t.get_size()==8 and signature(t)=='1')
+            layouts['ArrayPtrType']=(8,'1')
+        for ty in re.findall(r'describe<(\(unnamed struct at [^>]+\))>\(&"T"',log):
+            if ty in classes:
+                t,=classes[ty]
+                layouts['@'+ty]=(t.get_size(),signature(t))
         if len(layouts)==prev:break
-        lines=[]
+        lines=['    if constexpr (__is_same(T,unsigned char[16])) return {4,"22"};']
         for name,(size,sig) in sorted(layouts.items()):
             mask=sum(1<<int(x) for x in set(sig))
-            lines.append(f'    if (!__builtin_strcmp(name,"{name}") && sizeof(T)=={size}) return {{{mask},"{sig}"}};')
+            lines.append(f'    if ({condition(name,size)}) return {{{mask},"{sig}"}};')
         h=out/(key+'.h')
         h.write_text(template[template.index("namespace blade"):template.index('#define SITE')]+ '\n'.join(lines)+'\n'+template[template.index('    __builtin_trap();'):])
         obj=out/(key+'.o')
