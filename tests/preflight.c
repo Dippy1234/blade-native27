@@ -2,30 +2,7 @@
 #include <string.h>
 #define BLADE_PREFLIGHT
 #include "../efi/main.c"
-static B buf[1024];
-static U pos;
-static int closes,missing,short_read;
-static U seek(File*f,U n){(void)f;pos=n==~(U)0?sizeof(buf):n;return pos>sizeof(buf);}
-static U tell(File*f,U*n){(void)f;*n=pos;return 0;}
-static U readbuf(File*f,U*n,void*p){
- (void)f;assert(*n<=sizeof(buf)-pos);if(short_read)*n-=1;
- memcpy(p,buf+pos,*n);pos+=*n;return 0;
-}
-static U closefile(File*f){assert(f);closes++;return 0;}
-static File file={.close=closefile,.seek=seek,.getpos=tell,.read=readbuf};
-static U openfile(File*f,File**out,const W*name,U mode,U attr){
- assert(f&&mode==1&&!attr&&!memcmp(name,L"\\EFI\\BLADE27\\BootKC.kc",sizeof(L"\\EFI\\BLADE27\\BootKC.kc")));
- *out=&file;return missing;
-}
-static File root={.close=closefile,.open=openfile};
-static U openroot(Filesystem*v,File**o){assert(v);*o=&root;return 0;}
-static Filesystem fs={.root=openroot};
-static Loaded image={.device=&fs};
-static U handle(void*h,Guid*g,void**out){
- if(g->a==0x5b1b31a1){assert(h==&image);*out=&image;}
- else {assert(h==&fs&&g->a==0x964e5b22);*out=&fs;}
- return 0;
-}
+#include "mock_files.h"
 static void put(D off,D val){memcpy(buf+off,&val,4);}
 int main(void){
  Services s={.slot={[16]=handle}};

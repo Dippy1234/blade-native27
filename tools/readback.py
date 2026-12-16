@@ -3,7 +3,7 @@ from inspect_macho import require
 from pe import verify
 import struct,sys,stat,os,hashlib
 from pathlib import Path
-def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI')):
+def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI'),payload=None):
     require(stat.S_ISREG(path.lstat().st_mode))
     with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
         length=os.fstat(f.fileno()).st_size
@@ -22,22 +22,30 @@ def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI')):
         def cluster(c):
             require(2<=c and start+(c-1)*512<=(last+1)*512)
             return read(start+(c-2)*512,512)
-        c=struct.unpack_from('<I',bpb,44)[0]
-        for name in (b'EFI        ',b'BOOT       ',b'BOOTX64 EFI'):
-            directory=cluster(c)
-            entry,=[directory[i:i+32] for i in range(0,512,32) if directory[i:i+11]==name]
-            c,n=struct.unpack_from('<HI',entry,26)
-        require(0<n<=1048576)
-        data=bytearray()
-        seen=set()
-        while len(data)<n:
-            require(c not in seen)
-            seen.add(c)
-            data.extend(cluster(c))
-            require(fat+4*c+4<=start)
-            c=struct.unpack('<I',read(fat+4*c,4))[0]&0xfffffff
-        require(c>=0xffffff8)
-        data=data[:n]
+        def extract(folder,name,limit):
+            c=struct.unpack_from('<I',bpb,44)[0]
+            for i,part in enumerate((b'EFI        ',folder,name)):
+                directory=cluster(c)
+                entry,=[directory[j:j+32] for j in range(0,512,32) if directory[j:j+11]==part]
+                require(bool(entry[11]&16)==(i<2))
+                c,n=struct.unpack_from('<HI',entry,26)
+                c|=struct.unpack_from('<H',entry,20)[0]<<16
+            require(0<n<=limit)
+            data=bytearray()
+            seen=set()
+            while len(data)<n:
+                require(c not in seen)
+                seen.add(c)
+                data.extend(cluster(c))
+                require(fat+4*c+4<=start)
+                c=struct.unpack('<I',read(fat+4*c,4))[0]&0xfffffff
+            require(c>=0xffffff8)
+            return data[:n]
+        if payload:
+            blob=extract(b'BLADE27    ',b'FLAT    BIN',64<<20)
+            require(blob==payload.read_bytes())
+            print('EFI/BLADE27/FLAT.BIN',hashlib.sha256(blob).hexdigest())
+        data=extract(b'BOOT       ',b'BOOTX64 EFI',1048576)
         verify(data)
         require(data==binary.read_bytes())
         print('EFI/BOOT/BOOTX64.EFI',hashlib.sha256(data).hexdigest())

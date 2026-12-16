@@ -5,25 +5,31 @@ from pe import verify
 from inspect_macho import require
 def run(*args,**kw):
     return subprocess.run(args,check=True,**kw)
-def make(usb=False):
+def make(usb=False,collection=False):
+    payload=None
+    if collection:
+        from collection_probe import OUT,checked_layout
+        run('bash','efi/preflight.sh','--collection')
+        payload=OUT/'zero-slide.bin'
+        require(checked_layout()['sha256']==hashlib.sha256(payload.read_bytes()).hexdigest())
     os.umask(0o077)
-    out=Path(tempfile.mkdtemp(dir='build',prefix='usb-' if usb else 'diagnostic-'))
+    out=Path(tempfile.mkdtemp(dir='build',prefix='collection-' if collection else 'usb-' if usb else 'diagnostic-'))
     img=out/'disk.img'
     esp=out/'esp.img'
-    binary=Path('build/preflight' if usb else 'build')/'EFI/BOOT/BOOTX64.EFI'
+    binary=Path('build/preflight-collection' if collection else 'build/preflight' if usb else 'build')/'EFI/BOOT/BOOTX64.EFI'
     loader=binary.read_bytes()
     verify(loader)
-    with img.open('xb') as f:f.truncate(64160400896 if usb else 512<<20)
+    with img.open('xb') as f:f.truncate(128<<20 if collection else 64160400896 if usb else 512<<20)
     with esp.open('xb') as f:f.truncate(64<<20)
     layout="""label: gpt
 start=2048,size=131072,type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B,name=Diagnostic
 start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
 """
-    if usb:layout=layout.split('start=133120')[0]
+    if usb or collection:layout=layout.split('start=133120')[0]
     run('sfdisk','--no-reread' ,'--no-tell-kernel',img,input=layout,text=True)
     run('sfdisk','--verify',img)
     parts=json.loads(subprocess.check_output(['sfdisk','--json',img]))['partitiontable']['partitions']
-    require([(p['start'],p['type'].upper()) for p in parts]==[(2048,'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'),(133120,'7C3457EF-0000-11AA-AA11-00306543ECAC')][:1 if usb else 2])
+    require([(p['start'],p['type'].upper()) for p in parts]==[(2048,'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'),(133120,'7C3457EF-0000-11AA-AA11-00306543ECAC')][:1 if usb or collection else 2])
     run('mkfs.fat','-F','32','-s','1','-h','2048','-n','BLADE27',esp)
     data=bytearray(esp.read_bytes())
     reserved=struct.unpack_from('<H',data,14)[0]
@@ -45,8 +51,23 @@ start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
     entry(3,2,b'BOOT       ',4)
     entry(4,2,b'BOOTX64 EFI',5,len(loader))
     data[offset(5):offset(5)+len(loader)]=loader
+    free=5+count
+    if payload:
+        folder=free
+        blob=payload.read_bytes()
+        free=folder+1+(len(blob)+511)//512
+        require(folder+1<65536 and offset(free)<=len(data))
+        entry(3,3,b'BLADE27    ',folder)
+        entry(folder,0,b'.          ',folder)
+        entry(folder,1,b'..         ',3)
+        entry(folder,2,b'FLAT    BIN',folder+1,len(blob))
+        for c in range(folder,free):
+            for copy in range(2):
+                struct.pack_into('<I',data,(reserved+copy*fat)*512+4*c,
+                                 0xfffffff if c in (folder,free-1) else c+1)
+        data[offset(folder+1):offset(folder+1)+len(blob)]=blob
     for sec in (1,7):
-        struct.pack_into('<II',data,512*sec+488,(len(data)-offset(5+count))//512,5+count)
+        struct.pack_into('<II',data,512*sec+488,(len(data)-offset(free))//512,free)
     esp.write_bytes(data)
     run('fsck.fat','-vn',esp)
     with img.open('r+b') as f:
@@ -58,9 +79,15 @@ start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
         require(f.read(4096)==bytes(4096))
     run('sfdisk','--verify',img)
     from readback import check
-    check(img,binary)
+    check(img,binary,payload)
     print(img,hashlib.sha256(loader).hexdigest(),'NO APFS / NO ROOT')
     return img
 if __name__=='__main__':
     import sys
-    make('--usb' in sys.argv)
+    import argparse
+    parser=argparse.ArgumentParser()
+    options=parser.add_mutually_exclusive_group()
+    options.add_argument('--usb',action='store_true')
+    options.add_argument('--collection',action='store_true')
+    args=parser.parse_args()
+    make(args.usb,args.collection)

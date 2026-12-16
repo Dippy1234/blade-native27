@@ -15,6 +15,11 @@ class Collection(unittest.TestCase):
         self.assertFalse(self.meta['transfer'])
         from transition import check
         self.assertFalse(check()["executed"])
+    def test_efi_snapshot(self):
+        subprocess.run(["bash","efi/preflight.sh","--collection"],check=True)
+        subprocess.run(["clang","-include","build/preflight-collection/range.h","-O2","-Wall","-Werror",
+                        "-fshort-wchar","tests/collection_efi.c","-o","build/mock-collection"],check=True)
+        subprocess.run(["build/mock-collection",OUT/"zero-slide.bin"],check=True)
     def test_wrong_slide(self):
         with self.assertRaises(ValueError):
             verify(self.raw,dict(self.meta,slide=4096),self.graph,self.entry)

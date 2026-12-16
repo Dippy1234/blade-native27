@@ -17,6 +17,9 @@ static int read_at(File *f,U off,void *p,U size){
  U n=size;
  return !f->seek(f,off)&&!f->read(f,&n,p)&&n==size;
 }
+#ifdef BLADE_SIZE
+#include "collection.h"
+#else
 #include "kernel_layout.h"
 static int fileset(File *f){
  U size=0;
@@ -53,6 +56,7 @@ static int fileset(File *f){
  }
  return pos==end&&kernel;
 }
+#endif
 static const W *preflight(Services *s,void *image){
  Guid loaded={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};
  Guid fs={0x964e5b22,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
@@ -61,9 +65,15 @@ static const W *preflight(Services *s,void *image){
  if(handle(image,&loaded,(void**)&li)||!li||!li->device||
     handle(li->device,&fs,(void**)&vol)||!vol||vol->root(vol,&root)||!root)
     return L"Boot filesystem unavailable";
+#ifdef BLADE_SIZE
+ const W *message=L"Research collection missing";
+ if(!root->open(root,&file,L"\\EFI\\BLADE27\\FLAT.BIN",1,0)&&file){
+   message=stage_collection(s,file,0x100000);
+#else
  const W *message=L"BootKC missing or unreadable";
  if(!root->open(root,&file,L"\\EFI\\BLADE27\\BootKC.kc",1,0)&&file){
    message=fileset(file)?L"Intel fileset headers found; trust unchecked":L"Rejected collection headers";
+#endif
    file->close(file);
  }
  root->close(root);
