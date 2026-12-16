@@ -30,6 +30,20 @@ start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
     run('sfdisk','--verify',img)
     parts=json.loads(subprocess.check_output(['sfdisk','--json',img]))['partitiontable']['partitions']
     require([(p['start'],p['type'].upper()) for p in parts]==[(2048,'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'),(133120,'7C3457EF-0000-11AA-AA11-00306543ECAC')][:1 if usb or collection else 2])
+    data=make_esp(esp,loader,payload)
+    with img.open('r+b') as f:
+        f.seek(2048*512)
+        f.write(data)
+        f.seek(2048*512)
+        require(f.read(len(data))==data)
+        f.seek(133120*512)
+        require(f.read(4096)==bytes(4096))
+    run('sfdisk','--verify',img)
+    from readback import check
+    check(img,binary,payload)
+    print(img,hashlib.sha256(loader).hexdigest(),'NO APFS / NO ROOT')
+    return img
+def make_esp(esp,loader,payload):
     run('mkfs.fat','-F','32','-s','1','-h','2048','-n','BLADE27',esp)
     data=bytearray(esp.read_bytes())
     reserved=struct.unpack_from('<H',data,14)[0]
@@ -70,18 +84,8 @@ start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
         struct.pack_into('<II',data,512*sec+488,(len(data)-offset(free))//512,free)
     esp.write_bytes(data)
     run('fsck.fat','-vn',esp)
-    with img.open('r+b') as f:
-        f.seek(2048*512)
-        f.write(data)
-        f.seek(2048*512)
-        require(f.read(len(data))==data)
-        f.seek(133120*512)
-        require(f.read(4096)==bytes(4096))
-    run('sfdisk','--verify',img)
-    from readback import check
-    check(img,binary,payload)
-    print(img,hashlib.sha256(loader).hexdigest(),'NO APFS / NO ROOT')
-    return img
+    return data
+
 if __name__=='__main__':
     import sys
     import argparse

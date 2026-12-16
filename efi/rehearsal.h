@@ -51,8 +51,13 @@ static const W *rehearse(Services *s,B *base){
  D any=0;
  for(D j=0;j<64;j++)any|=seed[j];
  Tree t={tree,0,4096};
+#ifdef BLADE_SYSTEM
+ const BladeIdentity root={ROOT_VOLUME,ROOT_PARTITION};
+ if(!any||!make_tree(&t,seed,64,&root,hz))goto done;
+#else
  if(!any||!node(&t,"/",2,2)||!prop(&t,"compatible","ACPI",5)||!node(&t,"chosen",2,1)||
     !prop(&t,"random-seed",seed,64)||!node(&t,"memory-map",1,0)||!clock_tree(&t,hz))goto done;
+#endif
  U (*getmap)(U*,B*,U*,U*,D*)=s->slot[4];
  U n=BLADE_MAP_CAP,key=0,stride=0; D version=0;
  status=L"Staged, memory map rejected";

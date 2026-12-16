@@ -57,6 +57,9 @@ static int fileset(File *f){
  return pos==end&&kernel;
 }
 #endif
+#ifdef BLADE_SYSTEM
+#include "system_probe.h"
+#endif
 static const W *preflight(Services *s,void *image){
  Guid loaded={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};
  Guid fs={0x964e5b22,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
@@ -68,6 +71,10 @@ static const W *preflight(Services *s,void *image){
 #ifdef BLADE_SIZE
  const W *message=L"Research collection missing";
  if(!root->open(root,&file,L"\\EFI\\BLADE27\\FLAT.BIN",1,0)&&file){
+#ifdef BLADE_SYSTEM
+   if(!system_sibling(s,li->device))message=L"USB APFS sibling rejected";
+   else
+#endif
    message=stage_collection(s,file,0x100000);
 #else
  const W *message=L"BootKC missing or unreadable";

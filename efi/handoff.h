@@ -28,7 +28,7 @@ static int node(Tree *t,const char *name,uint32_t props,uint32_t children){
 static int clock_tree(Tree *t,uint64_t hz){
  return hz==38400000&&node(t,"efi",1,1)&&node(t,"platform",2,0)&&prop(t,"ARTFrequency",&hz,sizeof(hz));
 }
-#ifndef BLADE_SIZE
+#if !defined(BLADE_SIZE) || defined(BLADE_SYSTEM)
 static int make_tree(Tree *t,const uint8_t *seed,uint32_t length,const BladeIdentity *id,uint64_t hz){
  if(!blade_identity_valid(id)||!seed||length!=64||t->n)return 0;
  uint8_t any=0;
