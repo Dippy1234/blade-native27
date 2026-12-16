@@ -41,7 +41,8 @@ int main(int argc,char **argv){
  path(apfs,2,ROOT_START,ROOT_SECTORS,partition_id);
  Services s={.slot={[16]=handle,[36]=list,[6]=release}};
  #define MATCH() system_sibling(&s,esp)
- assert(MATCH()&&reads==5);
+ const D blocks=sizeof(root_blocks)/sizeof(root_blocks[0]);
+ assert(MATCH()&&reads==blocks);
  _Alignas(8) B data[4096],seed[64]={1};
  Tree tree={data,0,sizeof(data)};
  BladeIdentity ids={ROOT_VOLUME,ROOT_PARTITION};
@@ -54,7 +55,7 @@ int main(int argc,char **argv){
  assert(len==37&&!memcmp(value,ROOT_VOLUME,37));
  assert(SecureDTGetProperty(chosen,"blade-partition-uuid",&value,&len)==kSuccess);
  assert(len==37&&!memcmp(value,ROOT_PARTITION,37));
- for(damage=1;damage<=5;damage++){reads=0;assert(!MATCH()&&reads==damage);}
+ for(damage=1;damage<=blocks;damage++){reads=0;assert(!MATCH()&&reads==damage);}
  reads=damage=0;
  duplicate=1;assert(!MATCH());duplicate=0;
  apfs[4]++;assert(!MATCH());apfs[4]--;

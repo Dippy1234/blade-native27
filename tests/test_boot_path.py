@@ -27,7 +27,9 @@ class BootPath(unittest.TestCase):
         actual=audit()
         self.assertEqual(actual,json.loads(Path('build/driver-symbols.json').read_text()))
         rows=actual['drivers']
-        self.assertEqual(len(rows),29)
+        self.assertEqual(len(rows),40)
+        self.assertIn('com.apple.kec.pthread',rows)
+        self.assertIn('com.apple.security.sandbox',rows)
         self.assertTrue(all(not (d['missing'] or d['outside_dependencies'] or d['weak_missing']) for d in rows.values()))
         self.assertEqual([k for k,v in rows.items() if v['stock_unavailable']],['com.apple.driver.AppleEFINVRAM'])
         self.assertEqual(rows['com.apple.driver.AppleEFINVRAM']['stock_unavailable'],
@@ -44,7 +46,7 @@ class BootPath(unittest.TestCase):
         result=report(device)
         self.assertEqual(len(result['criteria']),11)
         self.assertTrue(all(result['criteria'].values()))
-        self.assertEqual(result['versions'],dict(count=197,invalid=[],below_compatible=[]))
+        self.assertEqual(result['versions'],dict(count=271,invalid=[],below_compatible=[]))
         self.assertFalse(result['loaded'] or result['mounted'])
     def test_nonmatching_storage(self):
         from boot_providers import report

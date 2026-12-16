@@ -133,11 +133,11 @@ class Handoff(unittest.TestCase):
 class Physical(unittest.TestCase):
     @unittest.skip('No approved media or maintenance window')
     def test_uefi(self):pass
-    @unittest.skip('No linked native kernel or handoff')
+    @unittest.skip('Research kernel linked, no physical XNU entry trace')
     def test_xnu(self):pass
-    @unittest.skip('Mounted USB excluded, no native drivers or test volume')
+    @unittest.skip('No post-handoff IOKit ancestry or external marker read')
     def test_external(self):pass
-    @unittest.skip('No external APFS system or verified runtime')
+    @unittest.skip('Offline APFS group verified, no hardware PID 1 or desktop evidence')
     def test_desktop(self):pass
     @unittest.skip('No approved cold boot or isolation')
     def test_recovery(self):pass

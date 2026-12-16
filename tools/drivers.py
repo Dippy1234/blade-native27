@@ -6,7 +6,10 @@ from inspect_macho import inspect
 # Matched by IOKit service personalities, not necessarily linked by OSBundleLibraries.
 BOOT_PROVIDERS=('AppleACPIPlatform','AppleAPIC','AppleRTC','AppleHPET','AppleUSBXHCIPCI',
                 'AppleUSBHostCompositeDevice','IOUSBMassStorageDriver','IOSCSIArchitectureModelFamily',
-                'IOSCSIBlockCommandsDevice','IOStorageFamily','apfs','AppleFileSystemDriver')
+                'IOSCSIBlockCommandsDevice','IOStorageFamily','apfs','AppleFileSystemDriver',
+                'pthread','AppleFSCompressionTypeZlib','AppleFSCompressionTypeDataless',
+                'AppleSMBIOS','Sandbox','Quarantine','AppleSystemPolicy','AppleUSBHostPlatformProperties',
+                'IOHIDFamily','IOUSBHostHIDDevice')
 def scan(root,hao=False):
     index={}
     for path in root.rglob('*.kext/Contents/Info.plist'):

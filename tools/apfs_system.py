@@ -1,4 +1,4 @@
-"""Narrow read-only parser for the single-volume 26B131 APFS restore image."""
+"""Narrow read-only parser for the 26B131 restore and grouped research containers."""
 import os,stat,struct,uuid
 from inspect_macho import require
 
@@ -46,28 +46,48 @@ def system(f,offset,size):
             checked(data)
             require(data[72:88]==sb[72:88] and field(data,24,'I')==0x80000001)
             checkpoint.append((field(data,16),i,data))
-    require(checkpoint and max(checkpoint)[2][8:984]==sb[8:984] and max(checkpoint)[2][992:]==sb[992:])
+    require(checkpoint and max(checkpoint)[0]>=field(sb,16))
+    latest=max(checkpoint)[2]
+    if field(sb,16)==field(latest,16):
+        require(latest[8:984]==sb[8:984] and latest[992:]==sb[992:])
+    require(latest[32:88]==sb[32:88] and latest[104:128]==sb[104:128])
+    require(max(checkpoint)[1]==start+(field(latest,136,'I')+field(latest,140,'I')-1)%slots)
     sb=max(checkpoint)[2]
     xid=field(sb,16)
     limit=field(sb,180,'I')
     require(0<limit<=100)
     volumes=[x for x in struct.unpack_from(f'<{limit}Q',sb,184) if x]
-    require(len(volumes)==1)
+    require(len(volumes) in (1,4) and len(set(volumes))==len(volumes))
     def physical(i,kind):
         b=read(i,kind)
         require(field(b,8)==i and 0<field(b,16)<=xid)
         return b
     om=physical(field(sb,160),0x4000000b)
     tree=physical(field(om,48),0x40000002)
-    require(field(tree,28,'I')==11 and struct.unpack_from('<HHIHH',tree,32)==(7,0,1,0,448))
-    k,v=struct.unpack_from('<HH',tree,56)
-    require(504+k+16<=4056-v and v>=16)
-    oid,tx=struct.unpack_from('<QQ',tree,504+k)
-    flags,length,block=struct.unpack_from('<IIQ',tree,4056-v)
-    require(oid==volumes[0] and 0<tx<=xid and flags==0 and length==BLOCK)
-    vol=read(block,13)
-    require(vol[32:36]==b'APSB' and field(vol,8)==oid and field(vol,16)==tx)
-    require(field(vol,964,'H')==1 and any(vol[240:256]) and any(sb[72:88]))
-    return dict(role='System',volume=str(uuid.UUID(bytes=vol[240:256])).upper(),
-                container=str(uuid.UUID(bytes=sb[72:88])).upper(),grouped=any(vol[1008:1024]),
-                xid=xid,volume_block=block,checkpoint=max(checkpoint)[1],size=size)
+    require(field(tree,28,'I')==11 and struct.unpack_from('<HHIHH',tree,32)==(7,0,len(volumes),0,448))
+    by_role={}
+    for i in range(len(volumes)):
+        k,v=struct.unpack_from('<HH',tree,56+i*4)
+        require(504+k+16<=4056-v and v>=16)
+        oid,tx=struct.unpack_from('<QQ',tree,504+k)
+        flags,length,block=struct.unpack_from('<IIQ',tree,4056-v)
+        require(oid in volumes and 0<tx<=xid and flags==0 and length==BLOCK)
+        vol=read(block,13)
+        require(vol[32:36]==b'APSB' and field(vol,8)==oid and field(vol,16)==tx)
+        slot=field(vol,36,'I')
+        require(slot<limit and field(sb,184+slot*8)==oid)
+        role=field(vol,964,'H')
+        require(role not in by_role and any(vol[240:256]) and any(sb[72:88]))
+        by_role[role]=dict(block=block,uuid=str(uuid.UUID(bytes=vol[240:256])).upper(),
+                           group=str(uuid.UUID(bytes=vol[1008:1024])).upper(),tx=tx)
+    require(set(by_role) in ({1},{1,64,16,8}))
+    root=by_role[1]
+    result=dict(role='System',volume=root['uuid'],container=str(uuid.UUID(bytes=sb[72:88])).upper(),
+                grouped=bool(uuid.UUID(root['group']).int),xid=xid,volume_block=root['block'],
+                checkpoint=max(checkpoint)[1],size=size)
+    if len(volumes)>1:
+        require(result['grouped'] and root['group']==by_role[64]['group']==by_role[64]['uuid'])
+        require(len({r['uuid'] for r in by_role.values()})==4)
+        require(not any(uuid.UUID(by_role[r]['group']).int for r in (8,16)))
+        result['members']={name:by_role[r] for name,r in [('Data',64),('Preboot',16),('VM',8)]}
+    return result

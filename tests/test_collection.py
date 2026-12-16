@@ -11,7 +11,7 @@ class Collection(unittest.TestCase):
         cls.graph=scan(ROOT)
     def test_handoff(self):
         subprocess.run([sys.executable,'tools/handoff.py','--collection'],check=True)
-        self.assertEqual(self.meta['images'],30)
+        self.assertEqual(self.meta['images'],41)
         self.assertFalse(self.meta['transfer'])
         from transition import check
         self.assertFalse(check()["executed"])

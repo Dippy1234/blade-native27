@@ -17,12 +17,14 @@ def source():
         require(paths=={'141-12228-174.dmg.aea'} and paths.issubset(z.namelist()))
     return BASE/'img/141-12228-174.dmg'
 
-def stream(f,size,out=None):
+def stream(f,size,out=None,sparse=False):
     h=hashlib.sha256()
     while size:
         chunk=f.read(min(size,8<<20))
         require(chunk)
-        if out:require(out.write(chunk)==len(chunk))
+        if out:
+            if sparse and chunk.count(0)==len(chunk):out.seek(len(chunk),os.SEEK_CUR)
+            else:require(out.write(chunk)==len(chunk))
         h.update(chunk)
         size-=len(chunk)
     return h.hexdigest()
@@ -77,7 +79,8 @@ def binding(f,meta):
     from apfs_system import field
     omap=field(block(meta['checkpoint']),160)
     tree=field(block(omap),48)
-    indices=[0,meta['checkpoint'],omap,tree,meta['volume_block']]
+    members=meta.get('members',{})
+    indices=[0,meta['checkpoint'],omap,tree]+[members[k]['block'] for k in sorted(members)]+[meta['volume_block']]
     def array(name,value):
         return 'static const unsigned char '+name+'[]={'+','.join(map(str,value))+'};'
     return '\n'.join(['#define BLADE_SYSTEM 1',f'#define ROOT_START {START}ULL',
@@ -88,7 +91,7 @@ def binding(f,meta):
         'static const unsigned long long root_blocks[][2]={'+','.join(
             '{%dULL,%dULL}'%(n,field(block(n),0)) for n in indices)+'};',''])
 
-def finish(out):
+def finish(out,previous=None):
     from image import make_esp
     from collection_probe import OUT,checked_layout
     from readback import check
@@ -98,12 +101,17 @@ def finish(out):
     meta=json.loads((out/'system.json').read_text())
     with regular(img) as f:
         inode=os.fstat(f.fileno())
-        require(inode.st_nlink==1 and inode.st_size==16<<30)
+        require(inode.st_nlink==1 and inode.st_size==((100 if 'members' in meta else 16)<<30))
         ids=layout(img,meta['size'])
         data=system(f,START*512,meta['size'])
         require(all(meta[k]==v for k,v in {**ids,**data}.items()))
         f.seek(2048*512)
-        require(not any(f.read(64<<20)))
+        if previous is None:
+            require(not any(f.read(64<<20)))
+        else:
+            require(previous.parent.parent==out and previous.name=='esp.img' and previous.parent.name.startswith('efi-'))
+            with regular(previous) as old:
+                require(os.fstat(old.fileno()).st_size==64<<20 and f.read(64<<20)==old.read())
         header=binding(f,meta)
     work=Path(tempfile.mkdtemp(dir=out,prefix='efi-'))
     config=work/'binding.h'
@@ -125,7 +133,8 @@ def finish(out):
     with esp.open('xb') as f:f.truncate(64<<20)
     data=make_esp(esp,loader,payload)
     with os.fdopen(os.open(img,os.O_RDWR|os.O_NOFOLLOW),'r+b') as f:
-        require(os.path.samestat(inode,os.fstat(f.fileno())))
+        current=os.fstat(f.fileno())
+        require(os.path.samestat(inode,current) and current.st_nlink==1 and inode.st_mtime_ns==current.st_mtime_ns)
         f.seek(2048*512)
         require(f.write(data)==len(data))
         f.flush()
@@ -133,6 +142,9 @@ def finish(out):
         require(stream(f,meta['size'])==meta['system_sha256'])
     require(layout(img,meta['size'])==ids)
     check(img,binary,payload)
+    (out/'verified-esp.json').write_text(json.dumps(dict(directory=work.name,efi_sha256=hashlib.sha256(loader).hexdigest(),
+        collection_sha256=hashlib.sha256(payload.read_bytes()).hexdigest(),system_sha256=meta['system_sha256'],
+        transfer=False),indent=2))
     print('Verified EFI and APFS diagnostic',img,'No transfer or installation')
     return work
 
