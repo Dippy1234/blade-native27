@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Repair Blade EFI
+Comment=Back up and check the Micron EFI partition before offering FAT repair
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/install_survey.py --repair
+Icon=drive-removable-media
+Terminal=false
+Categories=System;

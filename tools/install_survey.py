@@ -119,18 +119,90 @@ def deploy(root,backup_dir,blob,recheck):
     return 'Diagnostic installed and verified.'+(
         '\n\nPrevious EFI folder saved at '+str(backup) if backup else '')
 
+PARTUUID='3dcbf6d9-fd02-45c8-9f52-99fc6b4a60b4'
+SIZE=1073741824
+
+def fingerprint(link):
+    node=link.resolve(strict=True)
+    require(Path('/dev/disk/by-partuuid',PARTUUID).resolve(strict=True)==node,
+            'BLADEEFI partition identity changed.')
+    parent=Path('/sys/class/block',node.name).resolve(strict=True).parent
+    return node,node.stat().st_rdev,(parent/'diskseq').read_text().strip()
+
+def save_image(src,path,size):
+    h=hashlib.sha256()
+    with path.open('xb') as out:
+        left=size
+        while left:
+            chunk=src.read(min(left,4*1024*1024))
+            require(chunk,'Incomplete partition read. Repair cancelled.')
+            h.update(chunk)
+            out.write(chunk)
+            left-=len(chunk)
+        require(not src.read(1),'Unexpected partition length.')
+        out.flush()
+        os.fsync(out.fileno())
+    with path.open('rb') as f:
+        require(hashlib.file_digest(f,'sha256').digest()==h.digest(),'Backup verification failed.')
+    path.with_suffix('.sha256').write_text(h.hexdigest()+'  '+path.name+'\n')
+
+def repair(link,root,dialog):
+    from gi.repository import Gio,GLib
+    original=fingerprint(link)
+    node,rdev,_=original
+    target='512 GB Micron USB • serial ending 006D • '+str(node)+'\nBLADEEFI • 1 GiB FAT32 • partition 1'
+    if not dialog(target+'\n\nClose file manager windows using the drive. Unmount and save a full local partition image before checking it. This may take a minute. No repair yet.',True,'Back up and check'):return
+    require(identify()==(link,root) and fingerprint(link)==original,'Drive changed.')
+    if root is not None:command('/usr/bin/udisksctl','unmount','-b',str(link))
+    def guard():
+        require(identify()==(link,None) and fingerprint(link)==original,'Drive changed or remounted. Stopping.')
+    bus=Gio.bus_get_sync(Gio.BusType.SYSTEM,None)
+    service='org.freedesktop.UDisks2'
+    obj='/org/freedesktop/UDisks2/block_devices/'+node.name
+    def filesystem(action):
+        guard()
+        result=bus.call_sync(service,obj,service+'.Filesystem',action,GLib.Variant('(a{sv})',({},)),
+                             GLib.VariantType.new('(b)'),Gio.DBusCallFlags.NONE,300000,None)
+        return result.unpack()[0]
+    folder=PROJECT/'private/efi-backups'
+    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+    require(shutil.disk_usage(folder).free>SIZE*2,'Free at least 2 GiB locally before backing up.')
+    image=Path(tempfile.mkdtemp(prefix='raw-',dir=folder))/'BLADEEFI.img'
+    guard()
+    args=GLib.Variant('(sa{sv})',('r',{'flags':GLib.Variant('i',os.O_EXCL)}))
+    result,fds=bus.call_with_unix_fd_list_sync(service,obj,service+'.Block','OpenDevice',args,
+        GLib.VariantType.new('(h)'),Gio.DBusCallFlags.NONE,120000,None,None)
+    with os.fdopen(fds.get(result.unpack()[0]),'rb',buffering=0) as src:
+        del fds
+        require(os.fstat(src.fileno()).st_rdev==rdev,'Backup device mismatch.')
+        guard()
+        save_image(src,image,SIZE)
+    report=subprocess.run(['/usr/bin/fsck.fat','-n',str(image)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    image.with_suffix('.log').write_bytes(report.stdout)
+    require(report.returncode in (0,1),'Could not check the backup. Repair cancelled.')
+    if filesystem('Check'):
+        require(report.returncode==0,'Checks disagree. Leave the SSD unmounted.')
+        dialog('The partition passed both checks. Reopen Install Blade EFI Diagnostic.')
+        return
+    if not dialog(target+'\n\nFAT errors detected. The last visible file was EFI/BOOT/BOOTX64.EFI. Repair may truncate or remove damaged files. No formatting or partition changes.\n\nVerified backup for recovery by restoring this partition image (includes the original errors)\n'+str(image)+'\n\nRepair only this partition?',True,'Repair BLADEEFI'):return
+    require(filesystem('Repair'),'Repair failed. Leave the drive unmounted.')
+    require(filesystem('Check'),'Errors remain. Leave the drive unmounted.')
+    guard()
+    image.with_suffix('.checked').write_text('UDisks repair and consistency check passed.\n')
+    dialog('BLADEEFI repaired and checked. Reopen Install Blade EFI Diagnostic to install the 30-second test.')
+
 def main():
     import gi
     gi.require_version('Gtk','3.0')
     from gi.repository import Gtk
-    def dialog(message,ask=False):
+    def dialog(message,ask=False,button='Back up and install'):
         d=Gtk.MessageDialog(text='Blade Native 27 — EFI diagnostic',
             message_type=Gtk.MessageType.QUESTION if ask else Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.NONE if ask else Gtk.ButtonsType.OK)
         d.format_secondary_text(message)
         if ask:
             d.add_button('Cancel',Gtk.ResponseType.CANCEL)
-            d.add_button('Back up and install',Gtk.ResponseType.OK)
+            d.add_button(button,Gtk.ResponseType.OK)
             d.set_default_response(Gtk.ResponseType.CANCEL)
         result=d.run()
         d.destroy()
@@ -141,6 +213,10 @@ def main():
         blob=SOURCE.read_bytes()
         require(digest(blob)==EXPECTED,'Diagnostic checksum mismatch.')
         link,root=identify()
+        import sys
+        if sys.argv[1:]==['--repair']:return repair(link,root,dialog)
+        if root and os.statvfs(root).f_flag & os.ST_RDONLY:
+            return dialog('BLADEEFI is read-only. Close this window and open Repair Blade EFI on the desktop.')
         if not dialog('512 GB Micron USB drive • BLADEEFI • 1 GiB FAT32\n\nMount if needed, back up the existing EFI folder locally and install the 30-second BLADE 27 diagnostic at EFI/BOOT/BOOTX64.EFI. This replaces that file if present. Restore it from the backup to undo the change.\n\nNo formatting, macOS installation or reboot.',True):return
         if root is None:
             require(identify()==(link,None),'Drive changed. Please try again.')
@@ -150,6 +226,7 @@ def main():
         def recheck():
             require(identify()==(link,root),'The mount or device changed. Stopping.')
         recheck()
+        require(not os.statvfs(root).f_flag & os.ST_RDONLY,'Read-only volume. Open Repair Blade EFI on the desktop.')
         dialog(deploy(root,PROJECT/'private/efi-backups',blob,recheck)+'\n\nAt the next F12 boot, select the Micron USB SSD. Look for BLADE 27 for 30 seconds. Press Esc to return.')
     except subprocess.CalledProcessError as e:
         dialog('Could not access the drive. Open BLADEEFI in your file manager and try again.\n'+e.output)
