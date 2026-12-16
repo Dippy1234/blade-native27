@@ -11,3 +11,4 @@
 2026-12-16 — Rechecked USB identity change and access denial. Verified single-partition diagnostic image via sfdisk, fsck.fat and independent loader readback. Completed remaining provider scans and partial link. No physical writes.
 2026-12-16 — Rechecked external drive after reconnection. Preserved mounted Fedora, Arch, USB media and hosted work. No installer payload or raw device access.
 2026-12-16 — Confirmed external ESP layout, corrected missing C++ coverage and corecrypto includes, separated speculative CPP probes from link inputs and checked 26B131 archive. No HDD writes, firmware execution or reboot.
+2026-12-16 — Generated Apple Mach and BSD interfaces locally. Verified partial link symbols. Copied and hashed 2872 experimental runtime files into separate staging trees, preserving the original inputs. No disk actions.
