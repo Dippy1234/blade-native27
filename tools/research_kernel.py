@@ -42,10 +42,11 @@ require(len(set(members))==len(members) and b/'rootprobe/IOKitBSDInit.o' in memb
 require(all(p.resolve().is_relative_to(b) and p.suffix=='.o' for p in members))
 probe=out/'kernel.layout-probe'
 from symbolsets import generate
+from blade_cpu import archive
 aliases,symbolsets=generate(out)
 cmd=[ld,*flags,'-alias_list',aliases,'-sectcreate','__LINKINFO','__symbolsets',symbolsets,
      '-segprot','__LINKINFO','r--','r--','-map',out/'kernel.map','-o',probe,
-     '-force_load',b/'entry/intel.a',*members]
+     '-force_load',archive(b),*members]
 with (out/'link.log').open('w') as log:sp.run(cmd,stderr=log,check=True)
 meta=inspect(str(probe))
 require(meta['arch']=='x86_64' and meta['filetype']==2)

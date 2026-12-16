@@ -30,7 +30,12 @@ static int equal(Guid *a,Guid *b){
 #ifdef BLADE_SURVEY_END
 #include "availability.h"
 #endif
-static void memory(Services *s){
+#ifdef BLADE_SIZE
+#include "acpi.h"
+#endif
+static D memory(Services *s,U rsdp){
+ D cpus=0;
+ (void)rsdp;
  U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
  U (*alloc)(D,U,void**)=s->slot[5];
  U (*release)(void*)=s->slot[6];
@@ -52,6 +57,10 @@ static void memory(Services *s){
  U first=0;
  int status=version==1?available(buf,n,stride,0x100000,BLADE_SURVEY_END,&first):-1;
 #endif
+#ifdef BLADE_SIZE
+ AcpiMap snapshot={buf,n,stride};
+ if(version==1&&rsdp)cpus=blade_processors(&snapshot,rsdp);
+#endif
  release(buf);
  puts16(L"Map descriptors ");number(n/stride,10);
  puts16(L"  conventional MiB ");number(pages/256,10);
@@ -61,8 +70,8 @@ static void memory(Services *s){
  else if(status)puts16(L"free at snapshot");
  else {puts16(L"unavailable at 0x");number(first,16);}
 #endif
- return;
-fail: puts16(L"Map unavailable");
+ return cpus;
+fail: puts16(L"Map unavailable");return 0;
 }
 #ifdef BLADE_PREFLIGHT
 #include "preflight.h"
@@ -84,12 +93,16 @@ U efi_main(void *image,System *st){
    number(g->mode->index,10);puts16(L"  ");number(i->width,10);puts16(L"x");number(i->height,10);
    puts16(L" format ");number(i->format,10);
  }else {g=0;puts16(L"unavailable");}
- puts16(L"\r\n");memory(s);
+ U rsdp=0;
  int found=0;
  for(U i=0;i<st->count;i++){
    Config *c=st->config+i;
+   if(c->table&&!rsdp&&equal(&c->id,&acpi))rsdp=(U)c->table;
    if(c->table&&(equal(&c->id,&acpi)||equal(&c->id,&old)))found=1;
  }
+ puts16(L"\r\n");
+ D cpus=memory(s,rsdp);
+ (void)cpus;
  puts16(found?L"\r\nACPI present":L"\r\nACPI unavailable");
  puts16(L"\r\nLoaded image path ");
  typedef struct { void *node; W *(*convert)(void*,B,B); } Text;
@@ -101,7 +114,9 @@ U efi_main(void *image,System *st){
 #ifdef BLADE_PREFLIGHT
 #ifdef BLADE_SIZE
  puts16(L"\r\nCPU ");puts16(survey_cpu());
- platform=(Platform){(U)st,g?g->mode:0,found};
+ if(!system_crc(st)){puts16(L"\r\nEFI system table CRC rejected");cpus=0;}
+ puts16(L"\r\nXNU enabled LAPIC count ");number(cpus,10);
+ platform=(Platform){(U)st,g?g->mode:0,cpus!=0};
 #endif
  puts16(L"\r\n");puts16(preflight(s,image));
 #endif

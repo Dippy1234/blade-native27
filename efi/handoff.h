@@ -1,9 +1,10 @@
 // Freestanding builders for an offline Intel handoff rehearsal. No firmware calls.
 #include <pexpert/i386/boot.h>
 #include "../rootprobe/identity.h"
+#include "art.h"
 typedef struct {
  uint64_t args, map, tree, system, kernel, end, fb, fb_size, kc_header;
- uint64_t payload_end;
+ uint64_t payload_end,art;
  uint32_t map_size, stride, version, width, height, pixels, format;
 } Rehearsal;
 typedef struct {uint8_t *data; uint32_t n,limit;} Tree;
@@ -24,14 +25,17 @@ static int node(Tree *t,const char *name,uint32_t props,uint32_t children){
  while(name[n])n++;
  return append(t,&props,4)&&append(t,&children,4)&&prop(t,"name",name,n+1);
 }
+static int clock_tree(Tree *t,uint64_t hz){
+ return hz==38400000&&node(t,"efi",1,1)&&node(t,"platform",2,0)&&prop(t,"ARTFrequency",&hz,sizeof(hz));
+}
 #ifndef BLADE_SIZE
-static int make_tree(Tree *t,const uint8_t *seed,uint32_t length,const BladeIdentity *id){
+static int make_tree(Tree *t,const uint8_t *seed,uint32_t length,const BladeIdentity *id,uint64_t hz){
  if(!blade_identity_valid(id)||!seed||length!=64||t->n)return 0;
  uint8_t any=0;
  for(uint32_t i=0;i<length;i++)any|=seed[i];
- return any&&node(t,"/",2,1)&&prop(t,"compatible","ACPI",5)&&node(t,"chosen",4,1)&&
+ return any&&node(t,"/",2,2)&&prop(t,"compatible","ACPI",5)&&node(t,"chosen",4,1)&&
         prop(t,"blade-volume-uuid",id->volume,37)&&prop(t,"blade-partition-uuid",id->partition,37)&&
-        prop(t,"random-seed",seed,length)&&node(t,"memory-map",1,0);
+        prop(t,"random-seed",seed,length)&&node(t,"memory-map",1,0)&&clock_tree(t,hz);
 }
 #endif
 static int low(uint64_t base,uint64_t length){
