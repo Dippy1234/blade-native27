@@ -1,11 +1,12 @@
 // Report prerequisites for the isolated transition object, never change registers.
+static const W compatible[]=L"paging flags compatible, transition untested";
 static const W *entry_state(U cr0,U cr4,D ext){
  if((cr0&0x80000001ULL)!=0x80000001ULL||!(cr4&32))return L"paging state unexpected";
  if(cr4&(1ULL<<12))return L"5-level paging active";
  if(cr4&(1ULL<<17))return L"PCID active";
  if(cr4&(1ULL<<23))return L"CET active";
  if(!(ext&(1U<<20)))return L"NX unavailable";
- return L"paging flags compatible, transition untested";
+ return compatible;
 }
 static const W *survey_cpu(void){
  W cs;

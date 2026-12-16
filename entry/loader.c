@@ -1,0 +1,110 @@
+// Deliberately separate from the returning diagnostics and fallback builds.
+#include "../efi/types.h"
+#include "../efi/entry_state.h"
+#include <pexpert/i386/boot.h>
+
+enum { START=0x100000, MAP_BYTES=256*1024, EXTRA=8192+4096+MAP_BYTES };
+#define INVALID_KEY 0x8000000000000002ULL
+_Static_assert(sizeof(boot_args)==4096,"Intel boot_args");
+_Static_assert(PAYLOAD_BYTES%4096==0 && START+PAYLOAD_BYTES+EXTRA<0xffffffff,"low pages");
+extern const B blade_payload[PAYLOAD_BYTES];
+static const B *volatile payload=blade_payload;
+extern void blade_transition(D args,D entry,U top);
+typedef struct { W scan,unicode; } Key;
+typedef struct { void *reset; U (*read)(void *,Key *); void *event; } Input;
+
+static int confirm(System *st){
+    Input *in=st->in;
+    U (*wait)(U,void **,U *)=st->boot->slot[9];
+    if(!in || !in->read || !in->event || !wait || !st->out)return 0;
+    if(st->out->print(st->out,L"Blade entry test. Kernel will HALT. Type HALT to proceed, any other key cancels.\r\n"))return 0;
+    for(const W *p=L"HALT";*p;p++){
+        Key key;
+        U index;
+        if(wait(1,&in->event,&index) || index || in->read(in,&key) || key.unicode!=*p)return 0;
+    }
+    return 1;
+}
+
+static int video(Mode *m,boot_args *a){
+    if(!m || !m->info || m->size<sizeof(Info))return 0;
+    Info *i=m->info;
+    if(i->format!=1 || i->stride>8192 || i->stride<i->width ||
+       i->width<256 || i->height<40 || m->bytes<4ULL*i->stride*i->height ||
+       (m->base<(1ULL<<32) && m->base+160ULL*i->stride>(1ULL<<32)) ||
+       m->base<START+PAYLOAD_BYTES+EXTRA || (m->base&3) ||
+       m->base>=(1ULL<<46) || m->bytes>(1ULL<<46)-m->base)return 0;
+    a->Revision=kBootArgsRevision1;
+    a->Version=kBootArgsVersion;
+    a->efiMode=kBootArgsEfiMode64;
+    a->Video.v_display=GRAPHICS_MODE;
+    a->Video.v_baseAddr=m->base;
+    a->Video.v_width=i->width;
+    a->Video.v_height=i->height;
+    a->Video.v_rowBytes=i->stride*4;
+    a->Video.v_depth=32;
+    return 1;
+}
+
+enum Result { CANCEL, EXITED, STOP };
+static enum Result leave(Services *s,void *image,boot_args *args){
+    U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
+    U (*finish)(void*,U)=s->slot[26];
+    for(int attempt=0;attempt<2;attempt++){
+        U n=MAP_BYTES,key=0,stride=0;
+        D version=0;
+        if(map(&n,(B*)(args+1),&key,&stride,&version) || !n || n>MAP_BYTES ||
+           stride<40 || stride>4096 || stride%8 || n%stride || version!=1)
+            return attempt ? STOP : CANCEL;
+        args->MemoryMap=START+PAYLOAD_BYTES+12288;
+        args->MemoryMapSize=n;
+        args->MemoryMapDescriptorSize=stride;
+        args->MemoryMapDescriptorVersion=version;
+        U status=finish(image,key);
+        if(!status)return EXITED;
+        if(status!=INVALID_KEY)return STOP;
+    }
+    return STOP;
+}
+
+static enum Result stage(Services *s,void *image,Mode *mode,B *dst){
+    const B *src=payload;
+    boot_args *a=(boot_args*)(dst+PAYLOAD_BYTES+8192);
+    for(U i=PAYLOAD_BYTES;i<PAYLOAD_BYTES+EXTRA;i++)dst[i]=0;
+    if(!video(mode,a))return CANCEL;
+    for(U i=0;i<PAYLOAD_BYTES;i++)dst[i]=src[i];
+    return leave(s,image,a);
+}
+
+static U reject(System *st,const W *reason){
+    if(st->out)st->out->print(st->out,reason);
+    return INVALID_KEY;
+}
+
+U efi_main(void *image,System *st){
+    Services *s=st->boot;
+    U (*claim)(D,D,U,U*)=s->slot[2];
+    U (*release)(U,U)=s->slot[3];
+    U (*locate)(Guid*,void*,void**)=s->slot[37];
+    Guid id={0x9042a9de,0x23dc,0x4a38,{0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a}};
+    Gop *g=0;
+    U address=START, count=(PAYLOAD_BYTES+EXTRA)/4096;
+    const W *cpu=survey_cpu();
+    if(cpu!=compatible)return reject(st,cpu);
+    if((U)blade_transition>0x100000000ULL-120)
+        return reject(st,L"EFI transition above 4 GiB. Cancelled.\r\n");
+    if(locate(&id,0,(void **)&g) || !g)return reject(st,L"No graphics output.\r\n");
+    if(!confirm(st))return INVALID_KEY;
+    if(claim(2,2,count,&address))
+        return reject(st,L"Contiguous memory unavailable at 1 MiB.\r\n");
+    if(address!=START)goto cancel;
+    enum Result state=stage(s,image,g->mode,(B*)address);
+    if(state==CANCEL)goto cancel;
+    U top=address+PAYLOAD_BYTES+8192;
+    if(state==EXITED)blade_transition((D)top,PSTART,top);
+    // A failed first exit may already have partially shut down firmware.
+    for(;;)__asm__ volatile("cli; hlt");
+cancel:
+    release(address,count);
+    return reject(st,L"Memory or graphics layout unsupported. Cancelled.\r\n");
+}

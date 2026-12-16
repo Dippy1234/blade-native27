@@ -1,0 +1,17 @@
+import subprocess
+import sys
+import unittest
+
+class Vstart(unittest.TestCase):
+    def test_mock_exit_and_banner(self):
+        subprocess.run(['clang','-Wall','-Werror','-fshort-wchar','-Isrc/xnu/pexpert',
+                        '-O2','tests/vstart.c','-o','build/mock-vstart'],check=True)
+        subprocess.run(['build/mock-vstart'],check=True)
+
+    def test_isolated_build(self):
+        subprocess.run([sys.executable,'tools/vstart.py'],check=True)
+
+    def test_high_framebuffer(self):
+        subprocess.run(['clang','-Wall','-Werror','-O2','tests/window.c',
+                        '-o','build/mock-window'],check=True)
+        subprocess.run(['build/mock-window'],check=True)

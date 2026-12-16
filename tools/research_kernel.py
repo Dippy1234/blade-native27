@@ -1,6 +1,6 @@
 """Strict layout experiment only. Never stage this profiling-disabled research kernel."""
 from link_diagnostic import flags,ld
-from verify_types import records
+from research_members import link_inputs
 from inspect_macho import inspect,require
 from pathlib import Path
 import subprocess as sp,json,difflib
@@ -24,22 +24,7 @@ args=cfg[:-6]+['-I'+str(src.parent),'-include',b/'classes'/(key+'.h'),'-DBLADE_R
         '-fno-c++-static-destructors','-fapple-kext','-mllvm','-disable-atexit-based-global-dtor-lowering',
         '-c',out/'OSKext.cpp','-o',new]
 with (out/'compile.log').open('w') as log:sp.run(args,stderr=log,check=True)
-members=list(map(Path,(b/'abi-control.members').read_text().splitlines()))
-old=b/'kernel-cpp'/(key+'.o')
-for var in (False,True):require(records(old,True,var)==records(new,True,var))
-members[members.index(old)]=new
-last=b/'native-extra/lastkernelconstructor.o'
-members.remove(last)
-def add(path,data):
-    require(inspect(str(path))['sha256']==data['sha256'])
-    members.append(path)
-add(b/'firehose/firehose.o',json.loads((b/'firehose/report.json').read_text()))
-add(b/'kernel-cpp/iokit__Kernel__IONVRAM.cpp.o',json.loads((b/'nvram-probe.json').read_text()))
-for name,data in json.loads((out/'inventory.json').read_text()).items():
-    add(out/(name+'.cpp.o'),data)
-members.append(last)
-require(len(set(members))==len(members) and b/'rootprobe/IOKitBSDInit.o' in members)
-require(all(p.resolve().is_relative_to(b) and p.suffix=='.o' for p in members))
+members=link_inputs(b,out)
 probe=out/'kernel.layout-probe'
 from symbolsets import generate
 from blade_cpu import archive

@@ -1,0 +1,65 @@
+#include <assert.h>
+#include <string.h>
+#define PAYLOAD_BYTES 4096
+#define PSTART 0x100000
+#include "../entry/loader.c"
+#include "../entry/banner.h"
+const B blade_payload[PAYLOAD_BYTES]={42,[4095]=19};
+void blade_transition(D args,D entry,U top){__builtin_trap();}
+static _Alignas(4096) B ram[PAYLOAD_BYTES+EXTRA];
+static unsigned pixels[40*300+2];
+static int maps,exits,scenario;
+static U map(U *n,B *dest,U *key,U *stride,D *version){
+    assert(*n==MAP_BYTES && dest==ram+sizeof(ram)-MAP_BYTES && maps==exits);
+    *key=100+ ++maps;
+    *n=96;
+    *stride=scenario==3?0:48;
+    *version=1;
+    return scenario==4 && maps==2;
+}
+static U finish(void *img,U key){
+    assert(img==ram && key==100+maps && maps==exits+1);
+    exits++;
+    if(scenario==5)return 1;
+    if(scenario==1 && exits==2)return 0;
+    return scenario?INVALID_KEY:0;
+}
+static const W *keys;
+static U read_key(void *in,Key *key){key->unicode=*keys++;return 0;}
+static U wait_key(U count,void **event,U *index){*index=0; return 0;}
+static U print(void *con,const W *msg){return 0;}
+int main(void){
+    Services s={0};
+    s.slot[4]=map;s.slot[26]=finish;s.slot[9]=wait_key;
+    Input in={0,read_key,&s};
+    Console con={0,print};
+    System st={.boot=&s,.in=&in,.out=&con};
+    keys=L"HALX";assert(!confirm(&st));
+    keys=L"HALT";assert(confirm(&st));
+    Info i={.width=1920,.height=1080,.stride=2048,.format=1};
+    Mode m={.info=&i,.size=sizeof(i),.base=0x4000000000,.bytes=2048*1080*4};
+    enum Result expected[]={EXITED,EXITED,STOP,CANCEL,STOP,STOP};
+    int calls[]={1,2,2,0,1,1};
+    for(scenario=0;scenario<6;scenario++){
+        exits=maps=0;
+        memset(ram,0xcc,sizeof(ram));
+        assert(stage(&s,ram,&m,ram)==expected[scenario]);
+        assert(exits==calls[scenario] && maps<=2);
+        assert(!memcmp(ram,blade_payload,PAYLOAD_BYTES));
+        boot_args *a=(boot_args*)(ram+PAYLOAD_BYTES+8192);
+        assert(a->Version==2 && a->Video.v_baseAddr==m.base && a->Video.v_rowBytes==8192);
+        if(exits)assert(a->MemoryMap==START+sizeof(ram)-MAP_BYTES);
+    }
+    maps=0;
+    m.bytes--; assert(stage(&s,ram,&m,ram)==CANCEL);m.bytes++;
+    i.stride=8193;assert(stage(&s,ram,&m,ram)==CANCEL);i.stride=2048;
+    i.format=0;assert(stage(&s,ram,&m,ram)==CANCEL);i.format=1;
+    m.base=START;assert(stage(&s,ram,&m,ram)==CANCEL);
+    m.base=~0ULL-3;assert(stage(&s,ram,&m,ram)==CANCEL);
+    assert(!maps);
+    banner(pixels+1,300);
+    assert(!pixels[0] && !pixels[40*300+1]);
+    for(int y=0;y<40;y++)for(int x=0;x<300;x++)
+        assert((pixels[1+y*300+x]!=0)==(x<256));
+    assert(pixels[1+6*300+8]==0xffff && pixels[1+6*300+12]==0x09152b);
+}
