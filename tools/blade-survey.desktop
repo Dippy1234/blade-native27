@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Blade EFI Diagnostic
+Comment=Back up the external Micron EFI folder and copy the returning firmware survey
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/install_survey.py
+Icon=drive-removable-media
+Terminal=false
+Categories=System;
