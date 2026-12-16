@@ -1,10 +1,12 @@
 """Interactive, unprivileged installation of the returning survey only."""
 import hashlib,json,os,shutil,stat,subprocess,tempfile
 from pathlib import Path
+from datetime import datetime,timezone
 
 PROJECT=Path(__file__).resolve().parents[1]
-SOURCE=PROJECT/'build/EFI/BOOT/BOOTX64.EFI'
-EXPECTED='68fd9b2bc01594d3625569b4d0f23dc88bdca8c3278c8345df5fe30363f24692'
+BUILT=PROJECT/'build/EFI/BOOT/BOOTX64.EFI'
+EXPECTED='2ebad33adaa501b0c6df4e6ece27eebe5bbcf2958b020c5bf5a0720d01190eb0'
+SOURCE=PROJECT/'private/confirmed-surveys'/EXPECTED/'BOOTX64.EFI'
 IDENTITY='8d9da266ac9af7c37cc0d20beda7c8671f28add4d9ca882e3903ca3589480377'
 ESP='c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 
@@ -13,6 +15,16 @@ def require(condition,reason):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+def stage():
+    blob=BUILT.read_bytes()
+    require(digest(blob)==EXPECTED,'Build differs from approved diagnostic. Previous copy preserved.')
+    SOURCE.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if SOURCE.exists() and SOURCE.read_bytes()==blob:return
+    with tempfile.NamedTemporaryFile(dir=SOURCE.parent,delete=False) as tmp:
+        tmp.write(blob)
+    os.replace(tmp.name,SOURCE)
+    require(SOURCE.read_bytes()==blob,'Staged diagnostic verification failed.')
 
 def command(*args):
     return subprocess.check_output(args,text=True,stderr=subprocess.STDOUT).strip()
@@ -94,7 +106,17 @@ def deploy(root,backup_dir,blob,recheck):
         require(dest.read_bytes()==blob,'Readback failed. Check your local backup before booting.')
     finally:
         tmp.unlink(missing_ok=True)
-    return 'Diagnostic installed and verified. Eject the drive normally.'+(
+    recheck()
+    require(dest.read_bytes()==blob,'Final verification failed.')
+    try:
+        backup_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+        receipt=backup.parent if backup else Path(tempfile.mkdtemp(prefix='BLADEEFI-',dir=backup_dir))
+        (receipt/'verified.json').write_text(json.dumps(dict(
+            utc=datetime.now(timezone.utc).isoformat(),sha256=EXPECTED,size=len(blob),
+            previous=before.get(Path('BOOT/BOOTX64.EFI')) if backup else None)))
+    except OSError:
+        return 'Diagnostic installed and verified. Could not save the local receipt.'
+    return 'Diagnostic installed and verified.'+(
         '\n\nPrevious EFI folder saved at '+str(backup) if backup else '')
 
 def main():
@@ -119,7 +141,7 @@ def main():
         blob=SOURCE.read_bytes()
         require(digest(blob)==EXPECTED,'Diagnostic checksum mismatch.')
         link,root=identify()
-        if not dialog('512 GB Micron USB drive • BLADEEFI • 1 GiB FAT32\n\nMount if needed, back up the existing EFI folder locally and install the returning firmware survey at EFI/BOOT/BOOTX64.EFI. This replaces that file if present. Restore it from the backup to undo the change.\n\nNo formatting, macOS installation or reboot.',True):return
+        if not dialog('512 GB Micron USB drive • BLADEEFI • 1 GiB FAT32\n\nMount if needed, back up the existing EFI folder locally and install the 30-second BLADE 27 diagnostic at EFI/BOOT/BOOTX64.EFI. This replaces that file if present. Restore it from the backup to undo the change.\n\nNo formatting, macOS installation or reboot.',True):return
         if root is None:
             require(identify()==(link,None),'Drive changed. Please try again.')
             command('/usr/bin/udisksctl','mount','-b',str(link))
@@ -128,7 +150,7 @@ def main():
         def recheck():
             require(identify()==(link,root),'The mount or device changed. Stopping.')
         recheck()
-        dialog(deploy(root,PROJECT/'private/efi-backups',blob,recheck))
+        dialog(deploy(root,PROJECT/'private/efi-backups',blob,recheck)+'\n\nAt the next F12 boot, select the Micron USB SSD. Look for BLADE 27 for 30 seconds. Press Esc to return.')
     except subprocess.CalledProcessError as e:
         dialog('Could not access the drive. Open BLADEEFI in your file manager and try again.\n'+e.output)
     except Exception as e:

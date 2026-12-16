@@ -184,3 +184,7 @@ The current environment still lacks the Micron block nodes and stable links. No 
 
 ## 16 December — owner reports running the EFI installer
 Verified the local backup at private/efi-backups/BLADEEFI-s7dt3kbp/EFI/BOOT/BOOTX64.EFI against the previous USB diagnostic. The external partition is currently unmounted and inaccessible here. The backup confirms that the helper reached the backup stage. Final SSD readback and a physical firmware marker have not been independently observed. The next physical test is the returning survey only, pending a planned shutdown with the owner.
+
+## 16 December — F12 visibility and launcher repair
+The owner saw no output after selecting the SSD. The earlier survey returned immediately. Physical execution remains unconfirmed. A subsequent launcher screenshot showed a checksum refusal. The desktop launcher now uses a separate verified copy of the 30-second diagnostic with SHA-256 2ebad33adaa501b0c6df4e6ece27eebe5bbcf2958b020c5bf5a0720d01190eb0. The survey shows BLADE 27 and returns to firmware. No macOS handoff or SSD update from this session.
+Pinned XNU b51c3e042d71e1e6a72de1fd4681f5f9d8a8dc86. Local regression passed 101, failed 0, skipped 5. See build/f12-regression.log and build/probe-set-kmelcu6p/verified.json. Next local check after owner installation is `find private/efi-backups -name verified.json -print -exec cat {} +` to compare the readback receipt with the expected digest. F12 still needs owner observation.

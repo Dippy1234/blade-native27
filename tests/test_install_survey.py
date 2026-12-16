@@ -1,3 +1,4 @@
+import json, hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -26,6 +27,10 @@ class SurveyInstall(unittest.TestCase):
             deploy(root,backup,blob,lambda:None)
             self.assertEqual(target.read_bytes(),blob)
             old,=backup.glob('*/EFI/BOOT/BOOTX64.EFI')
+            receipt,=backup.glob('*/verified.json')
+            record=json.loads(receipt.read_text())
+            self.assertEqual(record['sha256'],hashlib.sha256(blob).hexdigest())
+            self.assertEqual(record['previous'],hashlib.sha256(b'original').hexdigest())
             self.assertEqual(old.read_bytes(),b'original')
             self.assertEqual(sibling.read_bytes(),b'keep')
             self.assertIn('already',deploy(root,backup,blob,lambda:None))

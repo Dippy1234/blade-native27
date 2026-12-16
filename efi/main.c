@@ -7,6 +7,9 @@ static void number(U x,D radix){
  do {buf[--i]=L"0123456789ABCDEF"[x%radix];x/=radix;} while(x);
  puts16(buf+i);
 }
+#ifdef BLADE_VISIBLE
+#include "visible.h"
+#endif
 static int equal(Guid *a,Guid *b){
  for(int i=0;i<16;i++) if(((B*)a)[i]!=((B*)b)[i]) return 0;
  return 1;
@@ -72,7 +75,11 @@ U efi_main(void *image,System *st){
  Guid text={0x8b843e20,0x8132,0x4852,{0x90,0xcc,0x55,0x1a,0x4e,0x4a,0x7f,0x1c}};
  puts16(marker);puts16(L"\r\nGOP ");
  Gop *g=0;
- if(!locate(&gop,0,(void**)&g)&&g&&g->mode&&g->mode->info){
+#ifdef BLADE_VISIBLE
+ // Prefer the display used by the firmware menu on multi-GPU systems.
+ if(st->outHandle&&handle(st->outHandle,&gop,(void**)&g))g=0;
+#endif
+ if((g||!locate(&gop,0,(void**)&g))&&g&&g->mode&&g->mode->info){
    Info *i=g->mode->info;
    number(g->mode->index,10);puts16(L"  ");number(i->width,10);puts16(L"x");number(i->height,10);
    puts16(L" format ");number(i->format,10);
@@ -103,6 +110,9 @@ U efi_main(void *image,System *st){
  platform=(Platform){(U)st,g?g->mode:0,cpus!=0,(U)st->runtime,(U)st->config,st->count};
 #endif
  puts16(L"\r\n");puts16(preflight(s,image));
+#endif
+#ifdef BLADE_VISIBLE
+ visible_wait(st,g);
 #endif
  puts16(L"\r\nReturning to firmware\r\n");
  return 0;
