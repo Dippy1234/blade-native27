@@ -7,21 +7,35 @@
 int main(int argc,char **argv){
  assert(argc==2);
  uint64_t end=strtoull(argv[1],0,10);
+ BladeIdentity id={"11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222"};
  uint8_t seed[64]={0};
  _Alignas(8) uint8_t storage[1024];
  Tree t={storage,0,sizeof(storage)};
- assert(!make_tree(&t,seed,64));
+ assert(!make_tree(&t,seed,64,&id));
  for(unsigned i=0;i<64;i++)seed[i]=(uint8_t)(i+1); // synthetic fixture only
- assert(!make_tree(&t,seed,63));
+ assert(!make_tree(&t,seed,63,&id));
+ BladeIdentity bad=id;
+ memcpy(bad.volume,id.partition,37);
+ assert(!make_tree(&t,seed,64,&bad)&&!t.n);
+ bad=id;bad.partition[36]='X';assert(!make_tree(&t,seed,64,&bad)&&!t.n);
+ assert(!make_tree(&t,seed,64,NULL)&&!t.n);
  Tree shortbuf={storage,0,32};
- assert(!make_tree(&shortbuf,seed,64));
- assert(make_tree(&t,seed,64));
+ assert(!make_tree(&shortbuf,seed,64,&id));
+ assert(make_tree(&t,seed,64,&id));
  SecureDTInit(storage,t.n);
  DTEntry chosen,mm;
  const void *ptr;
  unsigned len;
  assert(SecureDTLookupEntry(NULL,"/chosen",&chosen)==kSuccess);
  assert(SecureDTLookupEntry(NULL,"/chosen/memory-map",&mm)==kSuccess);
+ DTEntry root;
+ assert(SecureDTLookupEntry(NULL,"/",&root)==kSuccess);
+ assert(SecureDTGetProperty(root,"compatible",&ptr,&len)==kSuccess);
+ assert(len==5&&!memcmp(ptr,"ACPI",5));
+ assert(SecureDTGetProperty(chosen,"blade-volume-uuid",&ptr,&len)==kSuccess);
+ assert(len==37&&!memcmp(ptr,id.volume,37));
+ assert(SecureDTGetProperty(chosen,"blade-partition-uuid",&ptr,&len)==kSuccess);
+ assert(len==37&&!memcmp(ptr,id.partition,37));
  assert(SecureDTGetProperty(chosen,"random-seed",&ptr,&len)==kSuccess);
  assert(len==64&&!memcmp(ptr,seed,len));
  assert(SecureDTLookupEntry(NULL,"/chosen/missing",&mm)==kError);
@@ -34,7 +48,7 @@ int main(int argc,char **argv){
  r.tree=r.args;assert(!make_args(&args,&r,&t));r.tree=0x82000;
  r.format=3;assert(!make_args(&args,&r,&t));r.format=1;
  t.n=0;
- assert(blade_prepare(&args,&r,&t,seed,64));
+ assert(blade_prepare(&args,&r,&t,seed,64,&id));
  assert(args.Video.v_baseAddr==r.fb&&args.Video.v_rowBytes==10240);
  assert(fwrite(&args,1,sizeof(args),stdout)==4096);
  assert(fwrite(storage,1,t.n,stdout)==t.n);

@@ -3,6 +3,10 @@ from pathlib import Path
 import json,plistlib
 from inspect_macho import inspect
 
+# Matched by IOKit service personalities, not necessarily linked by OSBundleLibraries.
+BOOT_PROVIDERS=('AppleACPIPlatform','AppleAPIC','AppleRTC','AppleHPET','AppleUSBXHCIPCI',
+                'AppleUSBHostCompositeDevice','IOUSBMassStorageDriver','IOSCSIArchitectureModelFamily',
+                'IOSCSIBlockCommandsDevice','IOStorageFamily','apfs','AppleFileSystemDriver')
 def scan(root,hao=False):
     index={}
     for path in root.rglob('*.kext/Contents/Info.plist'):
@@ -35,7 +39,7 @@ def scan(root,hao=False):
         if key.endswith('.AppleUSBXHCIPCI'):
             entry['pci_class']=info.get('IOKitPersonalities',{}).get('AppleUSBXHCIPCI',{}).get('IOPCIClassMatch')
         for dep in deps:visit(dep)
-    for name in (['HaoExec'] if hao else ['AppleACPIPlatform','AppleUSBXHCIPCI','IOUSBMassStorageDriver','IOSCSIArchitectureModelFamily','IOStorageFamily','apfs']):
+    for name in (['HaoExec'] if hao else BOOT_PROVIDERS):
         hits=[k for k,v in index.items() if any(p.parents[1].name==name+'.kext' for p,i in v)]
         for key in hits:visit(key)
         if not hits:graph[name]=dict(state='missing')
