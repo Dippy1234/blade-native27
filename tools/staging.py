@@ -7,13 +7,18 @@ import pe
 def build():
     vstart.build()
     src=vstart.b/'vstart'
-    out=vstart.b/'staging'
+    for mapping in (False,True):
+        compile_test(src,mapping)
+
+def compile_test(src,mapping):
+    out=vstart.b/('mapping-test' if mapping else 'staging')
     out.mkdir(exist_ok=True)
     import json
     entry=json.loads((src/'kernel.json').read_text())['layout']['entry']
     payload=(src/'payload.bin').read_bytes()
-    target=out/'STAGE.EFI'
+    target=out/('CHECK.EFI' if mapping else 'STAGE.EFI')
     vstart.run('clang','--target=x86_64-pc-windows-msvc','-c','-DBLADE_RETURN_ONLY',
+        *(['-DBLADE_MAPPING_TEST'] if mapping else []),
         '-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(payload)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
         '-Wall','-Wextra','-Werror','entry/loader.c','-o',out/'loader.obj')
@@ -26,6 +31,9 @@ def build():
     require(data.count(payload)==1 and 'HALT'.encode('utf-16le') not in data)
     dis=subprocess.check_output(['llvm-objdump','-d',out/'loader.obj'],text=True)
     require('blade_transition' not in dis and 'hlt' not in dis)
+    if mapping:
+        require('%cr3' in dis and 'rdmsr' in dis and 'wrmsr' not in dis)
+        require('stack identity mapped'.encode('utf-16le') in data)
     (out/'loader.dis').write_text(dis)
     print(target,len(data),hashlib.sha256(data).hexdigest())
 

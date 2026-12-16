@@ -27,7 +27,14 @@ _Static_assert(sizeof(boot_args)==4096,"Intel boot_args");
 _Static_assert(PAYLOAD_BYTES>=0x100000 && PAYLOAD_BYTES%4096==0 && START+PAYLOAD_BYTES+EXTRA<0xffffffff,"low pages");
 extern const B blade_payload[PAYLOAD_BYTES];
 static const B *volatile payload=blade_payload;
+#ifdef BLADE_MAPPING_TEST
+#include "identity.h"
+U efi_main(void *,System *);
+#endif
 #ifndef BLADE_RETURN_ONLY
+#ifndef BLADE_MOCK_WALK
+#include "identity.h"
+#endif
 extern void blade_transition(D args,D entry,U top);
 typedef struct { W scan,unicode; } Key;
 typedef struct { void *reset; U (*read)(void *,Key *); void *event; } Input;
@@ -71,7 +78,7 @@ static int video(Mode *m,boot_args *a){
     return 1;
 }
 
-enum Result { CANCEL, EXITED, STOP, TREE_FAILED, RAM_FAILED, VERIFIED, COPY_FAILED };
+enum Result { CANCEL, EXITED, STOP, TREE_FAILED, RAM_FAILED, VERIFIED, COPY_FAILED, BAD_MAPPING };
 static enum Result leave(Services *s,void *image,boot_args *args){
     U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
 #ifdef BLADE_RETURN_ONLY
@@ -90,8 +97,16 @@ static enum Result leave(Services *s,void *image,boot_args *args){
         args->MemoryMapDescriptorSize=stride;
         args->MemoryMapDescriptorVersion=version;
 #ifdef BLADE_RETURN_ONLY
+#ifdef BLADE_MAPPING_TEST
+        // Check our own executable span. The entry probe must recheck its actual stub.
+        if(!check_translation((const B*)(args+1),n,stride,(U)efi_main,
+                              START+PAYLOAD_BYTES+8192))return BAD_MAPPING;
+#endif
         return VERIFIED;
 #else
+        if(!check_translation((const B*)(args+1),n,stride,(U)blade_transition,
+                              START+PAYLOAD_BYTES+8192))
+            return attempt ? STOP : BAD_MAPPING;
         U status=finish(image,key);
         if(!status)return EXITED;
         if(status!=INVALID_KEY)return STOP;
@@ -162,6 +177,10 @@ U efi_main(void *image,System *st){
         return reject(st,L"Contiguous memory unavailable at 1 MiB.\r\n");
     if(address!=START)goto cancel;
     enum Result state=stage(s,image,g->mode,(B*)address,hz);
+    if(state==BAD_MAPPING){
+        reason=L"Transition code or stack mapping unverified. Cancelled.\r\n";
+        goto cancel;
+    }
     if(state==COPY_FAILED){
         reason=L"XNU RAM readback failed. Cancelled.\r\n";
         goto cancel;

@@ -3,6 +3,11 @@ import sys
 import unittest
 
 class Vstart(unittest.TestCase):
+    def test_identity_walk(self):
+        subprocess.run(["clang","-Wall","-Wextra","-Werror","-O2","tests/identity.c",
+                        "-o","build/mock-identity"],check=True)
+        subprocess.run(["build/mock-identity"],check=True)
+
     def test_mock_exit_and_banner(self):
         subprocess.run(['clang','-Wall','-Werror','-fshort-wchar','-Isrc/xnu/pexpert',
                         '-O2','tests/vstart.c','-o','build/mock-vstart'],check=True)

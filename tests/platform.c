@@ -23,6 +23,9 @@ static bool os_add3_overflow(uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t *out)
 #define BLADE_PLATFORM
 #define PAYLOAD_BYTES 0x110000
 #define PSTART 0x100000
+#define BLADE_MOCK_WALK
+#include "../efi/types.h"
+static int check_translation(const B*,U,U,U,U);
 #include "../entry/loader.c"
 const B blade_payload[PAYLOAD_BYTES]={1};
 void blade_transition(D args,D entry,U top){abort();}
@@ -63,6 +66,11 @@ static U locate(Guid *id,void *unused,void **result){
 static _Alignas(4096) B ram[4096+256*1024+4096];
 static _Alignas(4096) B image[PAYLOAD_BYTES+EXTRA];
 static int maps,exits;
+static int check_translation(const B *map,U n,U stride,U code,U stack){
+    assert(n==40 && stride==40 && map==image+PAYLOAD_BYTES+12288);
+    assert(code==(U)blade_transition && stack==START+PAYLOAD_BYTES+8192);
+    return 1;
+}
 static U getmap(U *n,B *dest,U *key,U *stride,D *version){
     assert(maps==exits && *n==MAP_BYTES && dest==image+sizeof(image)-TABLE_BYTES-4096-MAP_BYTES);
     memset(dest,0,*n);

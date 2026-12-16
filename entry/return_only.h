@@ -22,6 +22,10 @@ static const W *check_ram(Services *s,Mode *mode){
     if(address==START)state=stage(s,0,mode,(B*)address,0);
     if(release(address,count))return L"FAIL - firmware page release";
     if(state==COPY_FAILED)return L"FAIL - XNU RAM readback";
+#ifdef BLADE_MAPPING_TEST
+    if(state==BAD_MAPPING)return L"FAIL - EFI code or stack mapping unverified";
+    if(state==VERIFIED)return L"PASS - EFI code and stack identity mapped, XNU RAM verified";
+#endif
     if(state!=VERIFIED)return L"FAIL - memory map or page ownership";
     return L"PASS - XNU staged, RAM verified and released";
 }
@@ -35,7 +39,14 @@ U efi_main(void *image,System *st){
     U (*locate)(Guid*,void*,void**)=s->slot[37];
     Guid id={0x9042a9de,0x23dc,0x4a38,{0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a}};
     Gop *g=0;
+#ifdef BLADE_MAPPING_TEST
+    puts16(L"\r\nBLADE 27 | XNU mapping test | no kernel execution\r\nEFI code 0x");
+    number((U)efi_main,16);
+    puts16(L" stack top 0x");number(START+PAYLOAD_BYTES+8192,16);
+    puts16(L"\r\n");
+#else
     puts16(L"\r\nBLADE 27 | Intel XNU staging test | no kernel execution\r\n");
+#endif
     if(st->outHandle && handle(st->outHandle,&id,(void**)&g))g=0;
     if(!g&&locate(&id,0,(void**)&g))g=0;
     Mode *mode=g?g->mode:0;

@@ -2,6 +2,9 @@
 #include <string.h>
 #define PAYLOAD_BYTES 0x110000
 #define PSTART 0x100000
+#include "../efi/types.h"
+#define BLADE_MOCK_WALK
+static int check_translation(const B*,U,U,U,U);
 #include "../entry/loader.c"
 #include "../entry/banner.h"
 const B blade_payload[PAYLOAD_BYTES]={42,[4095]=19};
@@ -9,6 +12,11 @@ void blade_transition(D args,D entry,U top){__builtin_trap();}
 static _Alignas(4096) B ram[PAYLOAD_BYTES+EXTRA];
 static unsigned pixels[40*300+2];
 static int maps,exits,scenario;
+static int check_translation(const B *d,U n,U stride,U code,U stack){
+    assert(d==ram+sizeof(ram)-MAP_BYTES && n==96 && stride==48);
+    assert(code==(U)blade_transition && stack==START+PAYLOAD_BYTES+8192);
+    return scenario!=10 && !(scenario==11 && maps==2);
+}
 static U map(U *n,B *dest,U *key,U *stride,D *version){
     assert(*n==MAP_BYTES && dest==ram+sizeof(ram)-MAP_BYTES && maps==exits);
     *key=100+ ++maps;
@@ -64,9 +72,9 @@ int main(void){
     keys=L"HALT";assert(confirm(&st));
     Info i={.width=1920,.height=1080,.stride=2048,.format=1};
     Mode m={.info=&i,.size=sizeof(i),.base=0x4000000000,.bytes=2048*1080*4};
-    enum Result expected[]={EXITED,EXITED,STOP,CANCEL,STOP,STOP,CANCEL,STOP,CANCEL,CANCEL};
-    int calls[]={1,2,2,0,1,1,0,1,0,0};
-    for(scenario=0;scenario<10;scenario++){
+    enum Result expected[]={EXITED,EXITED,STOP,CANCEL,STOP,STOP,CANCEL,STOP,CANCEL,CANCEL,BAD_MAPPING,STOP};
+    int calls[]={1,2,2,0,1,1,0,1,0,0,0,1};
+    for(scenario=0;scenario<12;scenario++){
         exits=maps=0;
         memset(ram,0xcc,sizeof(ram));
         assert(stage(&s,ram,&m,ram,0)==expected[scenario]);

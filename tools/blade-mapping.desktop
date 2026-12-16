@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Blade XNU Mapping Test
+Comment=Back up the Micron diagnostic and install the returning XNU mapping test
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/install_survey.py --mapping
+Icon=drive-removable-media
+Terminal=false
+Categories=System;

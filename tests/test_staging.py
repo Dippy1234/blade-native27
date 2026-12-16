@@ -12,6 +12,9 @@ class Staging(unittest.TestCase):
         subprocess.run(['python3','tools/staging.py'],check=True)
         data=Path('build/staging/STAGE.EFI').read_bytes()
         self.assertEqual(app.digest(data),app.STAGING)
+        check=Path('build/mapping-test/CHECK.EFI').read_bytes()
+        self.assertEqual(app.digest(check),app.MAPPING)
+        self.assertIn('stack identity mapped'.encode('utf-16le'),check)
         self.assertIn('XNU staged'.encode('utf-16le'),data)
 
     def test_staging_desktop(self):
@@ -43,6 +46,14 @@ class Staging(unittest.TestCase):
                 receipt,=p.rglob('verified.json')
                 self.assertEqual(json.loads(receipt.read_text())['previous'],app.EXPECTED)
                 self.assertEqual((receipt.parent/'EFI/BOOT/BOOTX64.EFI').read_bytes(),original)
+                mounted=root
+                with patch.object(app,'MAP_SOURCE',armed.parents[1]/'mapping-test/CHECK.EFI'):
+                    app.install_staging(link,root,lambda *args:True,mapping=True)
+                    self.assertEqual(app.digest(dest.read_bytes()),app.MAPPING)
+                    self.assertIsNone(mounted)
+                    mounted=root
+                    app.install_staging(link,root,lambda *args:True)
+                    self.assertEqual(app.digest(dest.read_bytes()),app.STAGING)
                 app.deploy(root,p/'backup',original,lambda:None)
                 self.assertEqual(dest.read_bytes(),original)
 
