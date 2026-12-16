@@ -5,7 +5,10 @@
 // Host addresses back only the separate reserved range. Physical page numbers
 // are encoded relative to the simulated end of the boot payload.
 typedef uint64_t pt_entry_t;
-static _Alignas(4096) unsigned char scratch[BLADE_PT_BYTES+8192];
+#ifndef RESERVE
+#define RESERVE BLADE_PT_BYTES
+#endif
+static _Alignas(4096) unsigned char scratch[RESERVE+8192];
 static unsigned char *const backing=scratch+4096;
 static uintptr_t start;
 static uintptr_t physfree;
@@ -14,15 +17,16 @@ static pt_entry_t *KPTphys,*IdlePTD,*IdlePDPT,*IdlePML4;
 #define PAGE_SIZE 4096
 #define INTEL_PTE_VALID 1
 #define INTEL_PTE_WRITE 2
-#define ID_MAP_VTOP(p) (start+((uintptr_t)(p)-(uintptr_t)backing))
+#define ID_MAP_VTOP(p) ((uintptr_t)(p)>=0xffffff8000000000ULL ? ((uintptr_t)(p)&0xffffffff) : (start+((uintptr_t)(p)-(uintptr_t)backing)))
 static void *ALLOCPAGES(unsigned count){
     uintptr_t offset=physfree-start;
-    assert(count && count<=BLADE_PT_PAGES && offset<=BLADE_PT_BYTES-count*4096ULL);
+    assert(count && count<=BLADE_PT_PAGES && offset<=RESERVE-count*4096ULL);
     memset(backing+offset,0,count*4096ULL);
     physfree+=count*4096ULL;
     return backing+offset;
 }
 #include "pinned_tables.h"
+#ifndef MAP_TEST
 static void check(uintptr_t addr){
     memset(scratch,0xaa,sizeof(scratch));
     start=physfree=addr;
@@ -45,3 +49,4 @@ int main(void){
     check(PROBE_END);
     check(256ULL<<20);
 }
+#endif

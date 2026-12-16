@@ -1,0 +1,55 @@
+"""Run XNU mapping arithmetic on scratch buffers, stopping before CPU updates."""
+from pathlib import Path
+import json,re,struct,subprocess
+from inspect_macho import parse,require
+import initial_tables
+
+def hib_layout(path):
+    raw=path.read_bytes()
+    meta=parse(lambda offset,n:raw[offset:offset+n],len(raw))
+    require(meta['arch']=='x86_64' and meta['filetype']==2 and meta['names'].count('__HIB')==1)
+    pos=32
+    for _ in range(struct.unpack_from('<I',raw,16)[0]):
+        tag,n=struct.unpack_from('<II',raw,pos)
+        if tag==25 and raw[pos+8:pos+24].rstrip(b'\0')==b'__HIB':
+            hib=raw[pos:pos+n]
+            break
+        pos+=n
+    addr,size=struct.unpack_from('<QQ',hib,24)
+    require(addr==0xffffff8000100000 and 0<size<=0x100000)
+    count=struct.unpack_from('<I',hib,64)[0]
+    require(len(hib)==72+80*count)
+    txt,=[struct.unpack_from('<QQ',hib,i+32) for i in range(72,len(hib),80)
+          if hib[i:i+16].rstrip(b'\0')==b'__text']
+    require(addr<=txt[0]<=meta['rip']<sum(txt)<=addr+size and not txt[0]%4096)
+    return dict(HIB_ADDR=addr,HIB_SIZE=size,TEXT_ADDR=txt[0],TEXT_SIZE=txt[1])
+
+def check():
+    report=initial_tables.check()
+    out=Path('build/initial-tables')
+    src=Path('src/xnu/osfmk/i386')
+    pmap=(src/'pmap.h').read_text()
+    code=(src/'i386_init.c').read_text()
+    constants=[]
+    for key in '''PML4SHIFT PDPTSHIFT PDESHIFT PTESHIFT NPDPTPG NBPDPT PDPTMASK NPDPG PDSHIFT NBPD
+               KERNEL_KEXTS_INDEX KERNEL_PHYSMAP_PML4_COUNT_MAX KERNEL_KASAN_PML4_FIRST
+               KERNEL_DBLMAP_PML4_INDEX INTEL_PTE_NX INTEL_PTE_REF INTEL_PTE_PS PTE_PER_PAGE'''.split():
+        line,=re.findall(r'^#define\s+'+key+r'[ \t]+.*$',pmap,re.M)
+        constants.append(line)
+    constants.append(pmap[pmap.index('#define KVADDR('):pmap.index('\n\n',pmap.index('#define KVADDR('))])
+    phys=code[code.index('static int\nphysmap_init_L2('):code.index('void doublemap_init(uint8_t);')]
+    double=code[code.index('void\ndoublemap_init(uint8_t randL3)'):code.index('idt64_hndl_table0[1] = DBLMAP')]+ '}\n'
+    require('set_cr3' not in phys+double and 'dblmap_dist =' in double)
+    layout=hib_layout(Path('build/tables-entry/kernel'))
+    constants.extend(f'#define {key} {val:#x}ULL' for key,val in layout.items())
+    (out/'pinned_maps.h').write_text(code[:code.index('*/')+2]+'\n'+'\n'.join(constants)+'\n'+phys+double)
+    subprocess.run(['clang','-O2','-Wall','-Werror','-I'+str(out),'-DPROBE_END='+str(report['start']),
+                    'tests/map_rehearsal.c','-o',out/'maps'],check=True)
+    subprocess.run([out/'maps'],check=True)
+    report.update(layout,framebuffer_test_base=0x4000000ffc,framebuffer_slot=492,
+                  model_ram_gib=64,physmap_gib=68,offset_cases=256,extra_pages=72,
+                  end_after_maps=report['end']+72*4096,remapped_idt=False)
+    (out/'maps.json').write_text(json.dumps(report,indent=2))
+    return report
+
+if __name__=='__main__':print(check())

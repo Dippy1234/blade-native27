@@ -70,3 +70,6 @@ The pinned XNU osfmk/i386/i386_init.c defines master_boot_idt64 and vstart_idt_i
 
 ### Platform expert diagnostic
 At the pinned Apple revision, pexpert/i386/pe_init.c supplies PE_init_platform and pexpert/gen/device_tree.c implements the SecureDT calls declared in pexpert/pexpert/device_tree.h. The host parser test compiles copies under build/platform-test with the original license text intact. The diagnostic uses the kernel implementations in the research link.
+
+### Initial memory maps
+The pinned Apple osfmk/i386/i386_init.c supplies fillkpt, the first part of Idle_PTs_init, physmap_init and the table construction in doublemap_init. osfmk/i386/pmap.h supplies geometry and page flags. Host tests use ordinary memory and a bounded allocator. The local system RAM ranges came from /sys/firmware/memmap and the Intel PCI apertures from /sys/class/drm/card*/device/resource.

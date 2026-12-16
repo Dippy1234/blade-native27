@@ -10,10 +10,12 @@ class Vstart(unittest.TestCase):
 
     def test_isolated_build(self):
         subprocess.run([sys.executable,'tools/vstart.py'],check=True)
-        from initial_tables import check
+        from map_rehearsal import check
         report=check()
         self.assertEqual(report['end']-report['start'],506*4096)
         self.assertFalse(report['cr3_loaded'])
+        self.assertEqual(report['end_after_maps']-report['start'],578*4096)
+        self.assertGreater(report['framebuffer_test_base'],report['physmap_gib']<<30)
 
     def test_high_framebuffer(self):
         subprocess.run(['clang','-Wall','-Werror','-O2','tests/window.c',
