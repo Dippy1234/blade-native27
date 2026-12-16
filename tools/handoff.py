@@ -52,13 +52,21 @@ def run(collection=False):
     offsets=json.loads(Path('build/layout.json').read_text())
     memory=descriptor(2,0x80000,0x3000)+descriptor(6,0x90000,0x1000)+descriptor(2,0x100000,end-0x100000)
     require(len(tree)==struct.unpack_from('<I',page,offsets['deviceTreeLength'])[0])
-    spans=check_handoff(page,offsets,[(0x80000,4096),(0x100000,0x100000)],memory,standalone=not collection)
-    result=dict(simulated=True,transfer=False,entry=hex(entry),args=hex(0x80000),
+    args=0x80000
+    regions=[(0x100000,0x100000)]
+    if collection:
+        args=end+8192
+        physfree=end+16384+262144
+        memory=descriptor(6,0x90000,4096)+descriptor(2,0x100000,physfree-0x100000)+descriptor(2,physfree,32<<20)
+        regions.extend([(end,8192),(physfree,32<<20)])
+    spans=check_handoff(page,offsets,[*regions,(args,4096)],memory,standalone=not collection,
+                        payload_end=end if collection else None)
+    result=dict(simulated=True,transfer=False,entry=hex(entry),args=hex(args),
                 kernel_sha256=image['sha256'],tree_size=len(tree),loader_ranges=spans)
     if collection:
         kc=struct.unpack_from("<Q",page,offsets["KC_hdrs_vaddr"])[0]
         require(kc==meta["physical_header"] and struct.unpack_from("<I",page,offsets["kslide"])[0]==0)
-        result.update(header=hex(kc),collection_sha256=meta["sha256"])
+        result.update(physfree=hex(physfree),header=hex(kc),collection_sha256=meta["sha256"])
     (out/("collection.json" if collection else "report.json")).write_text(json.dumps(result,indent=2))
     print(result)
 if __name__=='__main__':

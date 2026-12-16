@@ -1,3 +1,4 @@
+#include "rehearsal.h"
 // Private page-aligned flat research image. SHA-256 input is always a
 // multiple of 64 bytes, so padding occupies exactly one additional block.
 static D rotate(D x,D n){return (x>>n)|(x<<(32-n));}
@@ -34,7 +35,7 @@ static int matches_build(const B *data,U size){
 static const W *stage_collection(Services *s,File *f,U target){
  U (*pages)(D,D,U,U*)=s->slot[2];
  U (*free_pages)(U,U)=s->slot[3];
- const U count=BLADE_SIZE/4096+2; // include the planned code and stack pages
+ const U count=(BLADE_SURVEY_END-0x100000)/4096;
  U address=target;
  U n=0;
  if(f->seek(f,~(U)0)||f->getpos(f,&n)||n!=BLADE_SIZE)return L"Collection size mismatch";
@@ -57,7 +58,7 @@ static const W *stage_collection(Services *s,File *f,U target){
    p+=chunk;
  }
  if(!matches_build(buf,n))msg=L"Digest mismatch";
- else msg=fixed?L"Staged at 1 MiB, SHA-256 matched (unsigned)":L"SHA-256 matched, fixed range unavailable";
+ else msg=fixed?rehearse(s,buf):L"SHA-256 matched, fixed range unavailable";
 done:
  if(fixed){
    if(free_pages(address,count))return L"Page release failed";

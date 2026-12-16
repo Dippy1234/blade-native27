@@ -6,7 +6,7 @@
 #include "../efi/main.c"
 #include "mock_files.h"
 static int fail_alloc,live,mode,pages_live;
-static _Alignas(4096) B ram[BLADE_SIZE+8192];
+static _Alignas(4096) B ram[BLADE_SURVEY_END-0x100000];
 static U target;
 static U claim(D how,D type,U count,U *address){
  assert(how==2&&type==2&&count==sizeof(ram)/4096&&*address==target&&!pages_live);
@@ -26,8 +26,28 @@ static U allocate(D type,U bytes,void **out){
  *out=malloc(bytes);assert(*out);live=1;return 0;
 }
 static U release(void *p){assert(live&&p);free(p);live=0;return 0;}
+static U rng_read(Rng *r,Guid *algo,U n,B *out){
+ assert(r&&!algo&&n==64);memset(out,0xab,n);return 0;
+}
+static B dimm[32]={17,32,1,0,[13]=64};
+static U next(Smbios *bios,W *handle,B *type,B **rec,void **producer){
+ assert(bios&&*type==17&&!producer);
+ if(*handle==0xfffe){*rec=dimm;*handle=1;return 0;}
+ *handle=0xfffe;return 0x800000000000000eULL;
+}
+static U locate(Guid *id,void *reg,void **out){
+ static Smbios bios={.next=next};
+ if(id->a==0x03583ff6){*out=&bios;return 0;}
+ static Rng rng={.get=rng_read};
+ assert(!reg&&id->a==0x3152bca5);*out=&rng;return 0;
+}
+static U snapshot(U *n,B *data,U *key,U *stride,D *version){
+ assert(*n==BLADE_MAP_CAP&&pages_live);
+ U map[]={2,0x200000,0,(BLADE_SURVEY_END-0x200000)/4096,0,0,2,0x100000,0,256,0,0};
+ memcpy(data,map,sizeof(map));*key=42;*stride=48;*version=1;*n=sizeof(map);return 0;
+}
 static void check(const W *msg){
- Services s={.slot={[2]=claim,[3]=discard,[5]=allocate,[6]=release,[16]=handle}};
+ Services s={.slot={[4]=snapshot,[37]=locate,[2]=claim,[3]=discard,[5]=allocate,[6]=release,[16]=handle}};
  closes=0;
  target=mode==1?(U)ram:0x100000;
  const W *got=mode==1?stage_collection(&s,&file,target):preflight(&s,&image);
@@ -36,13 +56,41 @@ static void check(const W *msg){
 }
 int main(int argc,char **argv){
  assert(argc==2);
+ assert(survey_cpu()[0]=='p'); // host test is unprivileged
+ assert(entry_state(0x80000001,32,1<<20)[0]=='p');
+ assert(entry_state(0x80000001,32|4096,1<<20)[0]=='5');
+ assert(entry_state(0x80000001,32|(1<<17),1<<20)[0]=='P');
+ assert(entry_state(0x80000001,32|(1<<23),1<<20)[0]=='C');
+ assert(entry_state(0x80000001,32,0)[0]=='N');
+ Services services={.slot={[37]=locate}};
+ assert(installed(&services)==16ULL<<30);
+ dimm[12]=255;dimm[13]=255;assert(!installed(&services));
+ dimm[13]=127;dimm[29]=128;assert(installed(&services)==32ULL<<30);
+ dimm[1]=31;assert(!installed(&services));dimm[1]=32;
+ dimm[2]=2;assert(!installed(&services));dimm[2]=1;
  FILE *f=fopen(argv[1],"rb");
  assert(f&&fread(buf,1,sizeof(buf),f)==sizeof(buf)&&fgetc(f)==EOF);
  fclose(f);
  check(L"SHA-256 matched, fixed range unavailable");
  mode=2;check(L"Unexpected allocation address");
  mode=1;ram[BLADE_SIZE]=42;
- check(L"Staged at 1 MiB, SHA-256 matched (unsigned)");
+ Info info={.width=2560,.height=1440,.format=1,.stride=2560};
+ Mode display={.info=&info,.size=sizeof(info),.base=0x140000000ULL,.bytes=2560*1440*4};
+ platform=(Platform){0x90000,&display,1};
+ check(L"Staged, boot args built, no root or transfer");
+ boot_args *page=(boot_args*)(ram+BLADE_SIZE+8192);
+ assert(page->PhysicalMemorySize==32ULL<<30);
+ assert(page->kaddr+page->ksize==PHYSFREE&&page->KC_hdrs_vaddr==BLADE_HEADER);
+ assert(page->MemoryMap==PAYLOAD_END+16384&&page->MemoryMapSize==96);
+ assert(page->deviceTreeP==PAYLOAD_END+12288&&page->Video.v_width==2560);
+ for(D j=0;j<4096;j++)assert(!ram[BLADE_SIZE+12288+j]);
+ U map[]={2,0x100000,0,sizeof(ram)/4096,0,0,2,0x101000,0,1,0,0};
+ assert(owned((B*)map,48,48,1));
+ assert(!owned((B*)map,96,48,1)); // overlap
+ map[3]--;assert(!owned((B*)map,48,48,1));map[3]++;
+ map[0]=7;assert(!owned((B*)map,48,48,1));map[0]=2;
+ map[4]=1ULL<<63;assert(!owned((B*)map,48,48,1));
+ assert(!owned((B*)map,48,0,1)&&!owned((B*)map,48,48,2));
  assert(!memcmp(ram,buf,BLADE_SIZE)&&ram[BLADE_SIZE]==42);
  short_read=1;check(L"Collection read failed");short_read=0;
  buf[BLADE_SIZE-1]^=1;check(L"Digest mismatch");

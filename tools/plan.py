@@ -15,7 +15,7 @@ def plan(d):
     return dict(entry=d.get("rip"),ranges=spans,transfer=False,root=None)
 if __name__=='__main__':print(json.dumps(plan(inspect(sys.argv[1]))))
 
-def check_handoff(args,offsets,regions,descriptors,*,standalone=False):
+def check_handoff(args,offsets,regions,descriptors,*,standalone=False,payload_end=None):
     """Validate a simulated 32-bit physical layout, without mapping anything."""
     import struct
     require(len(args)==4096)
@@ -40,8 +40,15 @@ def check_handoff(args,offsets,regions,descriptors,*,standalone=False):
         require(any(a<=field('efiSystemTable') and field('efiSystemTable')+120<=b and kind==6 for a,b,kind in areas))
     else:
         require(kernel<=kc<=kernel+field('ksize')-32)
+    limit=kernel+field('ksize')
+    if payload_end is not None:
+        require(not standalone and kernel<kc<payload_end and payload_end%4096==0)
+        require(field('MemoryMap')==payload_end+16384 and field('deviceTreeP')==payload_end+12288)
+        require(field('deviceTreeLength')<=4096 and len(descriptors)<=262144)
+        require(limit==payload_end+16384+262144)
+        limit=payload_end
     bounds=[]
-    for p,n in [*regions,(kernel,field('ksize')),(field('MemoryMap'),len(descriptors)),(field('deviceTreeP'),field('deviceTreeLength'))]:
+    for p,n in [*regions,(kernel,limit-kernel),(field('MemoryMap'),len(descriptors)),(field('deviceTreeP'),field('deviceTreeLength'))]:
         require(0<p<p+n<=2**32 and all(p+n<=a or b<=p for a,b in bounds))
         cursor=p
         for start,end,kind in areas:

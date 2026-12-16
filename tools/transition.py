@@ -33,7 +33,7 @@ def check():
     require(start%4096==0 and start+8192<1<<32)
     result=dict(rcx=int(handoff['args'],16),rdx=int(handoff['entry'],16),r8=start+8192,
                 scratch_code=start,compat=start+split,bytes=size,executed=False)
-    require(result['rcx']==0x80000 and result['rdx']==0x1b6000)
+    require(result['rcx']==start+8192 and int(handoff['physfree'],16)>result['rcx']+8192 and result['rdx']==0x1b6000)
     (OUT/'transition.json').write_text(json.dumps(result,indent=2))
     return result
 if __name__=='__main__':print(check())

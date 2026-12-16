@@ -31,7 +31,9 @@ if sys.argv[1:]==["--collection"]:
     require(len(primes)==64)
     words("sha_initial",[fraction(p,2) for p in primes[:8]])
     words("sha_round",[fraction(p,3) for p in primes])
-    end=meta["physical_end"]+8192  # transition and scratch stack
+    print(f'#define BLADE_HEADER {meta["physical_header"]}ULL')
+    print('#define BLADE_MAP_CAP 262144ULL')
+    end=meta["physical_end"]+4*4096+262144+(32<<20)
 else:require(len(sys.argv)==1)
 require(end%4096==0 and end<=256<<20)
 print(f'#define BLADE_SURVEY_END {end:#x}ULL')

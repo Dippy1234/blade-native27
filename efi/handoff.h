@@ -3,6 +3,7 @@
 #include "../rootprobe/identity.h"
 typedef struct {
  uint64_t args, map, tree, system, kernel, end, fb, fb_size, kc_header;
+ uint64_t payload_end;
  uint32_t map_size, stride, version, width, height, pixels, format;
 } Rehearsal;
 typedef struct {uint8_t *data; uint32_t n,limit;} Tree;
@@ -23,6 +24,7 @@ static int node(Tree *t,const char *name,uint32_t props,uint32_t children){
  while(name[n])n++;
  return append(t,&props,4)&&append(t,&children,4)&&prop(t,"name",name,n+1);
 }
+#ifndef BLADE_SIZE
 static int make_tree(Tree *t,const uint8_t *seed,uint32_t length,const BladeIdentity *id){
  if(!blade_identity_valid(id)||!seed||length!=64||t->n)return 0;
  uint8_t any=0;
@@ -31,6 +33,7 @@ static int make_tree(Tree *t,const uint8_t *seed,uint32_t length,const BladeIden
         prop(t,"blade-volume-uuid",id->volume,37)&&prop(t,"blade-partition-uuid",id->partition,37)&&
         prop(t,"random-seed",seed,length)&&node(t,"memory-map",1,0);
 }
+#endif
 static int low(uint64_t base,uint64_t length){
  return base&&!(base&4095)&&base<0x100000000ULL&&length&&length<=0x100000000ULL-base;
 }
@@ -41,8 +44,12 @@ static int make_args(boot_args *out,const Rehearsal *r,const Tree *t){
     r->stride<sizeof(EfiMemoryRange)||r->stride>4096||(r->stride&7)||r->map_size%r->stride||
     !r->fb||!r->width||!r->height||r->pixels<r->width||r->pixels>0x3fffffff||
     r->format!=1||r->fb_size>~(uint64_t)0-r->fb||4ULL*r->pixels*r->height>r->fb_size)return 0;
+ uint64_t payload=r->payload_end?r->payload_end:r->end;
+ if(payload<=r->kernel||payload>r->end||(payload&4095))return 0;
+ if(r->payload_end&&(r->args!=payload+8192||r->tree!=r->args+4096||
+    r->map!=r->tree+4096||t->n>4096||r->map+r->map_size>r->end))return 0;
  uint64_t addr[]={r->args,r->tree,r->map,0x100000,r->system,r->fb};
- uint64_t size[]={sizeof(*out),t->n,r->map_size,r->end-0x100000,120,r->fb_size};
+ uint64_t size[]={sizeof(*out),t->n,r->map_size,payload-0x100000,120,r->fb_size};
  for(unsigned i=0;i<6;i++)for(unsigned j=0;j<i;j++)
    if(addr[i]<addr[j]+size[j]&&addr[j]<addr[i]+size[i])return 0;
  for(uint32_t i=0;i<sizeof(*out);i++)((volatile uint8_t*)out)[i]=0;
@@ -55,7 +62,7 @@ static int make_args(boot_args *out,const Rehearsal *r,const Tree *t){
  out->Video.v_display=GRAPHICS_MODE;out->Video.v_rowBytes=4*r->pixels;
  out->Video.v_width=r->width;out->Video.v_height=r->height;
  out->Video.v_depth=32;out->Video.v_baseAddr=r->fb;
- if(r->kc_header&&((r->kc_header&4095)||r->kc_header<r->kernel||r->kc_header>r->end-4096))return 0;
+ if(r->kc_header&&((r->kc_header&4095)||r->kc_header<r->kernel||r->kc_header>payload-4096))return 0;
  out->KC_hdrs_vaddr=r->kc_header;
  return 1;
 }

@@ -83,7 +83,7 @@ U efi_main(void *image,System *st){
    Info *i=g->mode->info;
    number(g->mode->index,10);puts16(L"  ");number(i->width,10);puts16(L"x");number(i->height,10);
    puts16(L" format ");number(i->format,10);
- }else puts16(L"unavailable");
+ }else {g=0;puts16(L"unavailable");}
  puts16(L"\r\n");memory(s);
  int found=0;
  for(U i=0;i<st->count;i++){
@@ -99,6 +99,10 @@ U efi_main(void *image,System *st){
  puts16(str?str:L"unavailable");
  if(str)((U(*)(void*))s->slot[6])(str);
 #ifdef BLADE_PREFLIGHT
+#ifdef BLADE_SIZE
+ puts16(L"\r\nCPU ");puts16(survey_cpu());
+ platform=(Platform){(U)st,g?g->mode:0,found};
+#endif
  puts16(L"\r\n");puts16(preflight(s,image));
 #endif
  puts16(L"\r\nReturning to firmware\r\n");

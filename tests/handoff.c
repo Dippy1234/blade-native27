@@ -50,6 +50,13 @@ int main(int argc,char **argv){
  r.kc_header=end;assert(!make_args(&args,&r,&t));
  r.kc_header=0x200001;assert(!make_args(&args,&r,&t));
  r.kc_header=argc==3?strtoull(argv[2],0,10):0;
+ if(argc==3){
+   r.payload_end=end;
+   r.args=end+8192;r.tree=end+12288;r.map=end+16384;
+   assert(!make_args(&args,&r,&t));
+   r.end=r.map+262144;
+   r.tree-=4096;assert(!make_args(&args,&r,&t));r.tree+=4096;
+ }
  t.n=0;
  assert(blade_prepare(&args,&r,&t,seed,64,&id));
  assert(args.Video.v_baseAddr==r.fb&&args.Video.v_rowBytes==10240);
