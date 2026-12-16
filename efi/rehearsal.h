@@ -2,8 +2,9 @@
 #include "handoff.h"
 #include "installed.h"
 #include "entry_state.h"
+#include "runtime.h"
 typedef struct Rng {void *info; U (*get)(struct Rng*,Guid*,U,B*);} Rng;
-typedef struct {U system; Mode *mode; int acpi;} Platform;
+typedef struct {U system; Mode *mode; int acpi; U runtime,config,count;} Platform;
 static Platform platform;
 #define PAYLOAD_END (0x100000ULL+BLADE_SIZE)
 #define PHYSFREE (PAYLOAD_END+4*4096+BLADE_MAP_CAP)
@@ -63,7 +64,11 @@ static const W *rehearse(Services *s,B *base){
  status=L"Staged, boot args rejected";
  if(make_args((boot_args*)args,&r,&t)){
    ((boot_args*)args)->PhysicalMemorySize=bytes;
-   status=L"Staged, boot args built, no root or transfer";
+   RuntimeStatus rt=project_runtime(map,n,stride,platform.system,platform.runtime,platform.config,platform.count);
+   if(rt==RT_ALIAS)status=L"Boot args built, EFI config pointer exceeds XNU alias";
+   else if(rt==RT_COVERAGE)status=L"Boot args built, runtime tables not covered";
+   else if(rt!=RT_OK)status=L"Boot args built, runtime layout unsupported";
+   else status=L"Boot args and runtime projection built, no transfer";
  }
 done:
  for(D j=0;j<64;j++)((volatile B*)seed)[j]=0;

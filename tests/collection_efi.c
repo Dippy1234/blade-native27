@@ -43,7 +43,8 @@ static U locate(Guid *id,void *reg,void **out){
 }
 static U snapshot(U *n,B *data,U *key,U *stride,D *version){
  assert(*n==BLADE_MAP_CAP&&pages_live);
- U map[]={2,0x200000,0,(BLADE_SURVEY_END-0x200000)/4096,0,0,2,0x100000,0,256,0,0};
+ U map[]={2,0x200000,0,(BLADE_SURVEY_END-0x200000)/4096,0,0,2,0x100000,0,256,0,0,
+          6,0x90000,0,1,1ULL<<63,77,5,0x91000,0,1,1ULL<<63,88};
  memcpy(data,map,sizeof(map));*key=42;*stride=48;*version=1;*n=sizeof(map);return 0;
 }
 static void check(const W *msg){
@@ -76,12 +77,23 @@ int main(int argc,char **argv){
  mode=1;ram[BLADE_SIZE]=42;
  Info info={.width=2560,.height=1440,.format=1,.stride=2560};
  Mode display={.info=&info,.size=sizeof(info),.base=0x140000000ULL,.bytes=2560*1440*4};
- platform=(Platform){0x90000,&display,1};
- check(L"Staged, boot args built, no root or transfer");
+ platform=(Platform){0x90000,&display,1,0x90100,0x90200,2};
+ check(L"Boot args and runtime projection built, no transfer");
  boot_args *page=(boot_args*)(ram+BLADE_SIZE+8192);
  assert(page->PhysicalMemorySize==32ULL<<30);
  assert(page->kaddr+page->ksize==PHYSFREE&&page->KC_hdrs_vaddr==BLADE_HEADER);
- assert(page->MemoryMap==PAYLOAD_END+16384&&page->MemoryMapSize==96);
+ assert(page->MemoryMap==PAYLOAD_END+16384&&page->MemoryMapSize==192);
+ B *projected=ram+BLADE_SIZE+16384;
+ assert(acpi_le(projected+16,8)==0);
+ assert(acpi_le(projected+112,8)==(XNU_BASE|0x90000));
+ assert(acpi_le(projected+160,8)==(XNU_BASE|0x91000));
+ assert(acpi_le(projected+136,8)==77&&acpi_le(projected+184,8)==88);
+ U test[]={6,0x80000000,0,1,1ULL<<63,0,5,0x81000000,0,1,1ULL<<63,0};
+ #define PROJECT() project_runtime((B*)test,sizeof(test),48,0x80000000,0x80000100,0x80000200,2)
+ assert(PROJECT()==RT_ALIAS&&!test[2]&&!test[8]);
+ test[1]=0x81000000;assert(PROJECT()==RT_LAYOUT&&!test[2]&&!test[8]);
+ test[1]=0x82000000;assert(PROJECT()==RT_COVERAGE&&!test[2]&&!test[8]);
+ test[2]=1;assert(PROJECT()==RT_LAYOUT);
  assert(page->deviceTreeP==PAYLOAD_END+12288&&page->Video.v_width==2560);
  for(D j=0;j<4096;j++)assert(!ram[BLADE_SIZE+12288+j]);
  U map[]={2,0x100000,0,sizeof(ram)/4096,0,0,2,0x101000,0,1,0,0};
