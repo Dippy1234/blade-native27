@@ -5,23 +5,25 @@ from pe import verify
 from inspect_macho import require
 def run(*args,**kw):
     return subprocess.run(args,check=True,**kw)
-def make():
+def make(usb=False):
     os.umask(0o077)
-    out=Path(tempfile.mkdtemp(dir='build',prefix='diagnostic-'))
+    out=Path(tempfile.mkdtemp(dir='build',prefix='usb-' if usb else 'diagnostic-'))
     img=out/'disk.img'
     esp=out/'esp.img'
-    loader=Path('build/EFI/BOOT/BOOTX64.EFI').read_bytes()
+    binary=Path('build/preflight' if usb else 'build')/'EFI/BOOT/BOOTX64.EFI'
+    loader=binary.read_bytes()
     verify(loader)
-    with img.open('xb') as f:f.truncate(512<<20)
+    with img.open('xb') as f:f.truncate(64160400896 if usb else 512<<20)
     with esp.open('xb') as f:f.truncate(64<<20)
     layout="""label: gpt
 start=2048,size=131072,type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B,name=Diagnostic
 start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
 """
-    run('sfdisk','--no-reread','--no-tell-kernel',img,input=layout,text=True)
+    if usb:layout=layout.split('start=133120')[0]
+    run('sfdisk','--no-reread' ,'--no-tell-kernel',img,input=layout,text=True)
     run('sfdisk','--verify',img)
     parts=json.loads(subprocess.check_output(['sfdisk','--json',img]))['partitiontable']['partitions']
-    require([(p['start'],p['type'].upper()) for p in parts]==[(2048,'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'),(133120,'7C3457EF-0000-11AA-AA11-00306543ECAC')])
+    require([(p['start'],p['type'].upper()) for p in parts]==[(2048,'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'),(133120,'7C3457EF-0000-11AA-AA11-00306543ECAC')][:1 if usb else 2])
     run('mkfs.fat','-F','32','-s','1','-h','2048','-n','BLADE27',esp)
     data=bytearray(esp.read_bytes())
     reserved=struct.unpack_from('<H',data,14)[0]
@@ -54,5 +56,11 @@ start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
         require(f.read(len(data))==data)
         f.seek(133120*512)
         require(f.read(4096)==bytes(4096))
+    run('sfdisk','--verify',img)
+    from readback import check
+    check(img,binary)
     print(img,hashlib.sha256(loader).hexdigest(),'NO APFS / NO ROOT')
-if __name__=='__main__':make()
+    return img
+if __name__=='__main__':
+    import sys
+    make('--usb' in sys.argv)

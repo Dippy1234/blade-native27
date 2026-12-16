@@ -49,3 +49,8 @@ class Layout(unittest.TestCase):
         self.assertEqual(before-after,set(Path('build/expanded.resolved').read_text().splitlines()))
         self.assertEqual(after-before,set(Path('build/expanded.new').read_text().splitlines()))
         self.assertFalse(any(s.startswith(('_fki_','_xnulinux')) for s in after))
+    def test_preflight(self):
+        import subprocess as sp
+        sp.run(['bash','efi/preflight.sh'],check=True)
+        sp.run(['clang','-fshort-wchar','-Wall','-Werror','tests/preflight.c','-o','build/mock-preflight'],check=True)
+        sp.run(['build/mock-preflight'],check=True)

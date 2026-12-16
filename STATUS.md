@@ -53,3 +53,10 @@ Source b51c3e042d71e1e6a72de1fd4681f5f9d8a8dc86. Native compilation experiments 
 - python3 tools/link_providers.py --retry produced build/expanded.o with 270 source objects. Relative to the 92-object link, 714 imports resolved and 2101 new imports appeared. 2358 remain. See build/expanded-final.log and build/expanded.unresolved. No final executable or collection. The linker warns about a missing host Frameworks directory.
 - python3 tools/root_probe.py compiles a separate stop-before-mount experiment with 27 warnings. See build/root.log and docs/sources.md. Never deploy this object.
 - bash test.sh returned 42 passed, 0 failed, 5 hardware skips. Prior physical test selectors and blockers remain applicable. Diagnostic image readback passed. No media writes or reboot.
+
+## 16 December — USB priority
+Owner explicitly authorises erasing the 64 GB Flash Drive FIT for EFI. It now appears as sda, formerly the external SSD, which is absent. No device node or stable links visible here. Fedora ISO mount is read-only and UDisks connection denied. Nothing written to physical media. See private/current-target.json.
+
+bash efi/preflight.sh and python3 tools/image.py --usb built a 64160400896-byte sparse GPT image for 512-byte sectors with a single 64 MiB FAT32 ESP. Remaining space is unallocated. Verify via python3 tools/readback.py build/USB-DIAGNOSTIC/Blade27-FIT.img build/USB-DIAGNOSTIC/EFI/BOOT/BOOTX64.EFI. See build/usb-image.log. The unsigned app only reads fileset headers from its own filesystem and returns to firmware. No BootKC, installer, APFS or OS. Physical boot untested. Restoring the whole image destroys Fedora Live and all stick contents. No backup confirmed. Recovery would require a saved copy or fresh Fedora media. Do not use the internal NVMe or external SSD. No reboot authorised.
+
+Native b51c3e0 baseline unchanged. Additional probes compiled 428 of 636 directly, 204 retried, 127 matching records. python3 tools/link_providers.py --remaining --retry linked 555 additional objects. build/wide.log records 2736 unresolved symbols. No executable kernel. bash test.sh reports 43 passed, 0 failed, 5 hardware skips as above.

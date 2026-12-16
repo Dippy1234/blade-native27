@@ -50,6 +50,9 @@ static void memory(Services *s){
  puts16(L"  conventional MiB ");number(pages/256,10);return;
 fail: puts16(L"Map unavailable");
 }
+#ifdef BLADE_PREFLIGHT
+#include "preflight.h"
+#endif
 U efi_main(void *image,System *st){
  con=st->out;
  Services *s=st->boot;
@@ -81,6 +84,9 @@ U efi_main(void *image,System *st){
    str=t->convert(p,0,0);
  puts16(str?str:L"unavailable");
  if(str)((U(*)(void*))s->slot[6])(str);
+#ifdef BLADE_PREFLIGHT
+ puts16(L"\r\n");puts16(preflight(s,image));
+#endif
  puts16(L"\r\nReturning to firmware\r\n");
  return 0;
 }

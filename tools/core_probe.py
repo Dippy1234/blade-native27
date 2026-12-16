@@ -12,11 +12,12 @@ config=root/'DEVELOPMENT_X86_64'
 db=json.loads((config/'compile_commands.json').read_text())
 prefix=str(Path.home()/'w/dvm/out/k27/xnu')+'/'
 units='''osfmk/kern/startup.c osfmk/kern/sched_prim.c osfmk/kern/kalloc.c osfmk/kern/task.c osfmk/kern/processor.c osfmk/kern/thread.c osfmk/kern/bootprofile.c osfmk/vm/vm_init.c bsd/kern/bsd_init.c bsd/kern/kern_exec.c bsd/kern/ubc_subr.c bsd/vfs/vfs_subr.c iokit/Kernel/IOStartIOKit.cpp iokit/Kernel/IOService.cpp pexpert/i386/pe_init.c pexpert/i386/pe_bootargs.c pexpert/i386/pe_kprintf.c pexpert/i386/pe_interrupt.c'''.split()
-batch='--providers' in sys.argv
+wide='--remaining' in sys.argv
+batch=wide or '--providers' in sys.argv
 if batch:
-    out=Path('build/providers')
+    out=Path('build/remaining' if wide else 'build/providers')
     out.mkdir(exist_ok=True)
-    ranked=json.loads(Path('build/providers.json').read_text())
+    ranked=json.loads(Path('build/remaining.json' if wide else 'build/providers.json').read_text())
     units=[u for u in ranked if u not in units and not u.startswith(('osfmk/i386/','osfmk/x86_64/','osfmk/kdp/ml/'))]
     require(all(re.fullmatch(r'(osfmk|bsd|pexpert|libkern|iokit|security)/[A-Za-z0-9_./+-]+\.(c|cpp)',u) and '..' not in u and (src/u).resolve().is_relative_to(src) for u in units))
 failed=[]
