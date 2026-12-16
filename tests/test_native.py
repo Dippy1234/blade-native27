@@ -110,6 +110,22 @@ class Handoff(unittest.TestCase):
     def test_pointer_wrap(self):
         struct.pack_into('<I',self.buf,1072,0xfffffff0)
         with self.assertRaises(ValueError):self.check()
+    def test_outside_map(self):
+        self.desc=struct.pack('<IIQQQQ8x',2,0,0x1000,0,1024,0)
+        with self.assertRaises(ValueError):self.check()
+    def test_reserved_memory(self):
+        self.desc=struct.pack('<IIQQQQ8x',0,0,0x1000,0,4096,0)
+        with self.assertRaises(ValueError):self.check()
+    def test_split_loader_ranges(self):
+        from handoff import descriptor
+        self.desc=descriptor(2,0x1000,0x3ff000)+descriptor(1,0x400000,0x200000)
+        struct.pack_into('<I',self.buf,1036,len(self.desc))
+        self.assertEqual(len(self.check()),4)
+        self.desc=descriptor(2,0x1000,0x3fe000)+descriptor(1,0x400000,0x200000)
+        with self.assertRaises(ValueError):self.check()
+    def test_standalone_handoff(self):
+        from handoff import run
+        run()
     def test_bad_kc(self):
         struct.pack_into('<Q',self.buf,1256,2**40)
         with self.assertRaises(ValueError):self.check()

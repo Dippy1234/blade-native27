@@ -15,7 +15,7 @@ def plan(d):
     return dict(entry=d.get("rip"),ranges=spans,transfer=False,root=None)
 if __name__=='__main__':print(json.dumps(plan(inspect(sys.argv[1]))))
 
-def check_handoff(args,offsets,regions,descriptors):
+def check_handoff(args,offsets,regions,descriptors,*,standalone=False):
     """Validate a simulated 32-bit physical layout, without mapping anything."""
     import struct
     require(len(args)==4096)
@@ -24,18 +24,31 @@ def check_handoff(args,offsets,regions,descriptors):
     require(field('Version','H')==2 and field('Revision','H')==1 and field('efiMode','B')==64)
     stride=field('MemoryMapDescriptorSize')
     require(40<=stride<=4096 and len(descriptors)==field('MemoryMapSize') and 0<len(descriptors)<=16<<20 and len(descriptors)%stride==0)
+    require(stride%8==0 and field('MemoryMapDescriptorVersion')==1)
     areas=[]
     for p in range(0,len(descriptors),stride):
         start,_,pages=struct.unpack_from('<QQQ',descriptors,p+8)
         require(start%4096==0 and pages>0 and start+pages*4096<=2**64)
-        areas.append((start,start+pages*4096))
+        areas.append((start,start+pages*4096,struct.unpack_from('<I',descriptors,p)[0]))
     areas.sort()
     require(all(a[1]<=b[0] for a,b in zip(areas,areas[1:])))
     kernel=field('kaddr')
     kc=field('KC_hdrs_vaddr','Q')
-    require(kernel%2097152==0 and kernel<=kc<=kernel+field('ksize')-32)
+    require(kernel%2097152==0 and kernel+field('ksize')<=0xfffff000)
+    if standalone:
+        require(kc==0 and field('kslide')==0 and kernel==0x200000)
+        require(any(a<=field('efiSystemTable') and field('efiSystemTable')+120<=b and kind==6 for a,b,kind in areas))
+    else:
+        require(kernel<=kc<=kernel+field('ksize')-32)
     bounds=[]
     for p,n in [*regions,(kernel,field('ksize')),(field('MemoryMap'),len(descriptors)),(field('deviceTreeP'),field('deviceTreeLength'))]:
         require(0<p<p+n<=2**32 and all(p+n<=a or b<=p for a,b in bounds))
+        cursor=p
+        for start,end,kind in areas:
+            if start<=cursor<end:
+                require(kind in (1,2))
+                cursor=min(end,p+n)
+                if cursor==p+n:break
+        require(cursor==p+n)
         bounds.append((p,p+n))
     return bounds

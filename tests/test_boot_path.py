@@ -1,0 +1,37 @@
+import json,plistlib,subprocess as sp,unittest
+from pathlib import Path
+from driver_symbols import audit,reachable
+from inspect_macho import inspect
+
+class BootPath(unittest.TestCase):
+    def test_range_availability(self):
+        sp.run(['clang','-Wall','-Werror','-fshort-wchar','tests/availability.c','-o','build/check-availability'],check=True)
+        sp.run(['build/check-availability'],check=True)
+    def test_aliases(self):
+        root=Path('build/iig-research')
+        kernel=root/'kernel.layout-probe'
+        addresses={}
+        for row in sp.check_output(['llvm-nm','-g','--defined-only',kernel],text=True).splitlines():
+            fields=row.split()
+            if len(fields)==3:addresses[fields[2]]=fields[0]
+        aliases=(root/'symbolsets/all-alias.exp').read_text().splitlines()
+        self.assertEqual(len(aliases),113)
+        for row in aliases:
+            target,alias=row.split()
+            self.assertEqual(addresses[target],addresses[alias],alias)
+        self.assertIn('__LINKINFO',inspect(str(kernel))['names'])
+        raw=(root/'symbolsets/symbolsets.plist').read_bytes()
+        self.assertIn(raw,kernel.read_bytes())
+        self.assertEqual(len(plistlib.loads(raw)['SymbolsSets']),9)
+    def test_driver_dependencies(self):
+        actual=audit()
+        self.assertEqual(actual,json.loads(Path('build/driver-symbols.json').read_text()))
+        rows=actual['drivers']
+        self.assertEqual(len(rows),23)
+        self.assertTrue(all(not (d['missing'] or d['outside_dependencies'] or d['weak_missing']) for d in rows.values()))
+        self.assertEqual([k for k,v in rows.items() if v['stock_unavailable']],['com.apple.driver.AppleEFINVRAM'])
+        self.assertEqual(rows['com.apple.driver.AppleEFINVRAM']['stock_unavailable'],
+                         sorted(Path('patches/25G342-Unsupported.exports').read_text().splitlines()))
+    def test_cycle(self):
+        graph={'a':{'dependencies':['b']},'b':{'dependencies':['a','c']},'c':{},'d':{}}
+        self.assertEqual(reachable(graph,'a'),{'b','c'})

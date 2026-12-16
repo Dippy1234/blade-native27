@@ -44,7 +44,7 @@ static int fileset(File *f){
        while(j<sizeof(id)&&id[j]==target[j])j++;
        if(j==sizeof(id)){
          Layout layout;
-         if(kernel||!kernel_layout(f,size,off,&layout))return 0;
+         if(kernel||!kernel_layout(f,size,off,&layout)||layout.header_va!=pair64(cmd+2))return 0;
          kernel=1;
        }
      }

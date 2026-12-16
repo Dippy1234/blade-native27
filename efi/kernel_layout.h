@@ -9,12 +9,15 @@ static int label16(const D *p,const char *s){
  return !*s;
 }
 typedef struct {U first,last;} Span;
-typedef struct {U entry,entry_file,zero_bytes;D ranges;} Layout;
+typedef struct {U entry,entry_file,zero_bytes,header_va;D ranges;} Layout;
 static int kernel_layout(File *f,U size,U off,Layout *result){
  D h[8];
  if(off>size||size-off<32||!read_at(f,off,h,32)||h[0]!=0xfeedfacf||
     h[1]!=0x01000007||h[3]!=2||!h[4]||h[4]>4096||h[5]>(16U<<20)||
     h[5]>size-off-32)return 0;
+ // kernel_mach_header_is_in_fileset() selects the fileset rebase path.
+ if(off&&!(h[6]&0x80000000U))return 0;
+ U header_va=0;
  U pos=off+32,end=pos+h[5],rip=0,start=0,limit=0,file=0,zero=0;
  Span spans[64];
  D used=0,hib=0;
@@ -23,6 +26,7 @@ static int kernel_layout(File *f,U size,U off,Layout *result){
    if(end-pos<8||!read_at(f,pos,cmd,8))return 0;
    D len=cmd[1];
    if(len<8||(len&7)||len>end-pos)return 0;
+   if(!i&&cmd[0]!=25)return 0;
    if(cmd[0]==5){ // LC_UNIXTHREAD, x86_THREAD_STATE64
      D pc[2];
      if(rip||len!=184||!read_at(f,pos,cmd,16)||cmd[2]!=4||cmd[3]!=42||
@@ -31,6 +35,10 @@ static int kernel_layout(File *f,U size,U off,Layout *result){
      if(len<72||!read_at(f,pos,cmd,72)||72ULL+80ULL*cmd[16]!=len)return 0;
      U va=pair64(cmd+6),vs=pair64(cmd+8),p=pair64(cmd+10),n=pair64(cmd+12);
      if(p>size||n>size-p||vs>~(U)0-va)return 0;
+     if(!i){
+       if(!label16(cmd+2,"__TEXT")||p!=off||!va||n<end-off)return 0;
+       header_va=va;
+     }
      if(!vs&&label16(cmd+2,"__CTF")){pos+=len;continue;}
      if(n>vs||vs>~(U)0-zero)return 0;
      if(vs){
@@ -55,7 +63,7 @@ static int kernel_layout(File *f,U size,U off,Layout *result){
    pos+=len;
  }
  if(pos!=end||!rip||rip<start||rip>=limit)return 0;
- result->entry=rip;result->entry_file=file+(rip-start);
+ result->header_va=header_va;result->entry=rip;result->entry_file=file+(rip-start);
  result->zero_bytes=zero;result->ranges=used;
  return 1;
 }

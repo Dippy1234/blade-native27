@@ -41,7 +41,10 @@ members.append(last)
 require(len(set(members))==len(members) and b/'rootprobe/IOKitBSDInit.o' in members)
 require(all(p.resolve().is_relative_to(b) and p.suffix=='.o' for p in members))
 probe=out/'kernel.layout-probe'
-cmd=[ld,*flags,'-alias_list',b/'kernel-cpp/vm.exp','-map',out/'kernel.map','-o',probe,
+from symbolsets import generate
+aliases,symbolsets=generate(out)
+cmd=[ld,*flags,'-alias_list',aliases,'-sectcreate','__LINKINFO','__symbolsets',symbolsets,
+     '-segprot','__LINKINFO','r--','r--','-map',out/'kernel.map','-o',probe,
      '-force_load',b/'entry/intel.a',*members]
 with (out/'link.log').open('w') as log:sp.run(cmd,stderr=log,check=True)
 meta=inspect(str(probe))

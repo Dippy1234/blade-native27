@@ -27,6 +27,9 @@ static int equal(Guid *a,Guid *b){
  for(int i=0;i<16;i++) if(((B*)a)[i]!=((B*)b)[i]) return 0;
  return 1;
 }
+#ifdef BLADE_SURVEY_END
+#include "availability.h"
+#endif
 static void memory(Services *s){
  U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
  U (*alloc)(D,U,void**)=s->slot[5];
@@ -37,7 +40,7 @@ static void memory(Services *s){
  U cap=n;
  void *buf=0;
  if(alloc(2,n,&buf))goto fail;
- if(map(&n,buf,&key,&stride,&version)||n>cap||stride<40||n%stride){
+ if(map(&n,buf,&key,&stride,&version)||!n||n>cap||stride<40||(stride&7)||n%stride){
    release(buf);goto fail;
  }
  U pages=0;
@@ -45,9 +48,20 @@ static void memory(Services *s){
    B *d=(B*)buf+i;
    if(*(D*)d==7)pages+=*(U*)(d+24);
  }
+#ifdef BLADE_SURVEY_END
+ U first=0;
+ int status=version==1?available(buf,n,stride,0x100000,BLADE_SURVEY_END,&first):-1;
+#endif
  release(buf);
  puts16(L"Map descriptors ");number(n/stride,10);
- puts16(L"  conventional MiB ");number(pages/256,10);return;
+ puts16(L"  conventional MiB ");number(pages/256,10);
+#ifdef BLADE_SURVEY_END
+ puts16(L"\r\nResearch range [0x100000, 0x");number(BLADE_SURVEY_END,16);puts16(L") ");
+ if(status<0)puts16(L"invalid map");
+ else if(status)puts16(L"free at snapshot");
+ else {puts16(L"unavailable at 0x");number(first,16);}
+#endif
+ return;
 fail: puts16(L"Map unavailable");
 }
 #ifdef BLADE_PREFLIGHT
