@@ -3,7 +3,7 @@ from inspect_macho import require
 from pe import verify
 import struct,sys,stat,os,hashlib
 from pathlib import Path
-def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI'),payload=None):
+def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI'),payload=None,probes=None):
     require(stat.S_ISREG(path.lstat().st_mode))
     with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
         length=os.fstat(f.fileno()).st_size
@@ -41,6 +41,12 @@ def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI'),payload=None):
                 c=struct.unpack('<I',read(fat+4*c,4))[0]&0xfffffff
             require(c>=0xffffff8)
             return data[:n]
+        if probes:
+            for name,probe in probes.items():
+                blob=extract(b'PROBES     ',name,64<<20)
+                verify(blob)
+                require(blob==probe.read_bytes())
+                print('EFI/PROBES/'+probe.name,hashlib.sha256(blob).hexdigest())
         if payload:
             blob=extract(b'BLADE27    ',b'FLAT    BIN',64<<20)
             require(blob==payload.read_bytes())

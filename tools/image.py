@@ -43,7 +43,7 @@ start=133120,type=7C3457EF-0000-11AA-AA11-00306543ECAC,name=Empty-reservation
     check(img,binary,payload)
     print(img,hashlib.sha256(loader).hexdigest(),'NO APFS / NO ROOT')
     return img
-def make_esp(esp,loader,payload):
+def make_esp(esp,loader,payload,probes=None):
     run('mkfs.fat','-F','32','-s','1','-h','2048','-n','BLADE27',esp)
     data=bytearray(esp.read_bytes())
     reserved=struct.unpack_from('<H',data,14)[0]
@@ -52,7 +52,8 @@ def make_esp(esp,loader,payload):
     def offset(c):return (reserved+2*fat+c-2)*512
     def entry(c,i,name,target,size=0):
         require(len(name)==11)
-        struct.pack_into('<11sB14xHI',data,offset(c)+32*i,name,32 if size else 16,target,size)
+        require(0<=i<16 and 2<=c and 0<=target<0xffffff0)
+        struct.pack_into('<11sB8xH4xHI',data,offset(c)+32*i,name,32 if size else 16,target>>16,target&65535,size)
     count=(len(loader)+511)//512
     require(count<64000 and offset(5+count)<=len(data))
     for c in range(3,5+count):
@@ -80,6 +81,27 @@ def make_esp(esp,loader,payload):
                 struct.pack_into('<I',data,(reserved+copy*fat)*512+4*c,
                                  0xfffffff if c in (folder,free-1) else c+1)
         data[offset(folder+1):offset(folder+1)+len(blob)]=blob
+    if probes:
+        require(not payload and len(probes)<=14)
+        folder=free
+        free+=1
+        entry(3,3,b'PROBES     ',folder)
+        entry(folder,0,b'.          ',folder)
+        entry(folder,1,b'..         ',3)
+        for copy in range(2):
+            struct.pack_into('<I',data,(reserved+copy*fat)*512+4*folder,0xfffffff)
+        for i,(name,path) in enumerate(probes.items(),2):
+            blob=path.read_bytes()
+            verify(blob)
+            first=free
+            free+=(len(blob)+511)//512
+            require(offset(free)<=len(data) and 4*free<=512*fat)
+            entry(folder,i,name,first,len(blob))
+            data[offset(first):offset(first)+len(blob)]=blob
+            for c in range(first,free):
+                for copy in range(2):
+                    struct.pack_into('<I',data,(reserved+copy*fat)*512+4*c,
+                                     c+1 if c+1<free else 0xfffffff)
     for sec in (1,7):
         struct.pack_into('<II',data,512*sec+488,(len(data)-offset(free))//512,free)
     esp.write_bytes(data)
