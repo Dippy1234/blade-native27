@@ -14,7 +14,15 @@ prefix=str(Path.home()/'w/dvm/out/k27/xnu')+'/'
 units='''osfmk/kern/startup.c osfmk/kern/sched_prim.c osfmk/kern/kalloc.c osfmk/kern/task.c osfmk/kern/processor.c osfmk/kern/thread.c osfmk/kern/bootprofile.c osfmk/vm/vm_init.c bsd/kern/bsd_init.c bsd/kern/kern_exec.c bsd/kern/ubc_subr.c bsd/vfs/vfs_subr.c iokit/Kernel/IOStartIOKit.cpp iokit/Kernel/IOService.cpp pexpert/i386/pe_init.c pexpert/i386/pe_bootargs.c pexpert/i386/pe_kprintf.c pexpert/i386/pe_interrupt.c'''.split()
 wide='--remaining' in sys.argv
 batch=wide or '--providers' in sys.argv
-if batch:
+if '--platform' in sys.argv:
+    batch=True
+    out=Path('build/platform')
+    out.mkdir(exist_ok=True)
+    units=sorted({r['file'][len(prefix):] for r in db if r['file'].startswith(prefix) and r['file'].endswith('.cpp')
+        and re.fullmatch(r'[A-Za-z0-9_./+-]+',r['file']) and '..' not in r['file']
+        and (src/r['file'][len(prefix):]).is_file()})
+    units.extend('osfmk/corecrypto/'+k+'.c' for k in ['ccdrbg','cccbc','ccmode_gcm_gf_mult','ccmode_gcm_mult_h'])
+elif batch:
     out=Path('build/remaining' if wide else 'build/providers')
     out.mkdir(exist_ok=True)
     ranked=json.loads(Path('build/remaining.json' if wide else 'build/providers.json').read_text())
@@ -39,6 +47,9 @@ for u in units:
     inc.extend([base/'fakeroot-x86/usr/local/include/kernel',base/'fakeroot-x86/usr/local/include',private,private/'platform',Path(sp.check_output(['clang','-print-resource-dir'],text=True).strip())/'include'])
     opts=['-std=gnu++20','-fno-rtti','-fno-exceptions'] if unit.suffix=='.cpp' else ['-std=gnu17']
     if (cfg/'meta_features.h').exists():opts+=['-include','meta_features.h']
+    if '--platform' in sys.argv:
+        if unit.suffix=='.cpp':opts+=['-include','tools/typed_cpp.h']
+        else:opts+=['-I'+str(src/'EXTERNAL_HEADERS/corecrypto')]
     obj=out/((u.replace('/','__') if batch else unit.stem)+'.o')
     obj.unlink(missing_ok=True)
     args=['clang','-target','x86_64-apple-macos26','-nostdinc','-ffreestanding','-mkernel','-mno-red-zone','-msoft-float','-fblocks','-fno-common','-O2',*['-I'+str(i) for i in inc],*['-D'+x for x in defs],*opts,'-c',str(src/u),'-o',str(obj)]
