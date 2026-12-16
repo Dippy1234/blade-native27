@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Blade XNU RAM Test
+Comment=Back up the Micron diagnostic and install the returning Intel XNU staging test
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/install_survey.py --staging
+Icon=drive-removable-media
+Terminal=false
+Categories=System;

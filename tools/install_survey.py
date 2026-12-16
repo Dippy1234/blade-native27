@@ -1,4 +1,4 @@
-"""Interactive, unprivileged installation of the returning survey only."""
+"""Interactive, unprivileged installation of the returning diagnostics."""
 import hashlib,json,os,shutil,stat,subprocess,tempfile
 from pathlib import Path
 from datetime import datetime,timezone
@@ -7,6 +7,8 @@ PROJECT=Path(__file__).resolve().parents[1]
 BUILT=PROJECT/'build/EFI/BOOT/BOOTX64.EFI'
 EXPECTED='2ebad33adaa501b0c6df4e6ece27eebe5bbcf2958b020c5bf5a0720d01190eb0'
 SOURCE=PROJECT/'private/confirmed-surveys'/EXPECTED/'BOOTX64.EFI'
+STAGING='4fbef0472cabcb29729c79631e3bc0e50e5f63f5187b3967fb3ba5f178d737b3'
+STAGE_SOURCE=PROJECT/'private/confirmed-surveys'/STAGING/'BOOTX64.EFI'
 IDENTITY='8d9da266ac9af7c37cc0d20beda7c8671f28add4d9ca882e3903ca3589480377'
 ESP='c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 
@@ -79,8 +81,8 @@ def snapshot(root):
         files[p.relative_to(root)]=value
     return files
 
-def deploy(root,backup_dir,blob,recheck):
-    require(digest(blob)==EXPECTED,'Diagnostic checksum mismatch.')
+def deploy(root,backup_dir,blob,recheck,expected=EXPECTED):
+    require(expected in (EXPECTED,STAGING) and digest(blob)==expected,'Diagnostic checksum mismatch.')
     efi=root/'EFI'
     dest=efi/'BOOT/BOOTX64.EFI'
     require(not any(p.is_symlink() for p in (efi,dest.parent,dest)),'Unexpected link in EFI path.')
@@ -102,6 +104,9 @@ def deploy(root,backup_dir,blob,recheck):
     try:
         require(tmp.read_bytes()==blob,'Temporary file verification failed.')
         recheck()
+        if expected==STAGING:
+            require(backup and before.get(Path('BOOT/BOOTX64.EFI'))==EXPECTED
+                    and digest(dest.read_bytes())==EXPECTED,'Working survey changed. Copy cancelled.')
         os.replace(tmp,dest)
         require(dest.read_bytes()==blob,'Readback failed. Check your local backup before booting.')
     finally:
@@ -112,7 +117,7 @@ def deploy(root,backup_dir,blob,recheck):
         backup_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
         receipt=backup.parent if backup else Path(tempfile.mkdtemp(prefix='BLADEEFI-',dir=backup_dir))
         (receipt/'verified.json').write_text(json.dumps(dict(
-            utc=datetime.now(timezone.utc).isoformat(),sha256=EXPECTED,size=len(blob),
+            utc=datetime.now(timezone.utc).isoformat(),sha256=expected,size=len(blob),
             previous=before.get(Path('BOOT/BOOTX64.EFI')) if backup else None)))
     except OSError:
         return 'Diagnostic installed and verified. Could not save the local receipt.'
@@ -191,6 +196,38 @@ def repair(link,root,dialog):
     image.with_suffix('.checked').write_text('UDisks repair and consistency check passed.\n')
     dialog('BLADEEFI repaired and checked. Reopen Install Blade EFI Diagnostic to install the 30-second test.')
 
+def install_staging(link,root,dialog):
+    original=fingerprint(link)
+    target='512 GB Micron USB • serial ending 006D • '+str(original[0])+'\nBLADEEFI • 1 GiB FAT32 • partition 1'
+    blob=STAGE_SOURCE.read_bytes()
+    require(digest(blob)==STAGING,'XNU staging test checksum mismatch.')
+    if not dialog(target+'\n\nClose windows using this drive. Mount if needed and check the current EFI file. Installation requires separate confirmation.',True,'Check SSD'):return
+    def guard(expected_root):
+        require(identify()==(link,expected_root) and fingerprint(link)==original,'Device or mount changed.')
+    guard(root)
+    if root is None:
+        command('/usr/bin/udisksctl','mount','-b',str(link))
+        _,root=identify()
+    require(root is not None,'Mount unavailable.')
+    guard(root)
+    require(not os.statvfs(root).f_flag & os.ST_RDONLY,'Read-only volume. Stop and check the filesystem.')
+    dest=root/'EFI/BOOT/BOOTX64.EFI'
+    require(dest.is_file() and dest.stat().st_size in (SOURCE.stat().st_size,len(blob)),
+            'Unexpected current EFI. Installation cancelled.')
+    current=digest(dest.read_bytes())
+    require(current in (EXPECTED,STAGING),'Unrecognized EFI. Installation cancelled.')
+    if current==EXPECTED:
+        if not dialog(target+'\n\nThe working 30-second diagnostic is present. Back up the EFI folder locally and replace only EFI/BOOT/BOOTX64.EFI with the returning Intel XNU RAM test. No partition changes or reboot. Restore using Install Blade EFI Diagnostic.\n\nThe test copies XNU into RAM and releases it without running the kernel.', True,'Back up and install RAM test'):return
+        def recheck():guard(root)
+        guard(root)
+        require(digest(dest.read_bytes())==EXPECTED,'Original diagnostic changed.')
+        result=deploy(root,PROJECT/'private/efi-backups',blob,recheck,STAGING)
+    else:result='XNU staging test already installed and verified.'
+    guard(root)
+    command('/usr/bin/udisksctl','unmount','-b',str(link))
+    guard(None)
+    dialog(result+'\n\nBLADEEFI unmounted. At your next planned F12 boot, select the Micron SSD. Photograph the PASS or FAIL line before the 30-second timer expires.')
+
 def main():
     import gi
     gi.require_version('Gtk','3.0')
@@ -214,6 +251,7 @@ def main():
         require(digest(blob)==EXPECTED,'Diagnostic checksum mismatch.')
         link,root=identify()
         import sys
+        if sys.argv[1:]==['--staging']:return install_staging(link,root,dialog)
         if sys.argv[1:]==['--repair']:return repair(link,root,dialog)
         if root and os.statvfs(root).f_flag & os.ST_RDONLY:
             return dialog('BLADEEFI is read-only. Close this window and open Repair Blade EFI on the desktop.')

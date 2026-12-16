@@ -27,6 +27,7 @@ _Static_assert(sizeof(boot_args)==4096,"Intel boot_args");
 _Static_assert(PAYLOAD_BYTES>=0x100000 && PAYLOAD_BYTES%4096==0 && START+PAYLOAD_BYTES+EXTRA<0xffffffff,"low pages");
 extern const B blade_payload[PAYLOAD_BYTES];
 static const B *volatile payload=blade_payload;
+#ifndef BLADE_RETURN_ONLY
 extern void blade_transition(D args,D entry,U top);
 typedef struct { W scan,unicode; } Key;
 typedef struct { void *reset; U (*read)(void *,Key *); void *event; } Input;
@@ -44,6 +45,7 @@ static int confirm(System *st){
     return 1;
 }
 
+#endif
 static int video(Mode *m,boot_args *a){
     if(!m || !m->info || m->size<sizeof(Info))return 0;
     Info *i=m->info;
@@ -69,10 +71,14 @@ static int video(Mode *m,boot_args *a){
     return 1;
 }
 
-enum Result { CANCEL, EXITED, STOP, TREE_FAILED, RAM_FAILED };
+enum Result { CANCEL, EXITED, STOP, TREE_FAILED, RAM_FAILED, VERIFIED, COPY_FAILED };
 static enum Result leave(Services *s,void *image,boot_args *args){
     U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
+#ifdef BLADE_RETURN_ONLY
+    (void)image;
+#else
     U (*finish)(void*,U)=s->slot[26];
+#endif
     for(int attempt=0;attempt<2;attempt++){
         U n=MAP_BYTES,key=0,stride=0;
         D version=0;
@@ -83,9 +89,13 @@ static enum Result leave(Services *s,void *image,boot_args *args){
         args->MemoryMapSize=n;
         args->MemoryMapDescriptorSize=stride;
         args->MemoryMapDescriptorVersion=version;
+#ifdef BLADE_RETURN_ONLY
+        return VERIFIED;
+#else
         U status=finish(image,key);
         if(!status)return EXITED;
         if(status!=INVALID_KEY)return STOP;
+#endif
     }
     return STOP;
 }
@@ -105,9 +115,16 @@ static enum Result stage(Services *s,void *image,Mode *mode,B *dst,U hz){
     (void)hz;
 #endif
     for(U i=0;i<PAYLOAD_BYTES;i++)dst[i]=src[i];
+#ifdef BLADE_RETURN_ONLY
+    for(U i=0;i<PAYLOAD_BYTES;i++)
+        if(((volatile B*)dst)[i]!=src[i])return COPY_FAILED;
+#endif
     return leave(s,image,a);
 }
 
+#ifdef BLADE_RETURN_ONLY
+#include "return_only.h"
+#else
 static U reject(System *st,const W *reason){
     if(st->out)st->out->print(st->out,reason);
     return INVALID_KEY;
@@ -157,3 +174,4 @@ cancel:
     release(address,count);
     return reject(st,reason);
 }
+#endif
