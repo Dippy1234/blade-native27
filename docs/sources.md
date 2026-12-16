@@ -79,3 +79,6 @@ At the pinned Apple revision, pexpert/gen/pe_gen.c defines the consuming PE_get_
 
 ### Boot CPU descriptors
 Pinned osfmk/i386/mp_desc.c provides fix_desc64, cpu_data_alloc, cpu_desc_init, cpu_desc_load and cpu_syscall_init. The layout tests use osfmk/i386/seg.h, osfmk/i386/tss.h, the generated build/entry/assym.s and symbols from the linked CPU kernel. Only the descriptor converter runs in the host harness.
+
+### Clock diagnostic
+Apple osfmk/i386/tsc.c contains EFI_get_frequency and tsc_init. osfmk/i386/rtclock.c initializes the nanotime scale. The host test exercises the pinned TSC code with modeled CPU inputs and the SecureDT parser. The ELF host harness never runs kernel clock code that requires privileged access.

@@ -46,7 +46,16 @@ __attribute__((noreturn)) void blade_checkpoint(const boot_args *args,uint64_t f
     extern int blade_cpu_ready(void);
     if(!blade_cpu_ready())STOP();
 #endif
+#ifdef BLADE_CLOCK
+    extern void blade_enter_clock(uint64_t);
+    blade_enter_clock(fb);
+    STOP();
+}
+__attribute__((noreturn)) void blade_clock_banner(uint64_t fb,unsigned stride){
+    banner((volatile unsigned *)fb,stride);
+#else
     banner((volatile unsigned *)fb,args->Video.v_rowBytes/4);
+#endif
     __asm__ volatile("mfence" ::: "memory");
     STOP();
 }

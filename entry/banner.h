@@ -2,7 +2,10 @@
 static inline __attribute__((always_inline)) void banner(volatile unsigned *pixels, unsigned stride) {
     static const unsigned char glyphs[][5] = {
         {99,20,8,20,99}, {127,2,4,8,127}, {63,64,64,64,63}, {0},
-#ifdef BLADE_CPU
+#ifdef BLADE_CLOCK
+        {1,1,127,1,1}, {38,73,73,73,50}, {62,65,65,65,34}, {0},
+        {62,65,65,65,62}, {127,8,20,34,65}
+#elif defined(BLADE_CPU)
         {62,65,65,65,34}, {127,9,9,9,6}, {63,64,64,64,63}, {0},
         {62,65,65,65,62}, {127,8,20,34,65}
 #elif defined(BLADE_SWITCH)

@@ -27,6 +27,9 @@ static bool os_add3_overflow(uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t *out)
 const B blade_payload[PAYLOAD_BYTES]={1};
 void blade_transition(D args,D entry,U top){abort();}
 
+#ifdef BLADE_CLOCK
+#include "clock_profile.h"
+#endif
 static int mode;
 static U get(Rng *r,Guid *algo,U n,B *data){
     assert(!algo && n==64);
@@ -79,6 +82,9 @@ static U finish(void *handle,U key){
     assert(a->kaddr+a->ksize+TABLE_BYTES==START+sizeof(image));
     SecureDTInit(image+(a->deviceTreeP-START),a->deviceTreeLength);
     assert(blade_tree_ok());
+#ifdef BLADE_CLOCK
+    check_clock();
+#endif
 #ifdef BLADE_MAPS
     assert(a->PhysicalMemorySize==BLADE_INSTALLED && TABLE_BYTES==578*4096);
     if(exits==2){

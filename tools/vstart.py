@@ -15,7 +15,7 @@ research=b/'iig-research'
 def run(*args):
     sp.run(args,check=True)
 
-def kernel(out,idt,platform,tables,maps,switch,cpu):
+def kernel(out,idt,platform,tables,maps,switch,cpu,clock):
     out.mkdir(exist_ok=True)
     src=Path('src/xnu/osfmk/i386/i386_init.c')
     orig=src.read_text()
@@ -58,6 +58,12 @@ def kernel(out,idt,platform,tables,maps,switch,cpu):
     if cpu:
         table_flags.append('-DBLADE_CPU')
         modified=modified.replace(before,Path('entry/cpu.inc').read_text()+'\n'+before)
+    if clock:
+        table_flags.append('-DBLADE_CLOCK')
+        modified=modified.replace(before,Path('entry/clock.inc').read_text()+'\n'+before)
+        checkpoint='\tkernel_debug_string_early("i386_init");'
+        require(modified.count(checkpoint)==1)
+        modified=modified.replace(checkpoint,Path('entry/clock_check.inc').read_text()+checkpoint)
     local=out/src.name
     local.write_text(modified)
     (out/'checkpoint.patch').write_text(''.join(difflib.unified_diff(
@@ -100,20 +106,35 @@ def kernel(out,idt,platform,tables,maps,switch,cpu):
     (out/'kernel.json').write_text(json.dumps(dict(meta=meta,layout=layout,bootstrap=report),indent=2))
     return layout['entry'],image
 
-def build(idt=False,platform=False,tables=False,maps=False,switch=False,cpu=False):
+def build(idt=False,platform=False,tables=False,maps=False,switch=False,cpu=False,clock=False):
+    cpu=cpu or clock
     switch=switch or cpu
     maps=maps or switch
     tables=tables or maps
     platform=platform or tables
     idt=idt or platform
-    out=b/('cpu-entry' if cpu else 'switch-entry' if switch else 'maps-entry' if maps else 'tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
-    entry,image=kernel(out,idt,platform,tables,maps,switch,cpu)
+    out=b/('clock-entry' if clock else 'cpu-entry' if cpu else 'switch-entry' if switch else 'maps-entry' if maps else 'tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
+    entry,image=kernel(out,idt,platform,tables,maps,switch,cpu,clock)
     def instructions(symbol):
         result=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+symbol,
                                 out/'kernel'],text=True)
         return result.split('<'+symbol+'>:',1)[1]
     start=instructions('_vstart')
     marker=instructions('_blade_checkpoint')
+    if clock:
+        entry_path=instructions('_blade_enter_clock')
+        wrapper=instructions('_x86_init_wrapper')
+        init=instructions('_i386_init')
+        require('<_i386_init>' in entry_path and '<_x86_init_wrapper>' in entry_path)
+        require(wrapper.index('%rsp')<wrapper.index('callq'))
+        sequence=['<_pal_i386_init>','<_tsc_init>','<_rtclock_early_init>','<_mach_absolute_time>','<_blade_clock_banner>']
+        require([init.index(k) for k in sequence]==sorted(init.index(k) for k in sequence))
+        require('hlt' in init and '<_kernel_startup_bootstrap>' not in init)
+        detail=entry_path+wrapper+init+instructions('_tsc_init')+instructions('_rtclock_early_init')
+        require(not any(x in detail for x in ('xmm','ymm','zmm')))
+        (out/'clock.dis').write_text(detail)
+        require('<_blade_enter_clock>' in marker)
+        marker+=instructions('_blade_clock_banner')
     prefix=start.split('<_blade_checkpoint>',1)
     require(len(prefix)==2 and 'callq' in prefix[0].splitlines()[-1])
     early=prefix[0]
@@ -185,7 +206,7 @@ def build(idt=False,platform=False,tables=False,maps=False,switch=False,cpu=Fals
     (out/'checkpoint.dis').write_text('_vstart:'+start+'\n_fix_desc64:'+fix+'\n_blade_checkpoint:'+marker)
     require('<_BootPML4>' in marker and 'hlt' in marker and 'retq' not in marker)
     if cpu:
-        require(marker.count('callq')==1 and marker.rindex('%cr3')<marker.index('<_blade_cpu_ready>')<marker.index('mfence'))
+        require(marker.count('callq')==1+int(clock) and marker.rindex('%cr3')<marker.index('<_blade_cpu_ready>')<marker.index('mfence'))
         setup=instructions('_blade_cpu_ready')
         order=['<_cpu_data_alloc>','<_cpu_desc_init>','<_cpu_desc_load>','sgdt','sidt','sldt','strw','<_cpu_syscall_init>']
         positions=[setup.index(k) for k in order]
@@ -211,10 +232,10 @@ def build(idt=False,platform=False,tables=False,maps=False,switch=False,cpu=Fals
     stub=raw[p:p+n]
     validate(stub)
     run(*cc,f'-DPAYLOAD_PATH="{out}/payload.bin"','entry/embed.S','-o',out/'embed.obj')
-    run(*cc,*(['-DBLADE_SWITCH'] if switch else []),*(['-DBLADE_MAPS'] if maps else []),*(['-DBLADE_TABLES'] if tables else []),*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
+    run(*cc,*(['-DBLADE_CLOCK'] if clock else []),*(['-DBLADE_SWITCH'] if switch else []),*(['-DBLADE_MAPS'] if maps else []),*(['-DBLADE_TABLES'] if tables else []),*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
         '-Wall','-Wextra','-Werror','entry/loader.c','-o',out/'loader.obj')
-    target=out/('CPU.EFI' if cpu else 'SWITCH.EFI' if switch else 'MAPS.EFI' if maps else 'TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
+    target=out/('CLOCK.EFI' if clock else 'CPU.EFI' if cpu else 'SWITCH.EFI' if switch else 'MAPS.EFI' if maps else 'TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
     run('lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application',
         '/entry:efi_main','/base:0x10000000','/out:'+str(target),out/'loader.obj',out/'transition.obj',out/'embed.obj')
     data=target.read_bytes()
@@ -233,3 +254,4 @@ if __name__=='__main__':
     build(maps=True)
     build(switch=True)
     build(cpu=True)
+    build(clock=True)

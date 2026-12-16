@@ -171,3 +171,6 @@ Rebuild using `python3 tools/vstart.py`, then run `python3 tools/map_rehearsal.p
 
 ## 16 December — boot CPU descriptor and syscall diagnostic
 Apple b51c3e042d71e1e6a72de1fd4681f5f9d8a8dc86. build/cpu-entry/CPU.EFI adds CPU 0 allocation, descriptor setup and system-call initialization after the diagnostic CR3 switch. XNU CPU OK requires descriptor, GS and system-call register checks. No physical marker observed. Rebuild with `python3 tools/vstart.py`. Evidence in build/cpu-entry/cpu.dis, kernel.json, regression.log and build/initial-tables/cpu-maps.json. The 512 GB USB drive still lacks a block node and stable identity in this session. No deployment or reboot.
+
+## 16 December — early Intel clock probe
+Apple b51c3e042d71e1e6a72de1fd4681f5f9d8a8dc86. build/clock-entry/CLOCK.EFI proceeds through the XNU boot stack transition into i386_init. The halt marker requires expected 2.304 GHz TSC and bus values, an advancing mach_absolute_time and the intended stack. Host tests exercised tsc_init with a modeled CPU, EFI tree and no privileged calls. No native clock or physical boot was verified. Rebuild via `python3 tools/vstart.py`. See build/clock-entry/clock.dis and regression.log. The first physical blocker is unchanged in build/clock-entry/target.json. No deployment, reboot or firmware changes.
