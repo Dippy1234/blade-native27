@@ -24,7 +24,7 @@ def hib_layout(path):
     require(addr<=txt[0]<=meta['rip']<sum(txt)<=addr+size and not txt[0]%4096)
     return dict(HIB_ADDR=addr,HIB_SIZE=size,TEXT_ADDR=txt[0],TEXT_SIZE=txt[1])
 
-def check():
+def check(cpu=False):
     report=initial_tables.check()
     out=Path('build/initial-tables')
     src=Path('src/xnu/osfmk/i386')
@@ -40,12 +40,15 @@ def check():
     phys=code[code.index('static int\nphysmap_init_L2('):code.index('void doublemap_init(uint8_t);')]
     double=code[code.index('void\ndoublemap_init(uint8_t randL3)'):code.index('idt64_hndl_table0[1] = DBLMAP')]+ '}\n'
     require('set_cr3' not in phys+double and 'dblmap_dist =' in double)
-    linked=Path('build/switch-entry')
+    linked=Path('build/cpu-entry' if cpu else 'build/switch-entry')
     meta=json.loads((linked/'kernel.json').read_text())
     require(meta['layout']['simulated_bytes']+278528==report['start'])
     layout=hib_layout(linked/'kernel')
     names={'_window','_master_boot_idt64','_low_intstack','_low_eintstack','_blade_checkpoint',
            '_vstart_trap_handler','_master_idt64'}
+    if cpu:
+        names.update(('_blade_cpu_ready','_master_ldt','_master_gdt','_master_ktss64','_master_sstk',
+                      '_hi64_sysenter','_hi64_syscall','_scdatas','_cpshadows','_cpu_data_ptr','_cpu_data_master'))
     symbols={}
     for line in subprocess.check_output(['llvm-nm',linked/'kernel'],text=True).splitlines():
         fields=line.split()
@@ -62,6 +65,12 @@ def check():
     constants.append(f'#define WINDOW_PA {window}ULL')
     addresses=list(symbols.values())+[layout['HIB_ADDR'],symbols['_low_eintstack']-1,
                 0xffffff8000000000+meta['layout']['simulated_bytes']+8192]
+    if cpu:
+        aliases=[symbols[k] for k in ('_master_ldt','_master_gdt','_master_ktss64','_master_sstk',
+                                      '_hi64_sysenter','_hi64_syscall','_cpshadows','_master_idt64')]
+        aliases.append(symbols['_master_sstk']+512)
+        constants.append('static const uint64_t cpu_aliases[]={'+','.join(hex(t)+'ULL' for t in aliases)+'};')
+        constants.append('#define CPU_ALIASES 1')
     constants.append('static const uint64_t live[]={'+','.join(hex(t)+'ULL' for t in addresses)+'};')
     constants.extend(f'#define {key} {val:#x}ULL' for key,val in layout.items())
     (out/'pinned_maps.h').write_text(code[:code.index('*/')+2]+'\n'+'\n'.join(constants)+'\n'+phys+double)
@@ -71,7 +80,8 @@ def check():
     report.update(layout,vector_aliases=len(traps),window_physical=window,framebuffer_test_base=0x4000000ffc,framebuffer_slot=492,
                   model_ram_gib=64,physmap_gib=68,offset_cases=256,extra_pages=72,
                   end_after_maps=report['end']+72*4096,remapped_idt=False)
-    (out/'maps.json').write_text(json.dumps(report,indent=2))
+    if cpu:report['cpu_aliases']=len(aliases)
+    (out/('cpu-maps.json' if cpu else 'maps.json')).write_text(json.dumps(report,indent=2))
     return report
 
 if __name__=='__main__':print(check())

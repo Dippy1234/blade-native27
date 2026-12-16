@@ -76,3 +76,6 @@ The pinned Apple osfmk/i386/i386_init.c supplies fillkpt, the first part of Idle
 
 ### Boot seed and switch diagnostics
 At the pinned Apple revision, pexpert/gen/pe_gen.c defines the consuming PE_get_random_seed call. osfmk/prng/prng_random.c defines the Intel request size and early_random initialization. osfmk/i386/i386_init.c provides the physical and double mappings and idt64_remap. The private diagnostics use a separate checkpoint routine for the high GDT alias, framebuffer and CR3 readback. Tests of the Apple seed reader use synthetic bytes. No firmware seed is saved.
+
+### Boot CPU descriptors
+Pinned osfmk/i386/mp_desc.c provides fix_desc64, cpu_data_alloc, cpu_desc_init, cpu_desc_load and cpu_syscall_init. The layout tests use osfmk/i386/seg.h, osfmk/i386/tss.h, the generated build/entry/assym.s and symbols from the linked CPU kernel. Only the descriptor converter runs in the host harness.

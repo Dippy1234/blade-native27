@@ -42,6 +42,10 @@ __attribute__((noreturn)) void blade_checkpoint(const boot_args *args,uint64_t f
     if(active!=next || gdtr.address!=HIGH+0x100000 ||
        !gates_valid(&idtr,(uint64_t)master_boot_idt64,(uint64_t)vstart_trap_handler,master_boot_idt64) ||
        args->Version!=kBootArgsVersion || args->deviceTreeP+4096ULL!=free_start)STOP();
+#ifdef BLADE_CPU
+    extern int blade_cpu_ready(void);
+    if(!blade_cpu_ready())STOP();
+#endif
     banner((volatile unsigned *)fb,args->Video.v_rowBytes/4);
     __asm__ volatile("mfence" ::: "memory");
     STOP();

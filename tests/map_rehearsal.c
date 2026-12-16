@@ -72,6 +72,10 @@ static void display(uint64_t direct_end){
         uint64_t pte=i<321 ? INTEL_PTE_NX|(0x4000000000ULL+i*4096)|0x1b : 0;
         assert(fb_tables[1024+i]==pte);
     }
+#ifdef CPU_ALIASES
+    for(unsigned i=0;i<sizeof(cpu_aliases)/sizeof(*cpu_aliases);i++)
+        assert(translate(cpu_aliases[i]+dblmap_dist)==(cpu_aliases[i]&0xffffffff));
+#endif
     assert(!idle_window(addr,8192,direct_end,IdlePML4,fb_tables,pa,start));
 }
 

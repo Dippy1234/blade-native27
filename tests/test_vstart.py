@@ -17,6 +17,23 @@ class Vstart(unittest.TestCase):
         self.assertEqual(report['end_after_maps']-report['start'],578*4096)
         self.assertGreater(report['framebuffer_test_base'],report['physmap_gib']<<30)
 
+        from pathlib import Path
+        import boot_cpu
+        from map_rehearsal import hib_layout
+        out=Path('build/cpu-entry')
+        boot_cpu.harness(out)
+        self.assertEqual(check(cpu=True)['cpu_aliases'],9)
+        image=bytearray((out/'payload.bin').read_bytes())
+        symbols=boot_cpu.symbols(out/'kernel')
+        layout=hib_layout(out/'kernel')
+        for name in ('cpu_data_ptr','cpu_data_master','scdatas','real_ncpus',
+                     'kernel_ldt_desc64','kernel_tss_desc64'):
+            i=symbols[name]-layout['HIB_ADDR']+(8 if name.startswith('kernel_') else 0)
+            image[i]^=1
+            with self.subTest(name=name),self.assertRaises(ValueError):
+                boot_cpu.check(image,symbols,layout)
+            image[i]^=1
+
     def test_high_framebuffer(self):
         subprocess.run(['clang','-Wall','-Werror','-O2','tests/window.c',
                         '-o','build/mock-window'],check=True)

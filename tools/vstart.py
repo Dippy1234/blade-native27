@@ -15,7 +15,7 @@ research=b/'iig-research'
 def run(*args):
     sp.run(args,check=True)
 
-def kernel(out,idt,platform,tables,maps,switch):
+def kernel(out,idt,platform,tables,maps,switch,cpu):
     out.mkdir(exist_ok=True)
     src=Path('src/xnu/osfmk/i386/i386_init.c')
     orig=src.read_text()
@@ -55,6 +55,9 @@ def kernel(out,idt,platform,tables,maps,switch):
     if switch:
         table_flags.append('-DBLADE_SWITCH')
         modified=modified.replace(anchor,Path('entry/switch.inc').read_text().rstrip())
+    if cpu:
+        table_flags.append('-DBLADE_CPU')
+        modified=modified.replace(before,Path('entry/cpu.inc').read_text()+'\n'+before)
     local=out/src.name
     local.write_text(modified)
     (out/'checkpoint.patch').write_text(''.join(difflib.unified_diff(
@@ -89,17 +92,22 @@ def kernel(out,idt,platform,tables,maps,switch):
     if maps:
         from interrupt_layout import audit
         report['interrupts']=audit(out,image)
+    if cpu:
+        import boot_cpu
+        from map_rehearsal import hib_layout
+        report['boot_cpu']=boot_cpu.check(image,boot_cpu.symbols(path),hib_layout(path))
     (out/'payload.bin').write_bytes(image)
     (out/'kernel.json').write_text(json.dumps(dict(meta=meta,layout=layout,bootstrap=report),indent=2))
     return layout['entry'],image
 
-def build(idt=False,platform=False,tables=False,maps=False,switch=False):
+def build(idt=False,platform=False,tables=False,maps=False,switch=False,cpu=False):
+    switch=switch or cpu
     maps=maps or switch
     tables=tables or maps
     platform=platform or tables
     idt=idt or platform
-    out=b/('switch-entry' if switch else 'maps-entry' if maps else 'tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
-    entry,image=kernel(out,idt,platform,tables,maps,switch)
+    out=b/('cpu-entry' if cpu else 'switch-entry' if switch else 'maps-entry' if maps else 'tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
+    entry,image=kernel(out,idt,platform,tables,maps,switch,cpu)
     def instructions(symbol):
         result=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+symbol,
                                 out/'kernel'],text=True)
@@ -176,7 +184,24 @@ def build(idt=False,platform=False,tables=False,maps=False,switch=False):
         require(early.count('callq')==1)
     (out/'checkpoint.dis').write_text('_vstart:'+start+'\n_fix_desc64:'+fix+'\n_blade_checkpoint:'+marker)
     require('<_BootPML4>' in marker and 'hlt' in marker and 'retq' not in marker)
-    require('callq' not in marker)
+    if cpu:
+        require(marker.count('callq')==1 and marker.rindex('%cr3')<marker.index('<_blade_cpu_ready>')<marker.index('mfence'))
+        setup=instructions('_blade_cpu_ready')
+        order=['<_cpu_data_alloc>','<_cpu_desc_init>','<_cpu_desc_load>','sgdt','sidt','sldt','strw','<_cpu_syscall_init>']
+        positions=[setup.index(k) for k in order]
+        require(positions==sorted(positions) and setup.count('rdmsr')>=9)
+        require('%gs:' not in setup[:positions[2]])
+        load=instructions('_cpu_desc_load')
+        require(load.index('wrmsr')<load.index('%gs:')<load.index('lgdt')<load.index('lidt')<load.index('lldt')<load.index('ltr'))
+        syscalls=instructions('_cpu_syscall_init')
+        require(syscalls.count('wrmsr')==7)
+        counter=instructions('_cpc_early_init')
+        require(setup.index('<_cpc_early_init>')<positions[0])
+        require('%gs:' not in counter)
+        audit=setup+load+syscalls+instructions('_cpu_desc_init')+instructions('_cpu_data_alloc')+counter
+        require(all(x not in audit for x in ('xmm','ymm','zmm')))
+        (out/'cpu.dis').write_text(audit)
+    else:require('callq' not in marker)
     require(all(x not in early+fix+marker for x in ('xmm','ymm','zmm','%gs:')))
     cc=['clang','--target=x86_64-pc-windows-msvc','-c']
     run(*cc,'efi/transition.S','-o',out/'transition.obj')
@@ -189,7 +214,7 @@ def build(idt=False,platform=False,tables=False,maps=False,switch=False):
     run(*cc,*(['-DBLADE_SWITCH'] if switch else []),*(['-DBLADE_MAPS'] if maps else []),*(['-DBLADE_TABLES'] if tables else []),*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
         '-Wall','-Wextra','-Werror','entry/loader.c','-o',out/'loader.obj')
-    target=out/('SWITCH.EFI' if switch else 'MAPS.EFI' if maps else 'TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
+    target=out/('CPU.EFI' if cpu else 'SWITCH.EFI' if switch else 'MAPS.EFI' if maps else 'TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
     run('lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application',
         '/entry:efi_main','/base:0x10000000','/out:'+str(target),out/'loader.obj',out/'transition.obj',out/'embed.obj')
     data=target.read_bytes()
@@ -207,3 +232,4 @@ if __name__=='__main__':
     build(tables=True)
     build(maps=True)
     build(switch=True)
+    build(cpu=True)
