@@ -1,4 +1,4 @@
-"""Offline standalone image handoff. No addresses in this rehearsal are dereferenced."""
+"""Offline research image handoff. No addresses in this rehearsal are dereferenced."""
 from pathlib import Path
 import json,struct,subprocess as sp
 from inspect_macho import require,inspect
@@ -25,7 +25,7 @@ def descriptor(kind,start,length):
     require(length>0 and length%4096==0)
     return struct.pack('<IIQQQQ8x',kind,0,start,0,length//4096,0)
 
-def run():
+def run(collection=False):
     out=Path('build/handoff')
     out.mkdir(exist_ok=True)
     (out/'apple_dt.inc').write_text(apple_parser())
@@ -41,14 +41,28 @@ def run():
     entry=image['rip']-0xffffff8000000000
     end=max(va+size for va,size,*_ in image['segments'])-0xffffff8000000000
     require(0x100000<=entry<0x200000<end<1<<32)
-    raw=sp.check_output([out/'check',str(end)])
+    params=[]
+    if collection:
+        from collection_probe import checked_layout
+        meta=checked_layout()
+        end=meta["physical_end"]
+        params=[str(meta["physical_header"])]
+    raw=sp.check_output([out/"check",str(end),*params])
     page,tree=raw[:4096],raw[4096:]
     offsets=json.loads(Path('build/layout.json').read_text())
     memory=descriptor(2,0x80000,0x3000)+descriptor(6,0x90000,0x1000)+descriptor(2,0x100000,end-0x100000)
     require(len(tree)==struct.unpack_from('<I',page,offsets['deviceTreeLength'])[0])
-    spans=check_handoff(page,offsets,[(0x80000,4096),(0x100000,0x100000)],memory,standalone=True)
+    spans=check_handoff(page,offsets,[(0x80000,4096),(0x100000,0x100000)],memory,standalone=not collection)
     result=dict(simulated=True,transfer=False,entry=hex(entry),args=hex(0x80000),
                 kernel_sha256=image['sha256'],tree_size=len(tree),loader_ranges=spans)
-    (out/'report.json').write_text(json.dumps(result,indent=2))
+    if collection:
+        kc=struct.unpack_from("<Q",page,offsets["KC_hdrs_vaddr"])[0]
+        require(kc==meta["physical_header"] and struct.unpack_from("<I",page,offsets["kslide"])[0]==0)
+        result.update(header=hex(kc),collection_sha256=meta["sha256"])
+    (out/("collection.json" if collection else "report.json")).write_text(json.dumps(result,indent=2))
     print(result)
-if __name__=='__main__':run()
+if __name__=='__main__':
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--collection',action='store_true')
+    run(parser.parse_args().collection)

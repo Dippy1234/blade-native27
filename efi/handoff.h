@@ -2,7 +2,7 @@
 #include <pexpert/i386/boot.h>
 #include "../rootprobe/identity.h"
 typedef struct {
- uint64_t args, map, tree, system, kernel, end, fb, fb_size;
+ uint64_t args, map, tree, system, kernel, end, fb, fb_size, kc_header;
  uint32_t map_size, stride, version, width, height, pixels, format;
 } Rehearsal;
 typedef struct {uint8_t *data; uint32_t n,limit;} Tree;
@@ -55,6 +55,7 @@ static int make_args(boot_args *out,const Rehearsal *r,const Tree *t){
  out->Video.v_display=GRAPHICS_MODE;out->Video.v_rowBytes=4*r->pixels;
  out->Video.v_width=r->width;out->Video.v_height=r->height;
  out->Video.v_depth=32;out->Video.v_baseAddr=r->fb;
- // Zero KC_hdrs_vaddr is deliberate for the standalone, unslid research executable.
+ if(r->kc_header&&((r->kc_header&4095)||r->kc_header<r->kernel||r->kc_header>r->end-4096))return 0;
+ out->KC_hdrs_vaddr=r->kc_header;
  return 1;
 }

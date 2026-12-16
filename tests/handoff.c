@@ -5,7 +5,7 @@
 #include "../efi/handoff.c"
 #include "apple_dt.inc"
 int main(int argc,char **argv){
- assert(argc==2);
+ assert(argc==2||argc==3);
  uint64_t end=strtoull(argv[1],0,10);
  BladeIdentity id={"11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222"};
  uint8_t seed[64]={0};
@@ -47,6 +47,9 @@ int main(int argc,char **argv){
  r.map+=1ULL<<32;assert(!make_args(&args,&r,&t));r.map-=1ULL<<32;
  r.tree=r.args;assert(!make_args(&args,&r,&t));r.tree=0x82000;
  r.format=3;assert(!make_args(&args,&r,&t));r.format=1;
+ r.kc_header=end;assert(!make_args(&args,&r,&t));
+ r.kc_header=0x200001;assert(!make_args(&args,&r,&t));
+ r.kc_header=argc==3?strtoull(argv[2],0,10):0;
  t.n=0;
  assert(blade_prepare(&args,&r,&t,seed,64,&id));
  assert(args.Video.v_baseAddr==r.fb&&args.Video.v_rowBytes==10240);
