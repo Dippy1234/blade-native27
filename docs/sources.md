@@ -23,3 +23,11 @@ The source branch remains b51c3e0. tools/layout_probe.py reads Intel C layouts w
 The experimental processor and thread objects passed the comparison. Task watchports, exec, VFS and IOService had unmatched records. The control nameidata is 416 bytes compared with 408 in the extracted kernel. kalloc and IOStartIOKit have no comparable allocation records. These six units were excluded. Reference objects were indexed for symbol names only. All linked code comes from the independent source build.
 
 rootprobe/probe.inc replaces IOFindBSDRoot in an isolated build copy. A future loader would supply two 37-byte NUL-terminated UUID strings under /chosen as blade-volume-uuid and blade-partition-uuid. The experiment checks IOMedia ancestry and the observed USB bridge. It deliberately panics on success or failure before returning to BSD, avoiding the generic HFS match and the BSD sd0a error path. This is a compile-only experiment. Never deploy it. Panic handling may itself trigger crash reporting. Registry property availability, UUID semantics, uniqueness, disk isolation and post-handoff reads all remain unverified. Tests exercise the pure guard with synthetic inputs only.
+
+## 16 December reference review
+Apple's README and tag snapshot confirm the Intel development build target and the 12377.121.6 control. The local pinned MakeInc.def and osfmk/{mach,device,gssd,UserNotification}/Makefile determine MIG flags and output filenames. bsd/conf/Makefile.template specifies separate syscall tracing generation. The raw syscalls.master hash equals the locally generated reference bsd.syscalls.master, despite absent unifdef. No 13432 source mapping inferred.
+- https://github.com/apple-oss-distributions/xnu
+- https://github.com/apple-oss-distributions/xnu/tags
+- https://github.com/AFK-surf/xnulinux describes the Linux FKI boundary. Check object symbols separately.
+- https://github.com/UniXNU/UniXNU and https://github.com/yzddmr6/onepluspad-2pro-macos are ARM64 platform references. No binary or device tree reuse.
+- https://uefi.org/specifications index inaccessible directly. Indexed boot service documentation at https://uefi.org/specs/UEFI/2.9_A/07_Services_Boot_Services.html used for image loading context only. Machine firmware specification revision unverified.

@@ -20,30 +20,37 @@ def run(args,**kw):
     return r.stdout
 master=src/'bsd/kern/syscalls.master'
 run(['bash',master.with_name('makesyscalls.sh'),master],cwd=bsd)
+run(['bash',master.with_name('makesyscalls.sh'),master,'systrace'],cwd=bsd)
 for name in ('syscall.h','sysproto.h'):
     (bsd/'sys'/name).write_bytes((bsd/name).read_bytes())
 units=[]
 fail=[]
+extra=[('device','device','device_server',True),('gssd','gssd_mach','gssd_mach',False),
+       ('UserNotification','UNDRequest','UNDRequest',False),('UserNotification','UNDReply','UNDReplyServer',True)]
 for item in db:
     m=re.fullmatch(r'mach/(\w+)_(server|user)\.c',item['file'])
     if not m:continue
     name,side=m.groups()
     server=side=='server'
-    source=src/'osfmk/mach'/(name+'.defs')
-    c=mach/(name+'_'+side+'.c')
+    extra.append(('mach',name,name+'_'+side,server))
+for folder,name,stem,server in extra:
+    source=src/'osfmk'/folder/(name+'.defs')
+    directory=out/folder
+    directory.mkdir(exist_ok=True)
+    c=directory/(stem+'.c')
     options=['-DKERNEL_SERVER=1'] if server else ['-DKERNEL_USER=1','-DEXC_SERVER_AUDITTOKEN=1','-DMACH_EXC_SERVER_AUDITTOKEN=1']
-    params=['-mach_msg2','-server',c,'-sheader',mach/(name+'_server.h'),'-user','/dev/null','-header','/dev/null'] if server else ['-maxonstack','1024','-user',c,'-header',mach/(name+'.h'),'-server','/dev/null','-sheader','/dev/null']
+    params=['-mach_msg2','-server',c,'-sheader',directory/(stem+'.h'),'-user','/dev/null','-header','/dev/null'] if server else ['-maxonstack','1024','-user',c,'-header',directory/(name+'.h'),'-server','/dev/null','-sheader','/dev/null']
     try:
         pp=run(['clang','-target','x86_64-apple-macos26','-E','-x','c',*[x for x in flags('startup') if x.startswith(('-I','-D'))],*options,source])
-        run([mig,'-novouchers',*params],cwd=mach,input=pp)
+        run([mig,'-novouchers',*params],cwd=directory,input=pp)
         units.append(c)
     except ValueError as e:
         print(c.name,str(e)[:180]);fail.append(c.name)
 objects=[]
-for c in units+[bsd/'init_sysent.c',bsd/'syscalls.c',bsd/'audit_kevents.c']:
+for c in units+[bsd/'init_sysent.c',bsd/'syscalls.c',bsd/'audit_kevents.c',bsd/'systrace_args.c']:
     obj=c.with_suffix('.o')
     try:
-        run(flags('startup' if c.parent==mach else 'bsd_init')+['-c',c,'-o',obj])
+        run(flags('startup' if c.parent!=bsd else 'bsd_init')+['-c',c,'-o',obj])
         meta=inspect(str(obj))
         require(meta['arch']=='x86_64' and meta['filetype']==1)
         objects.append(obj)

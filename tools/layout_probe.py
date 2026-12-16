@@ -69,15 +69,27 @@ def derive(a):
     errors=[str(d) for d in unit.diagnostics if d.severity>=3]
     if errors:raise ValueError(errors[:2])
     types={}
+    local={}
+    if 'int' in names:
+        require('-target' in a and 'x86_64-apple-macos26' in a)
+        names.remove('int')
+        local['int',4]='2'
     for node in unit.cursor.get_children():
         if node.kind in (C.STRUCT_DECL,C.TYPEDEF_DECL):
             key=('struct ' if node.kind==C.STRUCT_DECL else '')+node.spelling
             if key in names and node.type.get_size()>0:types[key]=node.type
-        if node.kind==C.FUNCTION_DECL and node.location.file and node.location.file.name==path and any(k.startswith('typeof') for k in names):
+        if node.kind==C.FUNCTION_DECL and node.location.file and node.location.file.name==path and 'typeof(*' in pre:
             for sub in node.walk_preorder():
-                if sub.kind==C.VAR_DECL:
+                if sub.kind in (C.VAR_DECL,C.PARM_DECL):
                     key='typeof(*'+sub.spelling+')'
-                    if key in names:types[key]=sub.type.get_pointee()
+                    for token in [key,'typeof(*('+sub.spelling+'))']:
+                        if token in names or ('__builtin_xnu_type_summary('+token+')') in pre:
+                            t=sub.type.get_pointee()
+                            if t.get_size()<=0:continue
+                            slot=(token,t.get_size())
+                            sig=signature(t)
+                            require(local.setdefault(slot,sig)==sig)
+                            types[token]=t
     missing=names-types.keys()
     if missing:
         for node in unit.cursor.walk_preorder():
@@ -92,9 +104,9 @@ def derive(a):
         field,=[f for f in upl.get_fields() if f.spelling=='upls']
         types['typeof(vector_upl->upls[0])']=field.type.element_type
     table={k:(v.get_size(),signature(v)) for k,v in types.items()}
-    pointers=set(re.findall(r'__builtin_xnu_type_(?:summary|signature)\(((?:struct )?\w+ \*)\)',pre))
+    pointers=set(re.findall(r'__builtin_xnu_type_(?:summary|signature)\(((?:const )?(?:struct )?\w+ \*)\)',pre))
     for key in pointers:table[key]=(8,'1')
-    return table
+    return {(key,size):sig for key,(size,sig) in table.items()} | local
 if __name__=='__main__':
     for name in sys.argv[1:]:
         a=json.loads(Path('build/core/'+name+'.json').read_text())
@@ -106,7 +118,7 @@ def header(a):
     for mode in ('summary','signature'):
         expr='0' if mode=='summary' else '""'
         valid=[]
-        for key,(size,sig) in table.items():
+        for (key,size),sig in table.items():
             check=f'(!__builtin_strcmp(#T,"{key}") && sizeof(T)=={size})'
             valid.append(check)
             value=str(sum(1<<int(x) for x in set(sig))) if mode=='summary' else '"'+sig+'"'

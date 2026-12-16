@@ -2,7 +2,7 @@ from pathlib import Path
 import collections,subprocess,json
 cfg=Path.home()/'w/dvm/out/x12377/build/xnu/x86-obj/DEVELOPMENT_X86_64'
 objs=[p for p in cfg.rglob('*') if p.suffix in ('.o','.cpo') and p.is_file()]
-s=set(Path('build/platform-stop.unresolved').read_text().split())
+s=set(Path('build/control-only.unresolved').read_text().split())
 d=collections.defaultdict(list)
 for l in subprocess.run(['llvm-nm','-A','-j','--defined-only','--extern-only',*objs],stderr=subprocess.DEVNULL,stdout=subprocess.PIPE,text=True).stdout.splitlines():
  p,_,name=l.partition(': ')

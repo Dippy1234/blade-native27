@@ -11,7 +11,7 @@ class Interfaces(unittest.TestCase):
             with self.assertRaises(ValueError):destination(s)
     def test_generated(self):
         paths=Path('build/generated/members').read_text().splitlines()
-        self.assertEqual(len(set(paths)),37)
+        self.assertEqual(len(set(paths)),42)
         for p in paths:
             d=inspect(p)
             self.assertEqual((d['arch'],d['filetype']),('x86_64',1))

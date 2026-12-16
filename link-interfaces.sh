@@ -2,9 +2,9 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 mapfile -t objects <build/generated/members
-[[ ${#objects[@]} == 37 ]]
+[[ ${#objects[@]} == 42 ]]
 for obj in "${objects[@]}"; do
-  [[ "$obj" == "$PWD"/build/generated/mach/*.o || "$obj" == "$PWD"/build/generated/bsd/*.o ]]
+  [[ "$obj" =~ ^"$PWD"/build/generated/(mach|bsd|device|gssd|UserNotification)/[A-Za-z0-9_]+\.o$ ]]
 done
 ld="$HOME/w/dvm/toolchains/linux/toolchain/bin/aarch64-apple-darwin-ld"
 nice -n 15 "$ld" -r -arch x86_64 -platform_version macos 26.0 26.1 -o build/interfaces.o build/platform-stop.o "${objects[@]}"
