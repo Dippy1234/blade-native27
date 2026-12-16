@@ -6,6 +6,12 @@ static uint64_t window(uint64_t base,unsigned row){
     return framebuffer_window(base,row,&slot,pdpt,pd,pt,0x200000,0x201000,0x202000);
 }
 int main(void){
+    // Physical Blade GOP, 40 rows at 2560 BGR pixels per row.
+    uint64_t physical[512]={0},middle[512]={0},leaf[512]={0},top=0;
+    assert(framebuffer_window(0x4000000000ULL,2560*4,&top,physical,middle,leaf,
+                              0x10c9000,0x10ca000,0x10cb000)==(1ULL<<39));
+    assert(top==0x10c9003 && physical[0]==0x10ca003 && middle[0]==0x10cb003);
+    for(unsigned j=0;j<512;j++)assert(leaf[j]==(j<100?0x400000001bULL+4096*j:0));
     assert(window(0x80000000,1024)==0x80000000);
     assert(!window(0xfffff000,1024));
     assert(!window(1ULL<<46,1024));

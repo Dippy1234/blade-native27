@@ -115,16 +115,24 @@ static enum Result stage(Services *s,void *image,Mode *mode,B *dst,U hz){
     (void)hz;
 #endif
     for(U i=0;i<PAYLOAD_BYTES;i++)dst[i]=src[i];
-#ifdef BLADE_RETURN_ONLY
     for(U i=0;i<PAYLOAD_BYTES;i++)
         if(((volatile B*)dst)[i]!=src[i])return COPY_FAILED;
-#endif
     return leave(s,image,a);
 }
 
 #ifdef BLADE_RETURN_ONLY
 #include "return_only.h"
 #else
+// Follow the same console-first GOP selection used for physical staging.
+static Gop *entry_graphics(System *st,Guid *id){
+    U (*handle)(void*,Guid*,void**)=st->boot->slot[16];
+    U (*locate)(Guid*,void*,void**)=st->boot->slot[37];
+    Gop *g=0;
+    if(st->outHandle && !handle(st->outHandle,id,(void**)&g) && g)return g;
+    g=0;
+    return locate(id,0,(void**)&g)?0:g;
+}
+
 static U reject(System *st,const W *reason){
     if(st->out)st->out->print(st->out,reason);
     return INVALID_KEY;
@@ -134,7 +142,6 @@ U efi_main(void *image,System *st){
     Services *s=st->boot;
     U (*claim)(D,D,U,U*)=s->slot[2];
     U (*release)(U,U)=s->slot[3];
-    U (*locate)(Guid*,void*,void**)=s->slot[37];
     Guid id={0x9042a9de,0x23dc,0x4a38,{0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a}};
     Gop *g=0;
     U address=START, count=(PAYLOAD_BYTES+EXTRA)/4096;
@@ -142,7 +149,8 @@ U efi_main(void *image,System *st){
     if(cpu!=compatible)return reject(st,cpu);
     if((U)blade_transition>0x100000000ULL-120)
         return reject(st,L"EFI transition above 4 GiB. Cancelled.\r\n");
-    if(locate(&id,0,(void **)&g) || !g)return reject(st,L"No graphics output.\r\n");
+    g=entry_graphics(st,&id);
+    if(!g)return reject(st,L"No graphics output.\r\n");
     if(!confirm(st))return INVALID_KEY;
     U hz=0;
 #ifdef BLADE_PLATFORM
@@ -154,6 +162,10 @@ U efi_main(void *image,System *st){
         return reject(st,L"Contiguous memory unavailable at 1 MiB.\r\n");
     if(address!=START)goto cancel;
     enum Result state=stage(s,image,g->mode,(B*)address,hz);
+    if(state==COPY_FAILED){
+        reason=L"XNU RAM readback failed. Cancelled.\r\n";
+        goto cancel;
+    }
     if(state==RAM_FAILED){
         reason=L"Expected 64 GiB installed RAM from SMBIOS. Cancelled.\r\n";
         goto cancel;

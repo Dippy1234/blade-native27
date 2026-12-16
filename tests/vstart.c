@@ -35,12 +35,31 @@ static const W *keys;
 static U read_key(void *in,Key *key){key->unicode=*keys++;return 0;}
 static U wait_key(U count,void **event,U *index){*index=0; return 0;}
 static U print(void *con,const W *msg){return 0;}
+static Gop primary,other;
+static int fallback;
+static U console_graphics(void *out,Guid *id,void **result){
+    *result=&primary;
+    return fallback;
+}
+static U other_graphics(Guid *id,void *registration,void **result){
+    assert(fallback);
+    *result=&other;
+    return fallback==2;
+}
 int main(void){
     Services s={0};
     s.slot[4]=map;s.slot[26]=finish;s.slot[9]=wait_key;
     Input in={0,read_key,&s};
     Console con={0,print};
     System st={.boot=&s,.in=&in,.out=&con};
+    s.slot[16]=console_graphics;s.slot[37]=other_graphics;
+    st.outHandle=&con;
+    Guid id={0};
+    assert(entry_graphics(&st,&id)==&primary);
+    fallback=1;
+    assert(entry_graphics(&st,&id)==&other);
+    fallback=2;
+    assert(!entry_graphics(&st,&id));
     keys=L"HALX";assert(!confirm(&st));
     keys=L"HALT";assert(confirm(&st));
     Info i={.width=1920,.height=1080,.stride=2048,.format=1};

@@ -45,3 +45,25 @@ class Staging(unittest.TestCase):
                 self.assertEqual((receipt.parent/'EFI/BOOT/BOOTX64.EFI').read_bytes(),original)
                 app.deploy(root,p/'backup',original,lambda:None)
                 self.assertEqual(dest.read_bytes(),original)
+
+    def test_reviewed_blade_staging(self):
+        """Match the reviewed photo and receipt to both embedded kernel copies."""
+        import json
+        photo=Path('private/physical/staging-20261216.jpg')
+        backup=Path('private/efi-backups/BLADEEFI-1ggw0_8y')
+        receipt=backup/'verified.json'
+        if not photo.exists() or not receipt.exists():
+            self.skipTest('Private physical staging evidence unavailable')
+        self.assertEqual(app.digest(photo.read_bytes()),
+                         '1e3add60aedbc64578ccb4af11b1038bad1c4b7e4147fc6794b9170a8c63e5f5')
+        record=json.loads(receipt.read_text())
+        installed=app.STAGE_SOURCE.read_bytes()
+        self.assertEqual((record['sha256'],record['size']),(app.digest(installed),len(installed)))
+        self.assertEqual(record['sha256'],'4fbef0472cabcb29729c79631e3bc0e50e5f63f5187b3967fb3ba5f178d737b3')
+        self.assertEqual(app.digest((backup/'EFI/BOOT/BOOTX64.EFI').read_bytes()),record['previous'])
+        out=Path('build/vstart')
+        payload=(out/'payload.bin').read_bytes()
+        self.assertEqual(len(payload),24518656)
+        self.assertEqual(json.loads((out/'kernel.json').read_text())['layout']['entry'],0x1b6000)
+        self.assertEqual(installed.count(payload),1)
+        self.assertEqual((out/'ENTRY.EFI').read_bytes().count(payload),1)
