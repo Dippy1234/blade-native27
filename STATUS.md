@@ -181,3 +181,6 @@ Rebuild via `python3 tools/vstart.py && python3 tools/probe_image.py`. GPT, FAT 
 
 ## 16 December — desktop installation helper for the returning EFI survey
 The current environment still lacks the Micron block nodes and stable links. No file was copied to the physical SSD. The desktop and application menu launcher Install Blade EFI Diagnostic checks the named external USB disk and its existing 1 GiB BLADEEFI partition, shows the scope, verifies a local backup of the EFI directory and copies only the returning BOOTX64.EFI. The source is pinned by SHA-256. No formatting or reboot. Hardware installation and boot remain unverified.
+
+## 16 December — owner reports running the EFI installer
+Verified the local backup at private/efi-backups/BLADEEFI-s7dt3kbp/EFI/BOOT/BOOTX64.EFI against the previous USB diagnostic. The external partition is currently unmounted and inaccessible here. The backup confirms that the helper reached the backup stage. Final SSD readback and a physical firmware marker have not been independently observed. The next physical test is the returning survey only, pending a planned shutdown with the owner.

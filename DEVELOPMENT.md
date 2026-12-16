@@ -110,3 +110,6 @@ Ran `bash test.sh` with 97 passes and zero failures. Five test_native.Physical c
 
 ## 16 December — user-launched survey copy
 Added tools/install_survey.py and a graphical launcher for the normal Arch desktop session. Backup location is private/efi-backups. Tested with temporary ordinary directories. PYTHONPATH=tools python3 -m unittest discover -s tests -p test_install_survey.py -v passed three tests with no failures or skips. desktop-file-validate passed. The GUI and hardware mount were not exercised. No SSD write or reboot from this session.
+
+## 16 December — backup check
+The owner reported completing the desktop launcher step. cmp matched the saved BOOTX64.EFI to the previous USB diagnostic and tools/pe.py confirmed an AMD64 EFI application. The backup precedes the replacement in the launcher, so this evidence alone cannot establish copy success. No device write or reboot from this session.
