@@ -3,12 +3,22 @@ import clang.cindex as cx
 from layout_probe import signature
 from audit_extra import audit
 class Layout(unittest.TestCase):
-    def layout(self,source):
-        u=cx.Index.create().parse('test.c',args=['-target','x86_64-apple-macos26'],unsaved_files=[('test.c',source)])
+    def layout(self,source,language='c'):
+        u=cx.Index.create().parse('test.c',args=['-x',language,'-target','x86_64-apple-macos26'],unsaved_files=[('test.c',source)])
         self.assertFalse([str(d) for d in u.diagnostics if d.severity>=3])
         return signature(next(c for c in u.cursor.get_children() if c.spelling=='Target').type)
     def test_pointer_and_padding(self):
         self.assertEqual(self.layout('struct Target {void *a; int b; void *c[2];};'),'1211')
+    def test_inherited_layout(self):
+        source = """class Base;
+        class OSMetaClassBase { virtual void run() = 0; };
+        class Base : public OSMetaClassBase { int count; };
+        class Target : public Base { void *next; };"""
+        self.assertEqual(self.layout(source,'c++'),'121')
+    def test_unsupported_inheritance(self):
+        for bases in ('virtual A','A, B'):
+            with self.assertRaises(ValueError):
+                self.layout('struct A {int x;}; struct B {int y;}; struct Target : '+bases+' {};','c++')
     def test_atomic(self):
         self.assertEqual(self.layout('struct Target {_Atomic(void*) p; _Atomic(int) i;};'),'12')
     def test_union(self):
@@ -38,6 +48,25 @@ class Layout(unittest.TestCase):
         self.assertNotIn('Match any HFS media',staged)
         symbols=sp.check_output(['llvm-nm','build/rootprobe/IOKitBSDInit.o'],text=True)
         self.assertIn(' T _IOFindBSDRoot',symbols)
+    def test_class_control(self):
+        import json, subprocess as sp
+        from pathlib import Path
+        from inspect_macho import inspect
+        root=Path('build')
+        report=json.loads((root/'classes.json').read_text())
+        expected={root/'classes'/(k+'.o') for k,v in report.items() if v['state']=='match'}
+        actual=set(map(Path,(root/'class-control.members').read_text().splitlines()))
+        self.assertEqual(actual,expected)
+        for obj in actual:
+            entry=report[obj.stem]
+            self.assertEqual(inspect(str(obj))['sha256'],entry['sha256'])
+            self.assertTrue(entry['sites'] and all(x['match'] for x in entry['sites']))
+        def imports(name):
+            return set(sp.check_output(['llvm-nm','-u','-j',root/name],text=True).splitlines())
+        before,after=imports('control-only.o'),imports('class-control.o')
+        self.assertLess(len(after),len(before))
+        self.assertEqual(before-after,set((root/'class-control.resolved').read_text().splitlines()))
+        self.assertEqual(after-before,set((root/'class-control.new').read_text().splitlines()))
     def test_expanded_link(self):
         import subprocess as sp
         from inspect_macho import inspect

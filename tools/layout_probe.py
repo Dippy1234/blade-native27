@@ -28,7 +28,20 @@ def signature(t):
         k=t.kind
         if k==K.RECORD:
             fields=list(t.get_fields())
-            require(fields)
+            decl=t.get_declaration()
+            decl=decl.get_definition() or decl
+            bases=list(t.get_bases()) if decl.kind in (C.CLASS_DECL,C.STRUCT_DECL) else []
+            require(len(bases)<=1)
+            if bases:
+                base=bases[0]
+                require(not base.is_virtual_base() and base.get_base_offsetof(decl)==0)
+                walk(base.type,offset)
+            elif decl.spelling=='OSMetaClassBase':
+                require(t.get_size()==8 and not fields and offset%64==0)
+                bits[offset//64]|=1
+            else:
+                require(fields)
+                require(not any(c.kind==C.CXX_METHOD and c.is_virtual_method() for c in decl.get_children()))
             for f in fields:
                 pos=f.get_field_offsetof()
                 require(pos>=0)
