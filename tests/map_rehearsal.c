@@ -22,6 +22,7 @@ static uint64_t *dblmapL3,dblmap_base,dblmap_max,dblmap_dist;
 static unsigned dblallocs;
 #include "pinned_maps.h"
 #include "../entry/idle_window.h"
+#include "../entry/maps.h"
 static void display(uint64_t direct_end){
     static _Alignas(4096) uint64_t fb_tables[3*512];
     uint64_t old[512];
@@ -89,7 +90,19 @@ static void run(unsigned ram,unsigned slide){
         assert(l1[k]==(va<HIB_ADDR+HIB_SIZE?((va&0xffffffff)|flags):0));
     }
     assert(!IdlePML4[0] && !IdlePML4[510]);
-    if(ram==64)display(high-low);
+    if(ram==64){
+        unsigned mirror=255-slide;
+        assert(blade_maps_ok(KPTphys,start,physfree,slide,mirror,HIB_SIZE,TEXT_ADDR-HIB_ADDR,TEXT_SIZE));
+        if(slide==0 || slide==255){
+            unsigned indexes[]={505*512+509,506*512+slide,507*512,575*512+mirror,576*512,577*512};
+            for(unsigned i=0;i<sizeof(indexes)/sizeof(*indexes);i++){
+                KPTphys[indexes[i]]^=INTEL_PTE_NX;
+                assert(!blade_maps_ok(KPTphys,start,physfree,slide,mirror,HIB_SIZE,TEXT_ADDR-HIB_ADDR,TEXT_SIZE));
+                KPTphys[indexes[i]]^=INTEL_PTE_NX;
+            }
+        }
+        display(high-low);
+    }
 }
 int main(void){
     for(unsigned i=0;i<256;i++)run(64,i);

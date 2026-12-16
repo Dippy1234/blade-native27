@@ -14,3 +14,16 @@ static int blade_tree_ok(void){
     __builtin_memcpy(&hz,value,sizeof(hz));
     return hz==38400000;
 }
+
+#ifdef BLADE_MAPS
+static inline int blade_seed_cleared(void){
+    DTEntry chosen;
+    const void *p;
+    unsigned n;
+    if(SecureDTLookupEntry(NULL,"/chosen",&chosen)!=kSuccess ||
+       SecureDTGetProperty(chosen,"random-seed",&p,&n)!=kSuccess || n!=64)return 0;
+    unsigned any=0;
+    for(unsigned i=0;i<n;i++)any|=((const volatile unsigned char*)p)[i];
+    return any==0;
+}
+#endif

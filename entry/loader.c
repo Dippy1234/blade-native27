@@ -12,7 +12,11 @@
 #else
 #define TREE_BYTES 0
 #endif
-#ifdef BLADE_TABLES
+#ifdef BLADE_MAPS
+#include "maps.h"
+#include "../efi/installed.h"
+#define TABLE_BYTES (BLADE_MAP_PAGES*4096)
+#elif defined(BLADE_TABLES)
 #define TABLE_BYTES (506*4096)
 #else
 #define TABLE_BYTES 0
@@ -62,7 +66,7 @@ static int video(Mode *m,boot_args *a){
     return 1;
 }
 
-enum Result { CANCEL, EXITED, STOP, TREE_FAILED };
+enum Result { CANCEL, EXITED, STOP, TREE_FAILED, RAM_FAILED };
 static enum Result leave(Services *s,void *image,boot_args *args){
     U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
     U (*finish)(void*,U)=s->slot[26];
@@ -89,6 +93,10 @@ static enum Result stage(Services *s,void *image,Mode *mode,B *dst,U hz){
     for(U i=PAYLOAD_BYTES;i<PAYLOAD_BYTES+EXTRA;i++)dst[i]=0;
     if(!video(mode,a))return CANCEL;
 #ifdef BLADE_PLATFORM
+#ifdef BLADE_MAPS
+    a->PhysicalMemorySize=installed(s);
+    if(a->PhysicalMemorySize!=BLADE_INSTALLED)return RAM_FAILED;
+#endif
     if(!prepare_platform(s,a,hz))return TREE_FAILED;
 #else
     (void)hz;
@@ -126,6 +134,10 @@ U efi_main(void *image,System *st){
         return reject(st,L"Contiguous memory unavailable at 1 MiB.\r\n");
     if(address!=START)goto cancel;
     enum Result state=stage(s,image,g->mode,(B*)address,hz);
+    if(state==RAM_FAILED){
+        reason=L"Expected 64 GiB installed RAM from SMBIOS. Cancelled.\r\n";
+        goto cancel;
+    }
     if(state==TREE_FAILED){
         reason=L"Firmware RNG or device tree unavailable. Cancelled.\r\n";
         goto cancel;

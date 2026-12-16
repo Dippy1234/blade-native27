@@ -17,6 +17,8 @@ static bool os_add3_overflow(uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t *out)
 }
 #include "device_tree.h"
 #include "device_tree.c"
+#define __mockable
+#include "seed_reader.h"
 #include "../entry/verify_tree.h"
 #define BLADE_PLATFORM
 #define PAYLOAD_BYTES 0x110000
@@ -31,7 +33,25 @@ static U get(Rng *r,Guid *algo,U n,B *data){
     memset(data,mode==1?0:0xa5,n);
     return mode==2;
 }
+#ifdef BLADE_MAPS
+static U next_dimm(Smbios *s,W *handle,B *type,B **rec,void **producer){
+    static B record[32]={17,32,1,0,[12]=255,[13]=127,[30]=1};
+    assert(*type==17 && !producer);
+    if(*handle==0xfffe){
+        record[30]=mode==4?0:1;
+        *rec=record;
+        *handle=1;
+        return 0;
+    }
+    *handle=0xfffe;
+    return 0x800000000000000eULL;
+}
+#endif
 static U locate(Guid *id,void *unused,void **result){
+#ifdef BLADE_MAPS
+    static Smbios bios={.next=next_dimm};
+    if(id->a==0x03583ff6){*result=&bios;return 0;}
+#endif
     static Rng rng={0,get};
     assert(id->a==0x3152bca5 && !unused);
     *result=&rng;
@@ -59,6 +79,17 @@ static U finish(void *handle,U key){
     assert(a->kaddr+a->ksize+TABLE_BYTES==START+sizeof(image));
     SecureDTInit(image+(a->deviceTreeP-START),a->deviceTreeLength);
     assert(blade_tree_ok());
+#ifdef BLADE_MAPS
+    assert(a->PhysicalMemorySize==BLADE_INSTALLED && TABLE_BYTES==578*4096);
+    if(exits==2){
+        B dst[64];
+        assert(!blade_seed_cleared());
+        assert(PE_get_random_seed(dst,64)==64 && blade_seed_cleared());
+        for(unsigned i=0;i<64;i++)assert(dst[i]==0xa5);
+        assert(PE_get_random_seed(dst,64)==0);
+        for(unsigned i=0;i<64;i++)assert(!dst[i]);
+    }
+#endif
     return exits==1?INVALID_KEY:0;
 }
 static void integration(Services *s){
@@ -66,6 +97,10 @@ static void integration(Services *s){
     Mode m={.info=&i,.size=sizeof(i),.base=0x4000000000,.bytes=2048*1080*4};
     s->slot[4]=getmap;
     s->slot[26]=finish;
+#ifdef BLADE_MAPS
+    mode=4;
+    assert(stage(s,image,&m,image,38400000)==RAM_FAILED && maps==0);
+#endif
     mode=2;
     assert(stage(s,image,&m,image,38400000)==TREE_FAILED && maps==0);
     mode=0;

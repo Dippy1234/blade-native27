@@ -15,7 +15,7 @@ research=b/'iig-research'
 def run(*args):
     sp.run(args,check=True)
 
-def kernel(out,idt,platform,tables):
+def kernel(out,idt,platform,tables,maps):
     out.mkdir(exist_ok=True)
     src=Path('src/xnu/osfmk/i386/i386_init.c')
     orig=src.read_text()
@@ -46,6 +46,12 @@ def kernel(out,idt,platform,tables):
         modified=modified.replace(stop,'\treturn; /* diagnostic only */\n'+stop)
         modified=modified.replace('#include "verify_tree.h"','#include "verify_tree.h"\n#include "initial_tables.h"')
     table_flags=['-DBLADE_TABLES','-mno-sse','-mno-sse2','-mno-mmx'] if tables else []
+    if maps:
+        table_flags.append('-DBLADE_MAPS')
+        anchor='        blade_checkpoint((const boot_args *)boot_args_start, base_free);'
+        require(modified.count(anchor)==1)
+        modified=modified.replace(anchor,Path('entry/maps.inc').read_text()+anchor)
+        modified=modified.replace('#include "initial_tables.h"','#include "initial_tables.h"\n#include "maps.h"')
     local=out/src.name
     local.write_text(modified)
     (out/'checkpoint.patch').write_text(''.join(difflib.unified_diff(
@@ -81,11 +87,12 @@ def kernel(out,idt,platform,tables):
     (out/'kernel.json').write_text(json.dumps(dict(meta=meta,layout=layout,bootstrap=report),indent=2))
     return layout['entry'],image
 
-def build(idt=False,platform=False,tables=False):
+def build(idt=False,platform=False,tables=False,maps=False):
+    tables=tables or maps
     platform=platform or tables
     idt=idt or platform
-    out=b/('tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
-    entry,image=kernel(out,idt,platform,tables)
+    out=b/('maps-entry' if maps else 'tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
+    entry,image=kernel(out,idt,platform,tables,maps)
     def instructions(symbol):
         result=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+symbol,
                                 out/'kernel'],text=True)
@@ -121,13 +128,23 @@ def build(idt=False,platform=False,tables=False):
                     early.index('<_SecureDTGetProperty>'))
             require('<_pal_serial_init>' not in early and '<_Idle_PTs_init>' not in early)
             if tables:
-                require(early.count('<_bzero>')==4)
-                require('<_IdlePML4>' in early and '<_early_random>' not in early and '%cr3' not in early)
+                require(early.count('<_bzero>')>=4)
+                require(early.count('<_early_random>')==int(maps))
+                require('<_IdlePML4>' in early and '%cr3' not in early)
             paths=['PE_init_platform','pe_init_debug','pe_identify_machine','PE_parse_boot_argn',
                    'PE_parse_boot_argn_internal','PE_boot_args','PE_i_can_has_debugger','csr_check',
                    'SecureDTInit','SecureDTLookupEntry','SecureDTGetProperty','SecureDTGetPropertyInternal',
                    'skipProperties','skipTree','strlcpy','strncmp','strcmp','strlen','ml_static_ptovirt','memcpy']
             if tables:paths.append('bzero')
+            if maps:
+                require(early.index('<_early_random>')<early.index('<_blade_seed_cleared>')<
+                        early.index('<_physmap_init>')<early.index('<_doublemap_init>'))
+                require('<_idt64_remap>' not in early)
+                paths.extend(['blade_seed_cleared','physmap_init','getsegbynamefromheader',
+                              'getsectbynamefromheader','cpuid_leaf7_features','cpuid_features',
+                              'cpuid_set_info','ccdrbg_init','cchmac','cc_clear'])
+                paths.extend(['early_random_init','PE_get_random_seed','read_erandom_generate',
+                              'ccdrbg_factory_nisthmac','ml_get_timebase','doublemap_init'])
             platform_dis=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+','.join(
                 '_'+s for s in paths),out/'kernel'],text=True)
             require(all('<_'+s+'>:' in platform_dis for s in paths))
@@ -158,10 +175,10 @@ def build(idt=False,platform=False,tables=False):
     stub=raw[p:p+n]
     validate(stub)
     run(*cc,f'-DPAYLOAD_PATH="{out}/payload.bin"','entry/embed.S','-o',out/'embed.obj')
-    run(*cc,*(['-DBLADE_TABLES'] if tables else []),*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
+    run(*cc,*(['-DBLADE_MAPS'] if maps else []),*(['-DBLADE_TABLES'] if tables else []),*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
         '-Wall','-Wextra','-Werror','entry/loader.c','-o',out/'loader.obj')
-    target=out/('TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
+    target=out/('MAPS.EFI' if maps else 'TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
     run('lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application',
         '/entry:efi_main','/base:0x10000000','/out:'+str(target),out/'loader.obj',out/'transition.obj',out/'embed.obj')
     data=target.read_bytes()
@@ -177,3 +194,4 @@ if __name__=='__main__':
     build(idt=True)
     build(platform=True)
     build(tables=True)
+    build(maps=True)
