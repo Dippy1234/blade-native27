@@ -98,6 +98,11 @@ static void integration(Services *s){
     s->slot[4]=getmap;
     s->slot[26]=finish;
 #ifdef BLADE_MAPS
+#ifdef BLADE_SWITCH
+    m.base=BLADE_MAPPED-4096;
+    assert(stage(s,image,&m,image,38400000)==CANCEL && !maps);
+    m.base=0x4000000000;
+#endif
     mode=4;
     assert(stage(s,image,&m,image,38400000)==RAM_FAILED && maps==0);
 #endif

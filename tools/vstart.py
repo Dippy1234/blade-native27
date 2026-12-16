@@ -15,7 +15,7 @@ research=b/'iig-research'
 def run(*args):
     sp.run(args,check=True)
 
-def kernel(out,idt,platform,tables,maps):
+def kernel(out,idt,platform,tables,maps,switch):
     out.mkdir(exist_ok=True)
     src=Path('src/xnu/osfmk/i386/i386_init.c')
     orig=src.read_text()
@@ -52,6 +52,9 @@ def kernel(out,idt,platform,tables,maps):
         require(modified.count(anchor)==1)
         modified=modified.replace(anchor,Path('entry/maps.inc').read_text()+anchor)
         modified=modified.replace('#include "initial_tables.h"','#include "initial_tables.h"\n#include "maps.h"')
+    if switch:
+        table_flags.append('-DBLADE_SWITCH')
+        modified=modified.replace(anchor,Path('entry/switch.inc').read_text().rstrip())
     local=out/src.name
     local.write_text(modified)
     (out/'checkpoint.patch').write_text(''.join(difflib.unified_diff(
@@ -67,7 +70,7 @@ def kernel(out,idt,platform,tables,maps):
     require(sp.check_output(['llvm-ar','p',archive,obj.name])==obj.read_bytes())
     marker=out/'marker.o'
     run(*opts[:3],*table_flags,*(['-DBLADE_PLATFORM'] if platform else []),*(['-DBLADE_IDT'] if idt else []),'-fno-stack-protector','-ffreestanding','-mno-red-zone','-mno-sse',
-        '-mno-sse2','-mno-mmx','-mkernel','-O2','-Isrc/xnu/pexpert','-c','entry/marker.c','-o',marker)
+        '-mno-sse2','-mno-mmx','-mkernel','-O2','-Isrc/xnu/pexpert','-c','entry/switch.c' if switch else 'entry/marker.c','-o',marker)
     sym=research/'symbolsets'
     path=out/'kernel'
     with (out/'link.log').open('w') as log:
@@ -83,16 +86,20 @@ def kernel(out,idt,platform,tables,maps):
         image[start-0x100000:start-0x100000+n]=raw[offset:offset+n]
     require(len(image)%4096==0 and hashlib.sha256(bytes(0x100000)+image).hexdigest()==layout['memory_sha256'])
     report=bootstrap(image,meta['rip'])
+    if maps:
+        from interrupt_layout import audit
+        report['interrupts']=audit(out,image)
     (out/'payload.bin').write_bytes(image)
     (out/'kernel.json').write_text(json.dumps(dict(meta=meta,layout=layout,bootstrap=report),indent=2))
     return layout['entry'],image
 
-def build(idt=False,platform=False,tables=False,maps=False):
+def build(idt=False,platform=False,tables=False,maps=False,switch=False):
+    maps=maps or switch
     tables=tables or maps
     platform=platform or tables
     idt=idt or platform
-    out=b/('maps-entry' if maps else 'tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
-    entry,image=kernel(out,idt,platform,tables,maps)
+    out=b/('switch-entry' if switch else 'maps-entry' if maps else 'tables-entry' if tables else 'platform-entry' if platform else 'idt' if idt else 'vstart')
+    entry,image=kernel(out,idt,platform,tables,maps,switch)
     def instructions(symbol):
         result=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+symbol,
                                 out/'kernel'],text=True)
@@ -139,7 +146,11 @@ def build(idt=False,platform=False,tables=False,maps=False):
             if maps:
                 require(early.index('<_early_random>')<early.index('<_blade_seed_cleared>')<
                         early.index('<_physmap_init>')<early.index('<_doublemap_init>'))
-                require('<_idt64_remap>' not in early)
+                if switch:
+                    require('<_master_idt64>' in early or '<_idt64_remap>' in early)
+                    require(marker.count('%cr3')==3 and marker.index('lgdt')<marker.rindex('%cr3')<marker.index('mfence'))
+                    require('<_IdlePML4>' in marker and marker.count('sidt')==2)
+                else:require('<_idt64_remap>' not in early)
                 paths.extend(['blade_seed_cleared','physmap_init','getsegbynamefromheader',
                               'getsectbynamefromheader','cpuid_leaf7_features','cpuid_features',
                               'cpuid_set_info','ccdrbg_init','cchmac','cc_clear'])
@@ -175,10 +186,10 @@ def build(idt=False,platform=False,tables=False,maps=False):
     stub=raw[p:p+n]
     validate(stub)
     run(*cc,f'-DPAYLOAD_PATH="{out}/payload.bin"','entry/embed.S','-o',out/'embed.obj')
-    run(*cc,*(['-DBLADE_MAPS'] if maps else []),*(['-DBLADE_TABLES'] if tables else []),*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
+    run(*cc,*(['-DBLADE_SWITCH'] if switch else []),*(['-DBLADE_MAPS'] if maps else []),*(['-DBLADE_TABLES'] if tables else []),*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
         '-Wall','-Wextra','-Werror','entry/loader.c','-o',out/'loader.obj')
-    target=out/('MAPS.EFI' if maps else 'TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
+    target=out/('SWITCH.EFI' if switch else 'MAPS.EFI' if maps else 'TABLES.EFI' if tables else 'PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
     run('lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application',
         '/entry:efi_main','/base:0x10000000','/out:'+str(target),out/'loader.obj',out/'transition.obj',out/'embed.obj')
     data=target.read_bytes()
@@ -195,3 +206,4 @@ if __name__=='__main__':
     build(platform=True)
     build(tables=True)
     build(maps=True)
+    build(switch=True)

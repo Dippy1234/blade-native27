@@ -40,13 +40,35 @@ def check():
     phys=code[code.index('static int\nphysmap_init_L2('):code.index('void doublemap_init(uint8_t);')]
     double=code[code.index('void\ndoublemap_init(uint8_t randL3)'):code.index('idt64_hndl_table0[1] = DBLMAP')]+ '}\n'
     require('set_cr3' not in phys+double and 'dblmap_dist =' in double)
-    layout=hib_layout(Path('build/tables-entry/kernel'))
+    linked=Path('build/switch-entry')
+    meta=json.loads((linked/'kernel.json').read_text())
+    require(meta['layout']['simulated_bytes']+278528==report['start'])
+    layout=hib_layout(linked/'kernel')
+    names={'_window','_master_boot_idt64','_low_intstack','_low_eintstack','_blade_checkpoint',
+           '_vstart_trap_handler','_master_idt64'}
+    symbols={}
+    for line in subprocess.check_output(['llvm-nm',linked/'kernel'],text=True).splitlines():
+        fields=line.split()
+        if len(fields)==3 and fields[2] in names:
+            symbols[fields[2]]=int(fields[0],16)
+    require(set(symbols)==names)
+    window=symbols['_window']-0xffffff8000000000
+    require(0x200000<=window<=meta['layout']['simulated_bytes']-12288 and not window%4096)
+    image=(linked/'payload.bin').read_bytes()
+    require(not any(image[window-0x100000:window-0x100000+12288]))
+    vectors=symbols['_master_idt64']-layout['HIB_ADDR']
+    traps=[struct.unpack_from('<Q',image,vectors+16*i)[0] for i in range(256)]
+    constants.append('static const uint64_t traps[256]={'+','.join(hex(t)+'ULL' for t in traps)+'};')
+    constants.append(f'#define WINDOW_PA {window}ULL')
+    addresses=list(symbols.values())+[layout['HIB_ADDR'],symbols['_low_eintstack']-1,
+                0xffffff8000000000+meta['layout']['simulated_bytes']+8192]
+    constants.append('static const uint64_t live[]={'+','.join(hex(t)+'ULL' for t in addresses)+'};')
     constants.extend(f'#define {key} {val:#x}ULL' for key,val in layout.items())
     (out/'pinned_maps.h').write_text(code[:code.index('*/')+2]+'\n'+'\n'.join(constants)+'\n'+phys+double)
     subprocess.run(['clang','-O2','-Wall','-Werror','-I'+str(out),'-DPROBE_END='+str(report['start']),
                     'tests/map_rehearsal.c','-o',out/'maps'],check=True)
     subprocess.run([out/'maps'],check=True)
-    report.update(layout,framebuffer_test_base=0x4000000ffc,framebuffer_slot=492,
+    report.update(layout,vector_aliases=len(traps),window_physical=window,framebuffer_test_base=0x4000000ffc,framebuffer_slot=492,
                   model_ram_gib=64,physmap_gib=68,offset_cases=256,extra_pages=72,
                   end_after_maps=report['end']+72*4096,remapped_idt=False)
     (out/'maps.json').write_text(json.dumps(report,indent=2))

@@ -23,12 +23,30 @@ static unsigned dblallocs;
 #include "pinned_maps.h"
 #include "../entry/idle_window.h"
 #include "../entry/maps.h"
+static _Alignas(4096) uint64_t fb_tables[3*512];
+// Independent walk of the 4 KiB mappings visible after the proposed switch.
+static uint64_t translate(uint64_t va){
+    const uint64_t *table=IdlePML4;
+    for(int shift=39;shift>=12;shift-=9){
+        uint64_t e=table[(va>>shift)&511];
+        if(!(e&1))return UINT64_MAX;
+        uint64_t pa=e&0x000ffffffffff000ULL;
+        if(shift==12)return pa+(va&4095);
+        assert(!(e&128));
+        if(pa>=WINDOW_PA && pa<WINDOW_PA+12288)
+            table=fb_tables+(pa-WINDOW_PA)/8;
+        else {
+            assert(pa>=start && pa+4096<=physfree);
+            table=(const uint64_t*)(backing+(pa-start));
+        }
+    }
+    abort();
+}
 static void display(uint64_t direct_end){
-    static _Alignas(4096) uint64_t fb_tables[3*512];
     uint64_t old[512];
     memcpy(old,IdlePML4,sizeof(old));
     memset(fb_tables,0,sizeof(fb_tables));
-    const uint64_t addr=0x4000000ffcULL,pa=0x400000,flags=INTEL_PTE_NX|3;
+    const uint64_t addr=0x4000000ffcULL,pa=WINDOW_PA,flags=INTEL_PTE_NX|3;
     assert(!idle_window(direct_end-4096,8192,direct_end,IdlePML4,fb_tables,pa,start));
     assert(!idle_window(addr,8192,direct_end,IdlePML4,fb_tables,start-4096,start));
     assert(!idle_window(addr,32772,direct_end,IdlePML4,fb_tables,pa,start));
@@ -39,6 +57,14 @@ static void display(uint64_t direct_end){
     uint64_t va=idle_window(addr,32768,direct_end,IdlePML4,fb_tables,pa,start);
     assert(va==KVADDR(492,0,0,0)+4092);
     assert(IdlePML4[492]==(flags|pa));
+    assert(translate(va)==addr && translate(va+40*32768-1)==addr+40*32768-1);
+    assert(translate(va+40*32768+4)==UINT64_MAX);
+    for(unsigned i=0;i<sizeof(live)/sizeof(*live);i++){
+        assert(translate(live[i])==(live[i]&0xffffffff));
+        assert(translate(live[i]&0xffffffff)==UINT64_MAX);
+    }
+    for(unsigned i=0;i<256;i++)
+        assert(translate(traps[i]+dblmap_dist)==(traps[i]&0xffffffff));
     assert(fb_tables[0]==(flags|(pa+4096)) && fb_tables[512]==(flags|(pa+8192)));
     for(unsigned i=0;i<512;i++){
         if(i!=492)assert(old[i]==IdlePML4[i]);

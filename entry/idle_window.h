@@ -1,6 +1,6 @@
 // Diagnostic-only high framebuffer window in the inactive idle page tables.
 // Reserve slot 492 only until the checkpoint halt. Reject any direct-map alias.
-static inline uint64_t idle_window(uint64_t fb,unsigned row,uint64_t direct_end,
+static inline __attribute__((always_inline)) uint64_t idle_window(uint64_t fb,unsigned row,uint64_t direct_end,
         volatile uint64_t *root,volatile uint64_t *pages,uint64_t pa,uint64_t kernel_end){
     const uint64_t nx=1ULL<<63;
     const unsigned slot=492;

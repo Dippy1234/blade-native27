@@ -52,6 +52,9 @@ static int video(Mode *m,boot_args *a){
        (m->base<(1ULL<<32) && m->base+160ULL*i->stride>(1ULL<<32)) ||
        m->base<START+PAYLOAD_BYTES+EXTRA || (m->base&3) ||
        m->base>=(1ULL<<46) || m->bytes>(1ULL<<46)-m->base)return 0;
+#ifdef BLADE_SWITCH
+    if(m->base<BLADE_MAPPED)return 0;
+#endif
     a->Revision=kBootArgsRevision1;
     a->Version=kBootArgsVersion;
     a->kaddr=0x200000;
