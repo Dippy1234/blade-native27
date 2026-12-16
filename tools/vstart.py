@@ -15,7 +15,7 @@ research=b/'iig-research'
 def run(*args):
     sp.run(args,check=True)
 
-def kernel(out,idt):
+def kernel(out,idt,platform):
     out.mkdir(exist_ok=True)
     src=Path('src/xnu/osfmk/i386/i386_init.c')
     orig=src.read_text()
@@ -31,6 +31,11 @@ def kernel(out,idt):
         modified=orig.replace(needle, """\t\textern void blade_checkpoint(const boot_args *, uint64_t);
 \t\tblade_checkpoint(kernelBootArgs,(uint64_t)physfree);
 """+needle)
+    if platform:
+        before='__attribute__((noreturn))\nvoid\nvstart('
+        require(orig.count(before)==1)
+        headers='#include <pexpert/device_tree.h>\n#include "verify_tree.h"\n'
+        modified=orig.replace(before,headers+before).replace(needle,Path('entry/platform.inc').read_text())
     local=out/src.name
     local.write_text(modified)
     (out/'checkpoint.patch').write_text(''.join(difflib.unified_diff(
@@ -39,13 +44,13 @@ def kernel(out,idt):
     require(opts[:3]==['clang','-target','x86_64-apple-macos26'])
     obj=out/'i386_init.o'
     run(*opts,'-include','meta_features.h','-std=gnu17','-I'+str(src.parent),
-        '-fno-stack-protector','-c',local,'-o',obj)
+        '-Ientry','-fno-stack-protector','-c',local,'-o',obj)
     archive=out/'intel.a'
     shutil.copyfile(b/'blade-cpu/intel.a',archive)
     run('llvm-ar','rcsD',archive,obj)
     require(sp.check_output(['llvm-ar','p',archive,obj.name])==obj.read_bytes())
     marker=out/'marker.o'
-    run(*opts[:3],*(['-DBLADE_IDT'] if idt else []),'-fno-stack-protector','-ffreestanding','-mno-red-zone','-mno-sse',
+    run(*opts[:3],*(['-DBLADE_PLATFORM'] if platform else []),*(['-DBLADE_IDT'] if idt else []),'-fno-stack-protector','-ffreestanding','-mno-red-zone','-mno-sse',
         '-mno-sse2','-mno-mmx','-mkernel','-O2','-Isrc/xnu/pexpert','-c','entry/marker.c','-o',marker)
     sym=research/'symbolsets'
     path=out/'kernel'
@@ -66,9 +71,10 @@ def kernel(out,idt):
     (out/'kernel.json').write_text(json.dumps(dict(meta=meta,layout=layout,bootstrap=report),indent=2))
     return layout['entry'],image
 
-def build(idt=False):
-    out=b/('idt' if idt else 'vstart')
-    entry,image=kernel(out,idt)
+def build(idt=False,platform=False):
+    idt=idt or platform
+    out=b/('platform-entry' if platform else 'idt' if idt else 'vstart')
+    entry,image=kernel(out,idt,platform)
     def instructions(symbol):
         result=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+symbol,
                                 out/'kernel'],text=True)
@@ -82,11 +88,31 @@ def build(idt=False):
     if idt:
         fix=instructions('_fix_desc64')
         require('callq' not in fix and 'retq' in fix)
-        branch=early.split('jne',1)[1].split()[0]
-        require(branch.startswith('0x') and early.count(branch[2:]+':')==1)
-        early=early[:early.index('jne')]+early[early.index(branch[2:]+':'):]
+        # The AP path may precede or follow the BSP path depending on optimization.
+        jump=early.split('testq\t%rdi, %rdi',1)[1].splitlines()[1].split('\t')
+        require(jump[1] in ('jne','je') and jump[2].startswith('0x'))
+        label=jump[2].split()[0][2:]+':'
+        if jump[1]=='jne':
+            require(early.count(label)==1)
+            early=early[:early.index('jne')]+early[early.index(label):]
+        else:require(label not in early and label in start)
         require(early.index('<_fix_desc64>')<early.index('lidt')<early.index('wrmsr')
-                <early.index('<_physfree>') and early.count('callq')==2)
+                <early.index('<_physfree>') and early.count('callq')>=2)
+        if platform:
+            require(early.index('<_PE_init_platform>')<early.index('<_SecureDTLookupEntry>')<
+                    early.index('<_SecureDTGetProperty>'))
+            require('<_pal_serial_init>' not in early and '<_Idle_PTs_init>' not in early)
+            paths=['PE_init_platform','pe_init_debug','pe_identify_machine','PE_parse_boot_argn',
+                   'PE_parse_boot_argn_internal','PE_boot_args','PE_i_can_has_debugger','csr_check',
+                   'SecureDTInit','SecureDTLookupEntry','SecureDTGetProperty','SecureDTGetPropertyInternal',
+                   'skipProperties','skipTree','strlcpy','strncmp','strcmp','strlen','ml_static_ptovirt','memcpy']
+            platform_dis=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+','.join(
+                '_'+s for s in paths),out/'kernel'],text=True)
+            require(all('<_'+s+'>:' in platform_dis for s in paths))
+            require('<_SecureDTInit>' in platform_dis.split('<_PE_init_platform>:',1)[1].split('\n\n')[0])
+            (out/'pe.dis').write_text(platform_dis)
+            early+=platform_dis
+        else:require(early.count('callq')==2)
         require('sidt' in marker and '<_vstart_trap_handler>' in marker)
         symbols={}
         for line in sp.check_output(['llvm-nm',out/'kernel'],text=True).splitlines():
@@ -110,10 +136,10 @@ def build(idt=False):
     stub=raw[p:p+n]
     validate(stub)
     run(*cc,f'-DPAYLOAD_PATH="{out}/payload.bin"','entry/embed.S','-o',out/'embed.obj')
-    run(*cc,'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
+    run(*cc,*(['-DBLADE_PLATFORM'] if platform else []),'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
         '-Wall','-Wextra','-Werror','entry/loader.c','-o',out/'loader.obj')
-    target=out/('IDT.EFI' if idt else 'ENTRY.EFI')
+    target=out/('PLATFORM.EFI' if platform else 'IDT.EFI' if idt else 'ENTRY.EFI')
     run('lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application',
         '/entry:efi_main','/base:0x10000000','/out:'+str(target),out/'loader.obj',out/'transition.obj',out/'embed.obj')
     data=target.read_bytes()
@@ -127,3 +153,4 @@ def build(idt=False):
 if __name__=='__main__':
     build()
     build(idt=True)
+    build(platform=True)

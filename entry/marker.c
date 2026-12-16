@@ -9,6 +9,11 @@ static volatile uint64_t pt[512] __attribute__((aligned(4096)));
 
 #ifdef BLADE_IDT
 #include "idt.h"
+#ifdef BLADE_PLATFORM
+#define END_OFFSET (256ULL*1024+4096)
+#else
+#define END_OFFSET (256ULL*1024)
+#endif
 extern uint64_t master_boot_idt64[];
 extern void vstart_trap_handler(void);
 __attribute__((noreturn)) void blade_checkpoint(const boot_args *args, uint64_t free_start) {
@@ -17,7 +22,7 @@ __attribute__((noreturn)) void blade_checkpoint(const boot_args *args, uint64_t 
     if (!gates_valid(&idtr,(uint64_t)master_boot_idt64,(uint64_t)vstart_trap_handler,
                      master_boot_idt64) || !args || args->kaddr!=0x200000 ||
         free_start!=(uint64_t)args->kaddr+args->ksize ||
-        args->MemoryMap!=(uint64_t)(args+1) || free_start!=args->MemoryMap+256ULL*1024 ||
+        args->MemoryMap!=(uint64_t)(args+1) || free_start!=args->MemoryMap+END_OFFSET ||
         !args->MemoryMapSize || args->MemoryMapSize>256*1024)
         for (;;) __asm__ volatile("cli; hlt");
 #else

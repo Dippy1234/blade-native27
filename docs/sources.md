@@ -67,3 +67,6 @@ UEFI Forum [UEFI 2.8, ExitBootServices](https://uefi.org/sites/default/files/res
 
 ### Temporary IDT and compressed framework inspection
 The pinned XNU osfmk/i386/i386_init.c defines master_boot_idt64 and vstart_idt_init. osfmk/i386/mp_desc.c defines fix_desc64. The offline type 8 reader uses the opcode layout from the [Apple LZVN decoder](https://raw.githubusercontent.com/lzfse/lzfse/master/src/lzvn_decode_base.c). Verified the result against the owner's independent 26B131 extraction without running any macOS binary.
+
+### Platform expert diagnostic
+At the pinned Apple revision, pexpert/i386/pe_init.c supplies PE_init_platform and pexpert/gen/device_tree.c implements the SecureDT calls declared in pexpert/pexpert/device_tree.h. The host parser test compiles copies under build/platform-test with the original license text intact. The diagnostic uses the kernel implementations in the research link.

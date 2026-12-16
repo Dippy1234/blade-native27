@@ -4,7 +4,15 @@
 #include "../efi/entry_state.h"
 #include <pexpert/i386/boot.h>
 
-enum { START=0x100000, MAP_BYTES=256*1024, EXTRA=8192+4096+MAP_BYTES };
+#ifdef BLADE_PLATFORM
+#include "../efi/tree.h"
+#include "../efi/art.h"
+#include "platform.h"
+#define TREE_BYTES 4096
+#else
+#define TREE_BYTES 0
+#endif
+enum { START=0x100000, MAP_BYTES=256*1024, EXTRA=8192+4096+MAP_BYTES+TREE_BYTES };
 #define INVALID_KEY 0x8000000000000002ULL
 _Static_assert(sizeof(boot_args)==4096,"Intel boot_args");
 _Static_assert(PAYLOAD_BYTES>=0x100000 && PAYLOAD_BYTES%4096==0 && START+PAYLOAD_BYTES+EXTRA<0xffffffff,"low pages");
@@ -49,7 +57,7 @@ static int video(Mode *m,boot_args *a){
     return 1;
 }
 
-enum Result { CANCEL, EXITED, STOP };
+enum Result { CANCEL, EXITED, STOP, TREE_FAILED };
 static enum Result leave(Services *s,void *image,boot_args *args){
     U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
     U (*finish)(void*,U)=s->slot[26];
@@ -70,11 +78,16 @@ static enum Result leave(Services *s,void *image,boot_args *args){
     return STOP;
 }
 
-static enum Result stage(Services *s,void *image,Mode *mode,B *dst){
+static enum Result stage(Services *s,void *image,Mode *mode,B *dst,U hz){
     const B *src=payload;
     boot_args *a=(boot_args*)(dst+PAYLOAD_BYTES+8192);
     for(U i=PAYLOAD_BYTES;i<PAYLOAD_BYTES+EXTRA;i++)dst[i]=0;
     if(!video(mode,a))return CANCEL;
+#ifdef BLADE_PLATFORM
+    if(!prepare_platform(s,a,hz))return TREE_FAILED;
+#else
+    (void)hz;
+#endif
     for(U i=0;i<PAYLOAD_BYTES;i++)dst[i]=src[i];
     return leave(s,image,a);
 }
@@ -98,16 +111,29 @@ U efi_main(void *image,System *st){
         return reject(st,L"EFI transition above 4 GiB. Cancelled.\r\n");
     if(locate(&id,0,(void **)&g) || !g)return reject(st,L"No graphics output.\r\n");
     if(!confirm(st))return INVALID_KEY;
+    U hz=0;
+#ifdef BLADE_PLATFORM
+    hz=native_art();
+    if(!hz)return reject(st,L"Blade CPU clock profile unavailable. Cancelled.\r\n");
+#endif
+    const W *reason=L"Memory or graphics layout unsupported. Cancelled.\r\n";
     if(claim(2,2,count,&address))
         return reject(st,L"Contiguous memory unavailable at 1 MiB.\r\n");
     if(address!=START)goto cancel;
-    enum Result state=stage(s,image,g->mode,(B*)address);
+    enum Result state=stage(s,image,g->mode,(B*)address,hz);
+    if(state==TREE_FAILED){
+        reason=L"Firmware RNG or device tree unavailable. Cancelled.\r\n";
+        goto cancel;
+    }
     if(state==CANCEL)goto cancel;
     U top=address+PAYLOAD_BYTES+8192;
     if(state==EXITED)blade_transition((D)top,PSTART,top);
     // A failed first exit may already have partially shut down firmware.
     for(;;)__asm__ volatile("cli; hlt");
 cancel:
+#ifdef BLADE_PLATFORM
+    if(address==START)wipe_seed_page((B*)(address+PAYLOAD_BYTES+EXTRA-TREE_BYTES));
+#endif
     release(address,count);
-    return reject(st,L"Memory or graphics layout unsupported. Cancelled.\r\n");
+    return reject(st,reason);
 }

@@ -50,7 +50,7 @@ int main(void){
     for(scenario=0;scenario<10;scenario++){
         exits=maps=0;
         memset(ram,0xcc,sizeof(ram));
-        assert(stage(&s,ram,&m,ram)==expected[scenario]);
+        assert(stage(&s,ram,&m,ram,0)==expected[scenario]);
         assert(exits==calls[scenario] && maps<=2);
         assert(!memcmp(ram,blade_payload,PAYLOAD_BYTES));
         boot_args *a=(boot_args*)(ram+PAYLOAD_BYTES+8192);
@@ -59,11 +59,11 @@ int main(void){
         if(exits)assert(a->MemoryMap==START+sizeof(ram)-MAP_BYTES);
     }
     maps=0;
-    m.bytes--; assert(stage(&s,ram,&m,ram)==CANCEL);m.bytes++;
-    i.stride=8193;assert(stage(&s,ram,&m,ram)==CANCEL);i.stride=2048;
-    i.format=0;assert(stage(&s,ram,&m,ram)==CANCEL);i.format=1;
-    m.base=START;assert(stage(&s,ram,&m,ram)==CANCEL);
-    m.base=~0ULL-3;assert(stage(&s,ram,&m,ram)==CANCEL);
+    m.bytes--; assert(stage(&s,ram,&m,ram,0)==CANCEL);m.bytes++;
+    i.stride=8193;assert(stage(&s,ram,&m,ram,0)==CANCEL);i.stride=2048;
+    i.format=0;assert(stage(&s,ram,&m,ram,0)==CANCEL);i.format=1;
+    m.base=START;assert(stage(&s,ram,&m,ram,0)==CANCEL);
+    m.base=~0ULL-3;assert(stage(&s,ram,&m,ram,0)==CANCEL);
     assert(!maps);
     banner(pixels+1,300);
     assert(!pixels[0] && !pixels[40*300+1]);
