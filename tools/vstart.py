@@ -10,13 +10,12 @@ from transition import validate
 import pe
 
 b=Path('build').resolve()
-out=b/'vstart'
 research=b/'iig-research'
 
 def run(*args):
     sp.run(args,check=True)
 
-def kernel():
+def kernel(out,idt):
     out.mkdir(exist_ok=True)
     src=Path('src/xnu/osfmk/i386/i386_init.c')
     orig=src.read_text()
@@ -26,6 +25,12 @@ def kernel():
 \textern void blade_checkpoint(const struct boot_args *);
 \tblade_checkpoint((const struct boot_args *)boot_args_start);
 ''')
+    if idt:
+        needle='\t\tpal_serial_init();'
+        require(orig.count(needle)==1)
+        modified=orig.replace(needle, """\t\textern void blade_checkpoint(const boot_args *, uint64_t);
+\t\tblade_checkpoint(kernelBootArgs,(uint64_t)physfree);
+"""+needle)
     local=out/src.name
     local.write_text(modified)
     (out/'checkpoint.patch').write_text(''.join(difflib.unified_diff(
@@ -40,7 +45,7 @@ def kernel():
     run('llvm-ar','rcsD',archive,obj)
     require(sp.check_output(['llvm-ar','p',archive,obj.name])==obj.read_bytes())
     marker=out/'marker.o'
-    run(*opts[:3],'-fno-stack-protector','-ffreestanding','-mno-red-zone','-mno-sse',
+    run(*opts[:3],*(['-DBLADE_IDT'] if idt else []),'-fno-stack-protector','-ffreestanding','-mno-red-zone','-mno-sse',
         '-mno-sse2','-mno-mmx','-mkernel','-O2','-Isrc/xnu/pexpert','-c','entry/marker.c','-o',marker)
     sym=research/'symbolsets'
     path=out/'kernel'
@@ -61,17 +66,42 @@ def kernel():
     (out/'kernel.json').write_text(json.dumps(dict(meta=meta,layout=layout,bootstrap=report),indent=2))
     return layout['entry'],image
 
-def build():
-    entry,image=kernel()
-    dis=sp.check_output(['llvm-objdump','-d','--disassemble-symbols=_vstart,_blade_checkpoint',
-                         out/'kernel'],text=True)
-    (out/'checkpoint.dis').write_text(dis)
-    first=dis.split('<_vstart>:',1)[1].split('callq',1)
-    require('<_blade_checkpoint>' in first[1].splitlines()[0])
-    marker=dis.split('<_blade_checkpoint>:',1)[1]
+def build(idt=False):
+    out=b/('idt' if idt else 'vstart')
+    entry,image=kernel(out,idt)
+    def instructions(symbol):
+        result=sp.check_output(['llvm-objdump','-d','--disassemble-symbols='+symbol,
+                                out/'kernel'],text=True)
+        return result.split('<'+symbol+'>:',1)[1]
+    start=instructions('_vstart')
+    marker=instructions('_blade_checkpoint')
+    prefix=start.split('<_blade_checkpoint>',1)
+    require(len(prefix)==2 and 'callq' in prefix[0].splitlines()[-1])
+    early=prefix[0]
+    fix=''
+    if idt:
+        fix=instructions('_fix_desc64')
+        require('callq' not in fix and 'retq' in fix)
+        branch=early.split('jne',1)[1].split()[0]
+        require(branch.startswith('0x') and early.count(branch[2:]+':')==1)
+        early=early[:early.index('jne')]+early[early.index(branch[2:]+':'):]
+        require(early.index('<_fix_desc64>')<early.index('lidt')<early.index('wrmsr')
+                <early.index('<_physfree>') and early.count('callq')==2)
+        require('sidt' in marker and '<_vstart_trap_handler>' in marker)
+        symbols={}
+        for line in sp.check_output(['llvm-nm',out/'kernel'],text=True).splitlines():
+            fields=line.split()
+            if len(fields)==3 and fields[2] in ('_master_boot_idt64','_vstart_trap_handler'):
+                symbols[fields[2]]=int(fields[0],16)
+        offset=symbols['_master_boot_idt64']-0xffffff8000100000
+        gate=struct.pack('<QHBBI',symbols['_vstart_trap_handler'],8,0,0x8e,0)
+        require(0<=offset<0x100000 and image[offset:offset+512]==gate*32)
+    else:
+        require(early.count('callq')==1)
+    (out/'checkpoint.dis').write_text('_vstart:'+start+'\n_fix_desc64:'+fix+'\n_blade_checkpoint:'+marker)
     require('<_BootPML4>' in marker and 'hlt' in marker and 'retq' not in marker)
     require('callq' not in marker)
-    require(all(x not in first[0]+marker for x in ('xmm','ymm','zmm','%gs:')))
+    require(all(x not in early+fix+marker for x in ('xmm','ymm','zmm','%gs:')))
     cc=['clang','--target=x86_64-pc-windows-msvc','-c']
     run(*cc,'efi/transition.S','-o',out/'transition.obj')
     raw=(out/'transition.obj').read_bytes()
@@ -79,11 +109,11 @@ def build():
     require(not reloc and raw[20:28]==b'.text\0\0\0')
     stub=raw[p:p+n]
     validate(stub)
-    run(*cc,'entry/embed.S','-o',out/'embed.obj')
+    run(*cc,f'-DPAYLOAD_PATH="{out}/payload.bin"','entry/embed.S','-o',out/'embed.obj')
     run(*cc,'-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(image)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
         '-Wall','-Wextra','-Werror','entry/loader.c','-o',out/'loader.obj')
-    target=out/'ENTRY.EFI'
+    target=out/('IDT.EFI' if idt else 'ENTRY.EFI')
     run('lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application',
         '/entry:efi_main','/base:0x10000000','/out:'+str(target),out/'loader.obj',out/'transition.obj',out/'embed.obj')
     data=target.read_bytes()
@@ -96,3 +126,4 @@ def build():
 
 if __name__=='__main__':
     build()
+    build(idt=True)

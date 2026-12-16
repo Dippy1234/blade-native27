@@ -7,7 +7,22 @@ static volatile uint64_t pd[512] __attribute__((aligned(4096)));
 static volatile uint64_t pt[512] __attribute__((aligned(4096)));
 #define PHYS(x) ((uint64_t)(x)-0xffffff8000000000ULL)
 
+#ifdef BLADE_IDT
+#include "idt.h"
+extern uint64_t master_boot_idt64[];
+extern void vstart_trap_handler(void);
+__attribute__((noreturn)) void blade_checkpoint(const boot_args *args, uint64_t free_start) {
+    struct BladeIdtr idtr;
+    __asm__ volatile("sidt %0" : "=m"(idtr) :: "memory");
+    if (!gates_valid(&idtr,(uint64_t)master_boot_idt64,(uint64_t)vstart_trap_handler,
+                     master_boot_idt64) || !args || args->kaddr!=0x200000 ||
+        free_start!=(uint64_t)args->kaddr+args->ksize ||
+        args->MemoryMap!=(uint64_t)(args+1) || free_start!=args->MemoryMap+256ULL*1024 ||
+        !args->MemoryMapSize || args->MemoryMapSize>256*1024)
+        for (;;) __asm__ volatile("cli; hlt");
+#else
 __attribute__((noreturn)) void blade_checkpoint(const boot_args *args) {
+#endif
     __asm__ volatile("cli" ::: "memory");
     if (args && args->Version==kBootArgsVersion && args->Video.v_depth==32 &&
         args->Video.v_width>=256 && args->Video.v_height>=40) {

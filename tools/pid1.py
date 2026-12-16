@@ -1,6 +1,7 @@
 """Trace Intel launchd load commands offline, without executing any macOS binary."""
 from pathlib import Path
-import struct,json,subprocess
+import struct,json
+from functools import lru_cache
 from inspect_macho import require,inspect
 from runtime import base,regular,arch
 
@@ -54,32 +55,46 @@ def cache():
             return loads(h+f.read(size),6)
     return entries,resolve
 
-def trace():
+def runtime_graph():
     stage,=Path('build').glob('runtime-26B131-*/verified.json')
     hashes=json.loads(stage.read_text())
     stock=regular(base/'root/new','sbin/launchd')
     require('x86_64' not in arch(inspect(str(stock))))
-    start='/sbin/launchd'
-    local={start:'SystemRoot'+start}
+    local={}
     for key in hashes:
         if key.startswith('RuntimeAdditions/usr/lib/hao/') and key.endswith('.dylib'):
             local[key[len('RuntimeAdditions'):]]=key
     entries,resolve=cache()
+    @lru_cache(maxsize=None)
+    def dependencies(key):
+        if key in entries and key not in local:
+            return resolve(key)
+        name=local.get(key,'SystemRoot'+key)
+        require(name in hashes)
+        path=regular(stage.parent,name)
+        meta=inspect(str(path))
+        require(meta['sha256']==hashes[name]['sha256'])
+        intel,=[v for v in meta.get('slices',[meta]) if v['arch']=='x86_64']
+        with path.open('rb') as f:
+            f.seek(intel.get('offset',0))
+            header=f.read(32)
+            size=struct.unpack_from('<I',header,20)[0]
+            require(size<=1<<20 and size+32<=intel.get('size',path.stat().st_size))
+            return loads(header+f.read(size),6 if key in local else 2)
+    return stage.parent,hashes,entries.keys()|local.keys(),dependencies
+
+def trace(start='/sbin/launchd',graph=None):
+    _,_,available,dependencies=graph or runtime_graph()
     queue=[start]
     edges={}
     missing={}
     while queue:
         key=queue.pop()
         if key in edges:continue
-        if key in local:
-            path=regular(stage.parent,local[key])
-            require(inspect(str(path))['sha256']==hashes[local[key]]['sha256'])
-            raw=subprocess.check_output(['llvm-lipo',path,'-thin','x86_64','-output','/dev/stdout']) if key==start else path.read_bytes()
-            deps=loads(raw,2 if key==start else 6)
-        else:deps=resolve(key)
+        deps=dependencies(key)
         edges[key]=deps
         for dep,weak in deps.items():
-            if dep in entries or dep in local:queue.append(dep)
+            if dep in available:queue.append(dep)
             else:missing.setdefault(dep,[]).append(dict(parent=key,weak=weak))
     return dict(images=len(edges),references=sum(map(len,edges.values())),edges=edges,missing=missing,
                 stock_launchd_intel=False,installed=False,executed=False)

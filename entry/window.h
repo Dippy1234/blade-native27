@@ -1,6 +1,6 @@
 // Populate a single 2 MiB window in an unused PML4 slot. Tables start zeroed.
 // Reject a span straddling the identity boundary to avoid conflicting cache types.
-static inline uint64_t framebuffer_window(uint64_t base, unsigned row,
+static inline __attribute__((always_inline)) uint64_t framebuffer_window(uint64_t base, unsigned row,
         volatile uint64_t *slot, volatile uint64_t *pdpt, volatile uint64_t *pd,
         volatile uint64_t *pt, uint64_t pdpt_pa, uint64_t pd_pa, uint64_t pt_pa) {
     uint64_t offset=base&4095, span=40ULL*row;

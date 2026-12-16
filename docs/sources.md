@@ -64,3 +64,6 @@ Apple's pinned bsd/pthread/pthread_shims.c requires pthread kernel extension reg
 
 ### Standalone entry test
 UEFI Forum [UEFI 2.8, ExitBootServices](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_8_final.pdf#page=291) for the current map key and partial shutdown restriction. Compare the pinned Apple osfmk/x86_64/start.s BSP path, osfmk/i386/i386_init.c vstart and pexpert/pexpert/i386/boot.h with build/vstart/checkpoint.patch and checkpoint.dis. These references establish expected interfaces only.
+
+### Temporary IDT and compressed framework inspection
+The pinned XNU osfmk/i386/i386_init.c defines master_boot_idt64 and vstart_idt_init. osfmk/i386/mp_desc.c defines fix_desc64. The offline type 8 reader uses the opcode layout from the [Apple LZVN decoder](https://raw.githubusercontent.com/lzfse/lzfse/master/src/lzvn_decode_base.c). Verified the result against the owner's independent 26B131 extraction without running any macOS binary.

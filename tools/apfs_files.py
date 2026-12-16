@@ -106,9 +106,30 @@ class Volume:
                 require(size is None and length>=8)
                 size=field(inode,pos)
             pos+=(length+7)&~7
-        require(size is not None and 0<size<=limit)
+        if size is None:
+            yield from self.compressed(ino,limit)
+            return
+        yield from self.extents(field(inode,8),size,limit)
+
+    def compressed(self,ino,limit):
+        from lzvn import fork
+        attrs={}
+        for key,val in self.records(ino,4):
+            require(field(key,8,'H')==len(key)-10 and key[-1]==0 and key[10:] not in attrs)
+            attrs[key[10:]]=val
+        meta=attrs.get(b'com.apple.decmpfs\0',b'')
+        ref=attrs.get(b'com.apple.ResourceFork\0',b'')
+        require(len(meta)==20 and struct.unpack_from('<HH4sI',meta)==(2,16,b'fpmc',8))
+        require(len(ref)==52 and struct.unpack_from('<HH',ref)==(1,48))
+        size=field(meta,12)
+        require(0<size<=min(limit,64<<20))
+        data=b''.join(self.extents(field(ref,4),field(ref,12),65<<20))
+        yield from fork(data,size)
+
+    def extents(self,stream,size,limit):
+        require(0<size<=limit)
         consumed=0
-        for key,val in self.records(field(inode,8),8):
+        for key,val in self.records(stream,8):
             n,physical=field(val,0)&((1<<56)-1),field(val,8)*BLOCK
             require(field(key,8)==consumed and 0<n<=limit+BLOCK-consumed and 0<physical<=self.size-n)
             self.f.seek(self.start+physical)

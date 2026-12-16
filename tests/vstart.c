@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <string.h>
-#define PAYLOAD_BYTES 4096
+#define PAYLOAD_BYTES 0x110000
 #define PSTART 0x100000
 #include "../entry/loader.c"
 #include "../entry/banner.h"
@@ -13,6 +13,13 @@ static U map(U *n,B *dest,U *key,U *stride,D *version){
     assert(*n==MAP_BYTES && dest==ram+sizeof(ram)-MAP_BYTES && maps==exits);
     *key=100+ ++maps;
     *n=96;
+    // Two unsorted LoaderData descriptors cover the entire fixed allocation.
+    U d[12]={2,START+4096,0,sizeof(ram)/4096-1,0,0,2,START,0,1,0,0};
+    if(scenario==6)d[0]=7;
+    if(scenario==7 && maps==2)d[4]=1ULL<<63;
+    if(scenario==8)d[3]--;
+    if(scenario==9)d[9]++;
+    memcpy(dest,d,sizeof(d));
     *stride=scenario==3?0:48;
     *version=1;
     return scenario==4 && maps==2;
@@ -38,9 +45,9 @@ int main(void){
     keys=L"HALT";assert(confirm(&st));
     Info i={.width=1920,.height=1080,.stride=2048,.format=1};
     Mode m={.info=&i,.size=sizeof(i),.base=0x4000000000,.bytes=2048*1080*4};
-    enum Result expected[]={EXITED,EXITED,STOP,CANCEL,STOP,STOP};
-    int calls[]={1,2,2,0,1,1};
-    for(scenario=0;scenario<6;scenario++){
+    enum Result expected[]={EXITED,EXITED,STOP,CANCEL,STOP,STOP,CANCEL,STOP,CANCEL,CANCEL};
+    int calls[]={1,2,2,0,1,1,0,1,0,0};
+    for(scenario=0;scenario<10;scenario++){
         exits=maps=0;
         memset(ram,0xcc,sizeof(ram));
         assert(stage(&s,ram,&m,ram)==expected[scenario]);
@@ -48,6 +55,7 @@ int main(void){
         assert(!memcmp(ram,blade_payload,PAYLOAD_BYTES));
         boot_args *a=(boot_args*)(ram+PAYLOAD_BYTES+8192);
         assert(a->Version==2 && a->Video.v_baseAddr==m.base && a->Video.v_rowBytes==8192);
+        assert(a->kaddr==0x200000 && a->kaddr+a->ksize==START+sizeof(ram));
         if(exits)assert(a->MemoryMap==START+sizeof(ram)-MAP_BYTES);
     }
     maps=0;

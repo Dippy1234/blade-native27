@@ -15,3 +15,8 @@ class Vstart(unittest.TestCase):
         subprocess.run(['clang','-Wall','-Werror','-O2','tests/window.c',
                         '-o','build/mock-window'],check=True)
         subprocess.run(['build/mock-window'],check=True)
+
+    def test_interrupt_gates(self):
+        subprocess.run(['clang','-Wall','-Werror','-O2','tests/idt.c',
+                        '-o','build/mock-idt'],check=True)
+        subprocess.run(['build/mock-idt'],check=True)

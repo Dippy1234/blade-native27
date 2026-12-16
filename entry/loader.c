@@ -1,12 +1,13 @@
 // Deliberately separate from the returning diagnostics and fallback builds.
 #include "../efi/types.h"
+#include "../efi/owned.h"
 #include "../efi/entry_state.h"
 #include <pexpert/i386/boot.h>
 
 enum { START=0x100000, MAP_BYTES=256*1024, EXTRA=8192+4096+MAP_BYTES };
 #define INVALID_KEY 0x8000000000000002ULL
 _Static_assert(sizeof(boot_args)==4096,"Intel boot_args");
-_Static_assert(PAYLOAD_BYTES%4096==0 && START+PAYLOAD_BYTES+EXTRA<0xffffffff,"low pages");
+_Static_assert(PAYLOAD_BYTES>=0x100000 && PAYLOAD_BYTES%4096==0 && START+PAYLOAD_BYTES+EXTRA<0xffffffff,"low pages");
 extern const B blade_payload[PAYLOAD_BYTES];
 static const B *volatile payload=blade_payload;
 extern void blade_transition(D args,D entry,U top);
@@ -36,6 +37,8 @@ static int video(Mode *m,boot_args *a){
        m->base>=(1ULL<<46) || m->bytes>(1ULL<<46)-m->base)return 0;
     a->Revision=kBootArgsRevision1;
     a->Version=kBootArgsVersion;
+    a->kaddr=0x200000;
+    a->ksize=START+PAYLOAD_BYTES+EXTRA-a->kaddr;
     a->efiMode=kBootArgsEfiMode64;
     a->Video.v_display=GRAPHICS_MODE;
     a->Video.v_baseAddr=m->base;
@@ -53,8 +56,8 @@ static enum Result leave(Services *s,void *image,boot_args *args){
     for(int attempt=0;attempt<2;attempt++){
         U n=MAP_BYTES,key=0,stride=0;
         D version=0;
-        if(map(&n,(B*)(args+1),&key,&stride,&version) || !n || n>MAP_BYTES ||
-           stride<40 || stride>4096 || stride%8 || n%stride || version!=1)
+        if(map(&n,(B*)(args+1),&key,&stride,&version) ||
+           !loader_pages_owned((B*)(args+1),n,stride,version,MAP_BYTES,START+PAYLOAD_BYTES+EXTRA))
             return attempt ? STOP : CANCEL;
         args->MemoryMap=START+PAYLOAD_BYTES+12288;
         args->MemoryMapSize=n;
