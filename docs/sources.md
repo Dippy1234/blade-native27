@@ -31,3 +31,11 @@ Apple's README and tag snapshot confirm the Intel development build target and t
 - https://github.com/AFK-surf/xnulinux describes the Linux FKI boundary. Check object symbols separately.
 - https://github.com/UniXNU/UniXNU and https://github.com/yzddmr6/onepluspad-2pro-macos are ARM64 platform references. No binary or device tree reuse.
 - https://uefi.org/specifications index inaccessible directly. Indexed boot service documentation at https://uefi.org/specs/UEFI/2.9_A/07_Services_Boot_Services.html used for image loading context only. Machine firmware specification revision unverified.
+
+## Intel research link on 16 December 2026
+
+The logging build reads five files from the local Git object database for [Apple libdispatch](https://github.com/apple-oss-distributions/libdispatch/tree/701f4d1a24ae9c6863901bbbb22624b7d1b87321), commit 701f4d1a24ae9c6863901bbbb22624b7d1b87321, libdispatch-1542.100.32. File digests and compiler dependency paths are in build/firehose. The kernel branch of firehose_buffer.c uses the pinned XNU firehose headers. No Linux library linked.
+
+Research only. The cached DriverKit-427.100.5 generated sources and headers are read from the local k27/iig snapshot. All 18 definitions match the pinned XNU tree and both cached output directories agree. This establishes consistency between copies. It cannot authenticate the generator invocation or establish that those inputs produced those outputs. The older DriverKit-286 snapshot was excluded. The independent route still requires the compatible SDK and generator. build/iig-research/inventory.json records digests and allocator checks.
+
+The separate research executable uses the original b51c3e0 IONVRAM source with two unmatched allocator records. A generated patch in build/iig-research/no-pgo.patch disables only OSKext profile export with ENOTSUP, since the compatible LLVM profiling runtime is unavailable. The link uses the local Darwin linker with Intel segment bases from makedefs/MakeInc.def and a 16 KiB BSS alignment to retain input alignment. This subset does not construct the SDK symbolsets or boot collection. The mandatory external-root stop remains. No source files in the reference repositories were changed.

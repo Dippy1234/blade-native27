@@ -15,7 +15,7 @@ def annotation(cursor):
             return {'blade_ptr':1,'blade_data':2,'blade_dual':3}[attr.spelling]
     return None
 
-def signature(t,*,nvram=False):
+def signature(t,*,nvram=False,driverkit=False):
     size=t.get_size()
     require(0<size<=65536)
     bits=[0]*((size+7)//8)
@@ -38,6 +38,16 @@ def signature(t,*,nvram=False):
                 require(mt.spelling==f'IOTypedOperatorsMixin<{decl.spelling}>')
                 require(not mixin.is_virtual_base() and mixin.get_base_offsetof(decl)==0)
                 require(mt.get_size()==1 and not list(mt.get_fields()) and not list(mt.get_bases()))
+                bases=[primary]
+            if driverkit and len(bases)==2:
+                primary,iface=bases
+                it=iface.type.get_canonical()
+                require(not iface.is_virtual_base() and it.spelling==decl.spelling+'Interface')
+                require(it.get_size()==1 and not list(it.get_fields()))
+                ancestor,=it.get_bases()
+                root=ancestor.type.get_canonical()
+                require(not ancestor.is_virtual_base() and root.spelling=='OSInterface')
+                require(root.get_size()==1 and not list(root.get_fields()) and not list(root.get_bases()))
                 bases=[primary]
             require(len(bases)<=1)
             if bases:

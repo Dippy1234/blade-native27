@@ -17,6 +17,7 @@ static int read_at(File *f,U off,void *p,U size){
  U n=size;
  return !f->seek(f,off)&&!f->read(f,&n,p)&&n==size;
 }
+#include "kernel_layout.h"
 static int fileset(File *f){
  U size=0;
  D h[8];
@@ -42,9 +43,8 @@ static int fileset(File *f){
        D j=0;
        while(j<sizeof(id)&&id[j]==target[j])j++;
        if(j==sizeof(id)){
-         D k[8];
-         if(kernel||!read_at(f,off,k,32)||k[0]!=0xfeedfacf||k[1]!=0x01000007||
-            k[3]!=2||!k[4]||k[4]>4096||k[5]<8*k[4]||k[5]>size-off-32)return 0;
+         Layout layout;
+         if(kernel||!kernel_layout(f,size,off,&layout))return 0;
          kernel=1;
        }
      }

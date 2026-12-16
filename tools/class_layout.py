@@ -20,6 +20,9 @@ def compile_class(key,*,nvram=False):
     dest=Path('build/kernel-cpp') if nvram else out
     a=json.loads((base/(key+'.json')).read_text())
     require(a[0]=='clang' and a[-5]=='tools/typed_cpp.h' and a[-3].endswith('.cpp'))
+    return derive_class(key,a,dest,(base/(key+'.log')).read_text(),nvram)
+
+def derive_class(key,a,dest,log,nvram=False,driverkit=False):
     cdefs=Path('src/xnu/bsd/sys/cdefs.h').resolve()
     text=cdefs.read_text()
     for semantic in ('ptr','data','dual'):
@@ -44,7 +47,6 @@ def compile_class(key,*,nvram=False):
                         types=classes.setdefault(local.spelling,[])
                         if local.type not in types:types.append(local.type)
     visit(unit.cursor)
-    log=(base/(key+'.log')).read_text()
     layouts={}
     for i in range(8):
         prev=len(layouts)
@@ -52,7 +54,7 @@ def compile_class(key,*,nvram=False):
             if ty not in classes:continue
             if name=='T' or name.startswith('typeof('):name='@'+ty
             t,=classes[ty]
-            entry=(t.get_size(),signature(t,nvram=nvram))
+            entry=(t.get_size(),signature(t,nvram=nvram,driverkit=driverkit))
             require(layouts.setdefault(name,entry)==entry)
         if 'describe<OSTaggedSharedPtr<const OSMetaClassBase, OSCollection>>(&"ArrayPtrType"' in log:
             t,=classes['ArrayPtrType']
@@ -75,7 +77,7 @@ def compile_class(key,*,nvram=False):
         a[-1]=str(obj)
         r=sp.run(a,capture_output=True,text=True)
         log=r.stderr
-        (out/(key+'.log')).write_text(log)
+        (dest/(key+'.log')).write_text(log)
         if not r.returncode:
             return dict(layouts=layouts,sha256=inspect(str(obj))['sha256'])
     raise ValueError('unsupported layout '+str(sorted(set(re.findall(r'describe<([^>]+)>',log)))[:4]))
