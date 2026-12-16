@@ -1,0 +1,51 @@
+import unittest
+import clang.cindex as cx
+from layout_probe import signature
+from audit_extra import audit
+class Layout(unittest.TestCase):
+    def layout(self,source):
+        u=cx.Index.create().parse('test.c',args=['-target','x86_64-apple-macos26'],unsaved_files=[('test.c',source)])
+        self.assertFalse([str(d) for d in u.diagnostics if d.severity>=3])
+        return signature(next(c for c in u.cursor.get_children() if c.spelling=='Target').type)
+    def test_pointer_and_padding(self):
+        self.assertEqual(self.layout('struct Target {void *a; int b; void *c[2];};'),'1211')
+    def test_atomic(self):
+        self.assertEqual(self.layout('struct Target {_Atomic(void*) p; _Atomic(int) i;};'),'12')
+    def test_union(self):
+        self.assertEqual(self.layout('union Target {int value; void *p;};'),'3')
+    def test_nested(self):
+        self.assertEqual(self.layout('struct S {int x; void *p;}; struct Target {struct S nested[2];};'),'2121')
+    def test_flexible(self):
+        self.assertEqual(self.layout('struct Target {int x; void *p[];};'),'2')
+    def test_bitfields(self):
+        self.assertEqual(self.layout('struct Target {unsigned x:3,y:4; void *p;};'),'21')
+    def test_incomplete(self):
+        with self.assertRaises(ValueError):self.layout('struct Target;')
+    def test_exclusions(self):
+        result=audit()
+        self.assertEqual({k for k,v in result.items() if v['state']=='match'},{'processor','thread'})
+        self.assertEqual({k for k,v in result.items() if v['state']=='absent'},{'kalloc','IOStartIOKit'})
+        self.assertEqual(result['kern_exec']['state'],'different')
+    def test_external_root_guard(self):
+        import subprocess as sp
+        sp.run(['clang++','-std=c++20','-Wall','-Werror','tests/root_guard.cpp','-o','build/root_guard'],check=True)
+        sp.run(['build/root_guard'],check=True)
+    def test_root_probe(self):
+        from pathlib import Path
+        import subprocess as sp
+        staged=Path('build/rootprobe/IOKitBSDInit.cpp').read_text()
+        self.assertIn('#include "probe.inc"',staged)
+        self.assertNotIn('Match any HFS media',staged)
+        symbols=sp.check_output(['llvm-nm','build/rootprobe/IOKitBSDInit.o'],text=True)
+        self.assertIn(' T _IOFindBSDRoot',symbols)
+    def test_expanded_link(self):
+        import subprocess as sp
+        from inspect_macho import inspect
+        from pathlib import Path
+        obj=inspect('build/expanded.o')
+        self.assertEqual((obj['arch'],obj['filetype']),('x86_64',1))
+        before=set(Path('build/checked.unresolved').read_text().splitlines())
+        after=set(sp.check_output(['llvm-nm','-u','-j','build/expanded.o'],text=True).splitlines())
+        self.assertEqual(before-after,set(Path('build/expanded.resolved').read_text().splitlines()))
+        self.assertEqual(after-before,set(Path('build/expanded.new').read_text().splitlines()))
+        self.assertFalse(any(s.startswith(('_fki_','_xnulinux')) for s in after))

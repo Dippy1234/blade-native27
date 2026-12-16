@@ -44,3 +44,12 @@ Native source b51c3e042d71e1e6a72de1fd4681f5f9d8a8dc86. Experimental evidence de
 3. bash link-probe.sh produced build/partial.o with 848 unresolved symbols including _vfs_mountroot and _IOKitBSDInit. See build/link.log and build/partial.unresolved. This is a relocatable object only. No kernel transfer or installation.
 4. nice -n 15 python3 tools/runtime.py verified all 963 manifest triples. See private/runtime.json. python3 tools/drivers.py > private/drivers.json checks separate driver graphs. The 25G342 results are controls only.
 5. bash test.sh after those probes gives 31 passed, 0 failed, 5 physical skips. The eight compile failures are separate. Hardware selectors and reasons above still apply. EFI readback unchanged. Neither physical device node nor stable links visible here. No formatting, media writes, unmounts or reboot.
+
+## 16 December 2026 — current checkpoint
+Source b51c3e042d71e1e6a72de1fd4681f5f9d8a8dc86. Native compilation experiments only. The full Apple build still lacks xcrun, compatible compiler and SDK. No matching 13432.41.4 source available locally. First prerequisite check remains clang -target x86_64-apple-macos26 -fsyntax-only tools/compiler.c.
+
+- nice -n 15 python3 tools/extra_probe.py and bash link-extra.sh rebuilt the eight failed core files experimentally. Two qualified for the partial link. See private/allocator-audit.json and build/checked.unresolved.
+- python3 tools/providers.py indexed reference symbols. nice -n 15 python3 -u tools/core_probe.py --providers > build/providers-1.log compiled 127 of 207 directly and returned nonzero. nice -n 15 python3 tools/retry_providers.py compiled the remaining 80 with experimental headers. 51 matched and 29 differed. See build/retry.json.
+- python3 tools/link_providers.py --retry produced build/expanded.o with 270 source objects. Relative to the 92-object link, 714 imports resolved and 2101 new imports appeared. 2358 remain. See build/expanded-final.log and build/expanded.unresolved. No final executable or collection. The linker warns about a missing host Frameworks directory.
+- python3 tools/root_probe.py compiles a separate stop-before-mount experiment with 27 warnings. See build/root.log and docs/sources.md. Never deploy this object.
+- bash test.sh returned 42 passed, 0 failed, 5 hardware skips. Prior physical test selectors and blockers remain applicable. Diagnostic image readback passed. No media writes or reboot.
