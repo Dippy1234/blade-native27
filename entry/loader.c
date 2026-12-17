@@ -25,7 +25,6 @@
 #define TABLE_BYTES 0
 #endif
 enum { START=0x100000, MAP_BYTES=256*1024, EXTRA=8192+4096+MAP_BYTES+TREE_BYTES+TABLE_BYTES };
-#define INVALID_KEY 0x8000000000000002ULL
 _Static_assert(sizeof(boot_args)==4096,"Intel boot_args");
 _Static_assert(PAYLOAD_BYTES>=0x100000 && PAYLOAD_BYTES%4096==0 && START+PAYLOAD_BYTES+EXTRA<0xffffffff,"low pages");
 extern const B blade_payload[PAYLOAD_BYTES];
@@ -82,41 +81,31 @@ static int video(Mode *m,boot_args *a){
     return 1;
 }
 
-enum Result { CANCEL, EXITED, STOP, TREE_FAILED, RAM_FAILED, VERIFIED, COPY_FAILED, BAD_MAPPING };
+#include "boot_exit.h"
+_Static_assert(MAP_BYTES==BLADE_MAP_CAPACITY,"firmware map buffer");
 static enum Result leave(Services *s,void *image,boot_args *args){
-    U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
 #ifdef BLADE_RETURN_ONLY
     (void)image;
-#else
-    U (*finish)(void*,U)=s->slot[26];
-#endif
-    for(int attempt=0;attempt<2;attempt++){
-        U n=MAP_BYTES,key=0,stride=0;
-        D version=0;
-        if(map(&n,(B*)(args+1),&key,&stride,&version) ||
-           !loader_pages_owned((B*)(args+1),n,stride,version,MAP_BYTES,START+PAYLOAD_BYTES+EXTRA))
-            return attempt ? STOP : CANCEL;
-        args->MemoryMap=START+PAYLOAD_BYTES+12288;
-        args->MemoryMapSize=n;
-        args->MemoryMapDescriptorSize=stride;
-        args->MemoryMapDescriptorVersion=version;
-#ifdef BLADE_RETURN_ONLY
+    U (*map)(U*,B*,U*,U*,D*)=s->slot[4];
+    U n=MAP_BYTES,key=0,stride=0;
+    D version=0;
+    if(map(&n,(B*)(args+1),&key,&stride,&version) ||
+       !loader_pages_owned((B*)(args+1),n,stride,version,MAP_BYTES,START+PAYLOAD_BYTES+EXTRA))
+        return CANCEL;
+    args->MemoryMap=START+PAYLOAD_BYTES+12288;
+    args->MemoryMapSize=n;
+    args->MemoryMapDescriptorSize=stride;
+    args->MemoryMapDescriptorVersion=version;
 #ifdef BLADE_MAPPING_TEST
-        // Check our own executable span. The entry probe must recheck its actual stub.
-        if(!check_translation((const B*)(args+1),n,stride,(U)efi_main,
-                              START+PAYLOAD_BYTES+8192))return BAD_MAPPING;
+    // Check our own executable span. The entry probe must recheck its actual stub.
+    if(!check_translation((const B*)(args+1),n,stride,(U)efi_main,
+                          START+PAYLOAD_BYTES+8192))return BAD_MAPPING;
 #endif
-        return VERIFIED;
+    return VERIFIED;
 #else
-        if(!check_translation((const B*)(args+1),n,stride,(U)blade_transition,
-                              START+PAYLOAD_BYTES+8192))
-            return attempt ? STOP : BAD_MAPPING;
-        U status=finish(image,key);
-        if(!status)return EXITED;
-        if(status!=INVALID_KEY)return STOP;
+    return leave_firmware(s,image,args,START,START+PAYLOAD_BYTES+EXTRA,
+                          (U)blade_transition,START+PAYLOAD_BYTES+8192);
 #endif
-    }
-    return STOP;
 }
 
 static enum Result stage(Services *s,void *image,Mode *mode,B *dst,U hz){

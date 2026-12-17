@@ -92,7 +92,7 @@ def monitor(vm, text):
 
 
 def halted_rip(registers):
-    match = re.search(r'RIP=([0-9a-fA-F]+).*HLT=1',registers)
+    match = re.search(r'\b(?:RIP|EIP)=([0-9a-fA-F]+).*HLT=1',registers)
     return int(match[1],16) if match else None
 
 
