@@ -1,4 +1,7 @@
 // Read only the exact APFS sibling of this diagnostic's own USB ESP.
+#ifndef ESP_SECTORS
+#define ESP_SECTORS 131072ULL
+#endif
 typedef struct {D id; B removable,present,logical,ro,cache,pad[3];D block,align;U last;} Media;
 typedef struct BlockIo {U rev;Media *media;void *reset;U (*read)(struct BlockIo*,D,U,U,void*);} BlockIo;
 _Static_assert(__builtin_offsetof(Media,last)==24,"EFI_BLOCK_IO_MEDIA");
@@ -46,7 +49,7 @@ static int system_sibling(Services *s,void *device){
  U (*release)(void*)=s->slot[6];
  B *boot=0;
  if(handle(device,&path,(void**)&boot)||!boot)return 0;
- D prefix=usb_prefix(boot,esp_id,1,2048,131072);
+ D prefix=usb_prefix(boot,esp_id,1,2048,ESP_SECTORS);
  void **devices=0,*match=0;
  U n=0;
  if(!prefix||list(2,&block,0,&n,&devices)||!devices)return 0;

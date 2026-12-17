@@ -102,8 +102,11 @@ def make_esp(esp,loader,payload,probes=None):
                 for copy in range(2):
                     struct.pack_into('<I',data,(reserved+copy*fat)*512+4*c,
                                      c+1 if c+1<free else 0xfffffff)
+    # One sector per cluster. Count clusters the FAT can describe, not bytes left.
+    total=struct.unpack_from('<H',data,19)[0] or struct.unpack_from('<I',data,32)[0]
+    clusters=min(total-reserved-2*fat,fat*128-2)
     for sec in (1,7):
-        struct.pack_into('<II',data,512*sec+488,(len(data)-offset(free))//512,free)
+        struct.pack_into('<II',data,512*sec+488,clusters+2-free,free)
     esp.write_bytes(data)
     run('fsck.fat','-vn',esp)
     return data

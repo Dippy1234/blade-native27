@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Blade macOS System Partition
+Comment=Add the 26B131 APFS system partition to the Micron, verify it from the drive and install the partition check EFI
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/micron_install.py
+Icon=drive-removable-media
+Terminal=false
+Categories=System;

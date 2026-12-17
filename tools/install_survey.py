@@ -17,7 +17,9 @@ RESERVE='f9a4d36b9f11334391ee0f0bed59b5864a063ea7ccd2df4b2e4fa133c4d0f72a'
 RESERVE_SOURCE=PROJECT/'private/confirmed-surveys'/RESERVE/'BOOTX64.EFI'
 ISOLATE='123b8eb17f714a7ca2fdbb2b7bf7e327da6d43142a18eda48219f49f23ec6af0'
 ISOLATE_SOURCE=PROJECT/'private/confirmed-surveys'/ISOLATE/'BOOTX64.EFI'
-PREVIOUS={STAGING:(EXPECTED,MAPPING),MAPPING:(STAGING,PCI),PCI:(MAPPING,RESERVE),RESERVE:(PCI,ISOLATE),ISOLATE:(RESERVE,)}
+MICRON='f6e66d63f55b2e5d9875067b2d04316c47b61c3cf4a6eb443b55de5aa6abed29'
+PREVIOUS={STAGING:(EXPECTED,MAPPING),MAPPING:(STAGING,PCI),PCI:(MAPPING,RESERVE),RESERVE:(PCI,ISOLATE),
+          ISOLATE:(RESERVE,MICRON),MICRON:(ISOLATE,)}
 IDENTITY='8d9da266ac9af7c37cc0d20beda7c8671f28add4d9ca882e3903ca3589480377'
 ESP='c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 
@@ -59,10 +61,17 @@ def identify():
     node=partlink.resolve(strict=True)
     require(device.is_block_device() and node.is_block_device(),'Expected USB block devices.')
     rows=json.loads(command('/usr/bin/lsblk','-Jb','-o',
-        'NAME,PKNAME,TYPE,SIZE,MODEL,TRAN,LABEL,FSTYPE,PARTTYPE,RO,MOUNTPOINTS',str(device)))['blockdevices']
+        'NAME,PKNAME,TYPE,SIZE,MODEL,TRAN,LABEL,FSTYPE,PARTTYPE,PARTUUID,RO,MOUNTPOINTS',str(device)))['blockdevices']
     require(len(rows)==1 and rows[0]['name']==device.name,'Unexpected disk identity.')
     disk=rows[0]
     parts=disk.get('children',[])
+    # Partition 2 may only be the planned macOS system partition (docs/micron-plan.md).
+    if len(parts)==2:
+        extra=parts[1]
+        require((extra.get('partuuid') or '').upper()==SYSTEM_PARTUUID and
+                (extra.get('parttype') or '').upper()==SYSTEM_TYPE and not any(extra['mountpoints'] or []),
+                'Unexpected partition layout.')
+        parts=parts[:1]
     require(len(parts)==1 and parts[0]['name']==node.name,'Unexpected partition layout.')
     part=parts[0]
     validate(disk,part)
@@ -136,6 +145,8 @@ def deploy(root,backup_dir,blob,recheck,expected=EXPECTED,prior=EXPECTED):
         '\n\nPrevious EFI folder saved at '+str(backup) if backup else '')
 
 PARTUUID='3dcbf6d9-fd02-45c8-9f52-99fc6b4a60b4'
+SYSTEM_PARTUUID='150DABFE-BF74-4F1D-895B-19031510D09E'
+SYSTEM_TYPE='7C3457EF-0000-11AA-AA11-00306543ECAC'
 SIZE=1073741824
 
 def fingerprint(link):
@@ -211,7 +222,7 @@ def install_staging(link,root,dialog,mapping=False,pci=False,reserve=False,isola
     original=fingerprint(link)
     target='512 GB Micron USB • serial ending 006D • '+str(original[0])+'\nBLADEEFI • 1 GiB FAT32 • partition 1'
     names={EXPECTED:'30-second diagnostic',STAGING:'XNU RAM test',MAPPING:'XNU mapping test',PCI:'PCI device check',
-           RESERVE:'collection memory test',ISOLATE:'isolation rehearsal'}
+           RESERVE:'collection memory test',ISOLATE:'isolation rehearsal',MICRON:'system partition check'}
     expected=ISOLATE if isolate else RESERVE if reserve else PCI if pci else MAPPING if mapping else STAGING
     label=names[expected]
     blob={STAGING:STAGE_SOURCE,MAPPING:MAP_SOURCE,PCI:PCI_SOURCE,RESERVE:RESERVE_SOURCE,
