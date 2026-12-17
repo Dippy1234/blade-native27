@@ -2,7 +2,8 @@
 // Microsoft x64 ABI: ECX = boot_args, EDX = pstart, R8 = scratch stack top.
 // Requires a validated identity mapping below 4 GiB, firmware services exited,
 // 4-level paging, PCIDE and CET disabled, and a quiesced platform.
-// No interrupt handlers are installed here. NMI handling remains unresolved.
+// The temporary GDT retains the current code selector. Install the IDT
+// first, then point its IA-32e gates at the selector shared with XNU.
 .text
 .code64
 .globl blade_transition
@@ -12,13 +13,17 @@ blade_transition:
     movl %ecx, %edi
     movl %edx, %esi
     movq %r8, %rsp
-    leaq .Lgdt(%rip), %rax
-    subq $16, %rsp
-    movw $23, (%rsp)
-    movq %rax, 2(%rsp)
-    lgdt (%rsp)
-    addq $16, %rsp
-    pushq $8
+    movw %cs, %ax
+    cmpw -8158(%rsp), %ax
+    jne .Lstop
+    lidt -7680(%rsp)
+    lgdt -7664(%rsp)
+    // Aligned selector stores preserve the other gate fields.
+    movw $8, %ax
+    .irp vector,2,8,13,14,18
+    movw %ax, (-8192+16*\vector+2)(%rsp)
+    .endr
+    pushq $0x50
     leaq .Lcompat(%rip), %rax
     pushq %rax
     lretq
@@ -40,8 +45,9 @@ blade_transition:
     wrmsr
     movl %edi, %eax
     jmp *%esi
-.balign 8
-.Lgdt:
-    .quad 0
-    .quad 0x00cf9b000000ffff
-    .quad 0x00cf93000000ffff
+.org 160, 0x90
+.Lstop:
+    cli
+    hlt
+    jmp .Lstop
+.balign 8,0x90

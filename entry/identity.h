@@ -46,10 +46,14 @@ static int identity_page(const Walk *w,U page,int code){
     return 0;
 }
 
+#ifndef BLADE_STUB_BYTES
+// Returning probe checks a representative slice of its own entry.
+#define BLADE_STUB_BYTES 120
+#endif
 static int transition_pages(const Walk *w,U code,U stack){
-    if(!code || code>0x100000000ULL-120 || stack<8192 ||
+    if(!code || code>0x100000000ULL-BLADE_STUB_BYTES || stack<8192 ||
        stack>=0x100000000ULL || (stack&4095))return 0;
-    for(U p=code&~4095ULL;p<code+120;p+=4096)
+    for(U p=code&~4095ULL;p<code+BLADE_STUB_BYTES;p+=4096)
         if(!memory_type(w,p,1)||!identity_page(w,p,1))return 0;
     for(U p=stack-8192;p<stack;p+=4096)
         if(!memory_type(w,p,2)||!identity_page(w,p,0))return 0;

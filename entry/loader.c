@@ -32,6 +32,7 @@ static const B *volatile payload=blade_payload;
 U efi_main(void *,System *);
 #endif
 #ifndef BLADE_RETURN_ONLY
+#include "early_gates.h"
 #ifndef BLADE_MOCK_WALK
 #include "identity.h"
 #endif
@@ -120,6 +121,16 @@ static enum Result stage(Services *s,void *image,Mode *mode,B *dst,U hz){
     boot_args *a=(boot_args*)(dst+PAYLOAD_BYTES+8192);
     for(U i=PAYLOAD_BYTES;i<PAYLOAD_BYTES+EXTRA;i++)dst[i]=0;
     if(!video(mode,a))return CANCEL;
+#ifndef BLADE_RETURN_ONLY
+    W cs;
+#ifdef BLADE_MOCK_WALK
+    cs=0x38;
+#else
+    __asm__ volatile("mov %%cs,%0":"=r"(cs));
+#endif
+    if(!early_gates(dst+PAYLOAD_BYTES,START+PAYLOAD_BYTES,
+                    (D)(U)blade_transition+BLADE_STOP_OFFSET,cs))return CANCEL;
+#endif
 #ifdef BLADE_PLATFORM
 #ifdef BLADE_MAPS
     a->PhysicalMemorySize=installed(s);
@@ -162,7 +173,7 @@ U efi_main(void *image,System *st){
     U address=START, count=(PAYLOAD_BYTES+EXTRA)/4096;
     const W *cpu=survey_cpu();
     if(cpu!=compatible)return reject(st,cpu);
-    if((U)blade_transition>0x100000000ULL-120)
+    if((U)blade_transition>0x100000000ULL-BLADE_STUB_BYTES)
         return reject(st,L"EFI transition above 4 GiB. Cancelled.\r\n");
     g=entry_graphics(st,&id);
     if(!g)return reject(st,L"No graphics output.\r\n");

@@ -1,6 +1,7 @@
 #include <assert.h>
 #include "../efi/types.h"
 #define BLADE_MOCK_WALK
+#include "../entry/early_gates.h"
 #include "../entry/identity.h"
 static _Alignas(4096) U tables[4][512];
 int main(void){
@@ -14,6 +15,12 @@ int main(void){
     for(int i=0;i<512;i++)pt[i]=4096ULL*i+3;
 #define OK() transition_pages(&w,code,stack)
     assert(OK());
+    assert(BLADE_STUB_BYTES==168 && BLADE_STOP_OFFSET==160);
+    assert(early_gates((B*)pt,0x180000,0x12345678,8));
+    for(int i=0;i<512;i++)pt[i]=4096ULL*i+3;
+    pt[0x101]^=4096;
+    assert(!transition_pages(&w,0x101000-160,stack));
+    pt[0x101]^=4096;
     pt[0x101]^=4096;assert(!OK());pt[0x101]^=4096;
     pt[0x100]|=128;assert(OK());
     pt[0x100]|=4;assert(!OK());pt[0x100]&=~4ULL;

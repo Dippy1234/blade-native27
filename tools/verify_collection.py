@@ -108,7 +108,10 @@ def bootstrap(data,entry):
     stack,gdtr,root=immediate(3),immediate(8),immediate(16)
     require(0x100000<stack<0x200000 and 0x100000<=gdtr<0x1ffffa)
     limit,gdt=struct.unpack_from('<HI',data,gdtr-0x100000)
-    require(gdt==0x100000 and 15<=limit<4096 and data[13:15]==b'\x9a\xaf')
+    require(gdt==0x100000 and 87<=limit<4096)
+    # The temporary stop gates must survive pstart's LGDT in both modes.
+    require(struct.unpack_from('<Q',data,8)[0]==0xaf9a000000ffff)
+    require(struct.unpack_from('<Q',data,0x50)[0]==0xcf9a000000ffff)
     require(root%4096==0 and 0x100000<=root<stack-6*4096)
     require(code[28]==0xba and immediate(29)==root+4096)
     require(code[66]==0xb8 and immediate(67)==root and code[71:74]==b'\x0f\x22\xd8')

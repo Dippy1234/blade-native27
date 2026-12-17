@@ -78,3 +78,24 @@ class Staging(unittest.TestCase):
         self.assertEqual(json.loads((out/'kernel.json').read_text())['layout']['entry'],0x1b6000)
         self.assertEqual(installed.count(payload),1)
         self.assertEqual((out/'ENTRY.EFI').read_bytes().count(payload),1)
+
+    def test_reviewed_blade_mapping(self):
+        import json,struct
+        photo=Path('private/physical/mapping-20261216.jpg')
+        backup=Path('private/efi-backups/BLADEEFI-52shil6q')
+        if not photo.exists() or not (backup/'verified.json').exists():
+            self.skipTest('Private Blade mapping evidence unavailable')
+        self.assertEqual(app.digest(photo.read_bytes()),
+                         '9bcbf3405b79a11bb7570eb8d4d15bebcdd47e2bb131f9bb06727e7b4c64d4d9')
+        record=json.loads((backup/'verified.json').read_text())
+        data=app.MAP_SOURCE.read_bytes()
+        self.assertEqual((record['sha256'],record['size']),(app.digest(data),len(data)))
+        self.assertEqual(record['sha256'],'5378b55d4d9a03f746cc2e73c2b175f80894da04b5c9c88ba0e1215abde8b7f2')
+        self.assertEqual(app.digest((backup/'EFI/BOOT/BOOTX64.EFI').read_bytes()),app.STAGING)
+        opt=struct.unpack_from('<I',data,60)[0]+24
+        rva=struct.unpack_from('<I',data,opt+16)[0]
+        base=struct.unpack_from('<Q',data,opt+24)[0]
+        self.assertEqual(base+rva,0x10001000)
+        payload=Path('build/vstart/payload.bin').read_bytes()
+        self.assertEqual(0x100000+len(payload)+8192,0x1864000)
+        self.assertEqual(data.count(payload),1)

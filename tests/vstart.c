@@ -54,6 +54,35 @@ static U other_graphics(Guid *id,void *registration,void **result){
     *result=&other;
     return fallback==2;
 }
+static void check_gates(void){
+    U *idt=(U*)(ram+PAYLOAD_BYTES);
+    B *page=(B*)idt;
+    U *gdt=idt+128;
+    U ptr;
+    memcpy(&ptr,page+514,8);
+    assert(ptr==START+PAYLOAD_BYTES && page[512]==255 && page[513]==1);
+    memcpy(&ptr,page+530,8);
+    assert(ptr==START+PAYLOAD_BYTES+1024 && page[528]==255 && page[529]==7);
+    assert(gdt[1]==0xaf9b000000ffffULL && gdt[7]==gdt[1]);
+    assert(gdt[2]==0xcf93000000ffffULL && gdt[10]==0xcf9b000000ffffULL);
+    const unsigned vectors[]={2,8,13,14,18};
+    D stop=(D)(U)blade_transition+160;
+    for(unsigned i=0;i<5;i++){
+        unsigned v=vectors[i];
+        for(unsigned m=1;m<=2;m++){
+            U gate=idt[v*m];
+            assert((W)gate+((gate>>48)<<16)==stop);
+            assert((D)(gate>>16)==(m==1?0x8e000050U:0x8e000038U));
+        }
+        assert(idt[2*v+1]==0);
+    }
+    for(unsigned i=4096;i<8192;i++)assert(!page[i]);
+    assert(!early_gates(page,0,0,0));
+    assert(!early_gates(page,0,0,3));
+    assert(!early_gates(page,0,0,16));
+    assert(!early_gates(page,0,0,0x50));
+    assert(!early_gates(page,0,0,2048));
+}
 int main(void){
     Services s={0};
     s.slot[4]=map;s.slot[26]=finish;s.slot[9]=wait_key;
@@ -78,6 +107,7 @@ int main(void){
         exits=maps=0;
         memset(ram,0xcc,sizeof(ram));
         assert(stage(&s,ram,&m,ram,0)==expected[scenario]);
+        check_gates();
         assert(exits==calls[scenario] && maps<=2);
         assert(!memcmp(ram,blade_payload,PAYLOAD_BYTES));
         boot_args *a=(boot_args*)(ram+PAYLOAD_BYTES+8192);

@@ -48,3 +48,20 @@ class Vstart(unittest.TestCase):
         subprocess.run(['clang','-Wall','-Werror','-O2','tests/idt.c',
                         '-o','build/mock-idt'],check=True)
         subprocess.run(['build/mock-idt'],check=True)
+
+    def test_transition_bytes(self):
+        from pathlib import Path
+        import struct
+        from transition import validate
+        path=Path('build/transition-test.obj')
+        subprocess.run(['clang','--target=x86_64-pc-windows-msvc','-c','efi/transition.S','-o',path],check=True)
+        obj=path.read_bytes()
+        n,start,relocations=struct.unpack_from('<III',obj,36)
+        self.assertEqual((n,relocations),(168,0))
+        raw=obj[start:start+n]
+        self.assertEqual(validate(raw),98)
+        for pos in range(n):
+            changed=bytearray(raw)
+            changed[pos]^=1
+            with self.subTest(offset=pos),self.assertRaises(ValueError):
+                validate(changed)
