@@ -70,7 +70,7 @@ def verify_legacy_nmi(vm, folder, registers):
     raise RuntimeError('Injected NMI did not reach the 32-bit stop handler.')
 
 
-def ovmf_args(folder,disk,cpu='max,la57=off,pcid=off'):
+def ovmf_args(folder,disk,cpu='max,la57=off,pcid=off',extra=()):
     firmware = Path('/usr/share/edk2/x64')
     vars_file = folder/'vars.fd'
     shutil.copyfile(firmware/'OVMF_VARS.4m.fd',vars_file)
@@ -83,7 +83,7 @@ def ovmf_args(folder,disk,cpu='max,la57=off,pcid=off'):
             '-drive',f'if=pflash,format=raw,file={vars_file}',
             '-drive',f'if=none,format=raw,readonly=on,id=boot,file={disk}',
             '-debugcon',f'file:{trace}','-qmp','stdio',
-            '-d','guest_errors,cpu_reset','-D',str(folder/'cpu.log')]
+            '-d','guest_errors,cpu_reset','-D',str(folder/'cpu.log'),*extra]
 
 
 def launch(folder, disk):

@@ -100,6 +100,30 @@ static __attribute__((noreturn)) void stage_after_exit(boot_args *args,U pml4){
     halt();
 }
 
+#ifdef BLADE_SWITCH
+// The switch probe maps its screen outside the 68 GiB direct map. QEMU supplies
+// RAM behind ivshmem BAR 2 at 00:03.0, placed high by OVMF's 64-bit aperture.
+static void pci_select(unsigned reg){
+    __asm__ volatile("outl %0,%w1"::"a"(0x80000000U|(3U<<11)|reg),"Nd"(0xcf8));
+}
+static D pci_read(unsigned reg){
+    D v;
+    pci_select(reg);
+    __asm__ volatile("inl %w1,%0":"=a"(v):"Nd"(0xcfc));
+    return v;
+}
+static U high_screen(void){
+    if(pci_read(0)!=0x11101af4U)return 0;
+    D low=pci_read(0x18),high=pci_read(0x1c);
+    if((low&7)!=4)return 0;
+    U bar=((U)high<<32)|(low&~15U);
+    D command=pci_read(4)|2;
+    pci_select(4);
+    __asm__ volatile("outw %w0,%w1"::"a"(command),"Nd"(0xcfc));
+    return bar>=(68ULL<<30) && (pci_read(4)&2) ? bar : 0;
+}
+#endif
+
 static void prepare_tables(U pml4){
     U *top=(U*)pml4,*directory=(U*)(pml4+8192);
     top[0]=(pml4+4096)|3;
@@ -141,6 +165,13 @@ U efi_main(void *image,System *st){
 #endif
     args->Video.v_display=GRAPHICS_MODE;
     args->Video.v_baseAddr=pml4+PAGE_TABLES;
+#ifdef BLADE_SWITCH
+    args->Video.v_baseAddr=high_screen();
+    if(!args->Video.v_baseAddr){
+        trace("FAIL QEMU high screen BAR\n");
+        goto cancel;
+    }
+#endif
     args->Video.v_width=2560;
     args->Video.v_height=40;
     args->Video.v_rowBytes=2560*4;

@@ -25,7 +25,16 @@ CHECKPOINTS={
     'platform': ('platform-entry',('IDT','PLATFORM'),0),
     'tables': ('tables-entry',('IDT','PLATFORM','TABLES'),506),
     'maps': ('maps-entry',('IDT','PLATFORM','TABLES','MAPS'),578),
+    'switch': ('switch-entry',('IDT','PLATFORM','TABLES','MAPS','SWITCH'),578),
+    'cpu': ('cpu-entry',('IDT','PLATFORM','TABLES','MAPS','SWITCH','CPU'),578),
 }
+# The clock probe is not listed: XNU's tsc_init asserts on the empty CPUID
+# leaf 0x15 under TCG, and the probe admits only the Blade's 120/2 ratio.
+# A RAM-backed BAR above XNU's 68 GiB direct map stands in for the Blade's
+# high framebuffer. OVMF aligns a 128 GiB 64-bit aperture at 128 GiB.
+HIGH_SCREEN=('-object','memory-backend-memfd,id=screen,size=1M,share=on',
+             '-device','ivshmem-plain,memdev=screen,addr=0x3',
+             '-fw_cfg','name=opt/ovmf/X-PciMmio64Mb,string=131072')
 
 
 def build(folder,checkpoint):
@@ -51,13 +60,13 @@ def build(folder,checkpoint):
     return disk,digest,kernel,metadata['bootstrap']['boot_cr3']
 
 
-def run(folder,disk,kernel,root):
+def run(folder,disk,kernel,root,extra=()):
     checkpoint=(kernel/'checkpoint.dis').read_text().split('_blade_checkpoint:',1)[1]
     halt_rips={int(pc,16)+1 for pc in re.findall(r'^([a-f0-9]+):\s+f4\s+hlt',checkpoint,re.M)}
     require(halt_rips)
     guest=folder/'guest.log'
     with (folder/'qemu.log').open('wb') as log, subprocess.Popen(
-            ovmf_args(folder,disk,XNU_CPU),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,bufsize=0) as vm:
+            ovmf_args(folder,disk,XNU_CPU,extra),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,bufsize=0) as vm:
         try:
             require('QMP' in reply(vm.stdout))
             command(vm,'qmp_capabilities')
@@ -101,7 +110,14 @@ def main():
     folder=Path(tempfile.mkdtemp(dir='build',prefix='ovmf-xnu-')).resolve()
     print(folder,flush=True)
     disk,digest,kernel,root=build(folder,options.checkpoint)
-    result=run(folder,disk,kernel,root)
+    extra=()
+    if options.checkpoint in ('switch','cpu'):
+        # switch.c activates XNU's IdlePML4 at free_start+505 pages. The fixture
+        # ends the boot data at its staged payload plus stack, args, map and tree.
+        payload=len((kernel/'payload.bin').read_bytes())
+        root=0x100000+payload+8192+4096+256*1024+4096+505*4096
+        extra=HIGH_SCREEN
+    result=run(folder,disk,kernel,root,extra)
     result.update(checkpoint=options.checkpoint,efi_sha256=digest,
                   payload_sha256=hashlib.sha256((kernel/'payload.bin').read_bytes()).hexdigest())
     (folder/'verified.json').write_text(json.dumps(result,indent=2)+'\n')
