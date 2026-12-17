@@ -18,15 +18,15 @@ from vstart import run
 
 
 def boot_image(folder,sources=('tests/fixtures/ovmf_exit.c','tests/fixtures/ovmf_legacy.S','efi/transition.S'),
-               name='OVMF-EXIT.EFI'):
+               name='OVMF-EXIT.EFI',*,defines=(),extras=(),fallback_limit=1048576):
     efi = folder/name
-    objects = []
+    objects = list(extras)
     for source in sources:
         obj = folder/(Path(source).stem+'.obj')
         objects.append(obj)
         run('clang','--target=x86_64-pc-windows-msvc','-Wall','-Wextra','-Werror','-O2',
             '-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',
-            '-Isrc/xnu/pexpert','-c',source,'-o',obj)
+            '-Isrc/xnu/pexpert',*defines,'-c',source,'-o',obj)
     run('lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application',
         '/entry:efi_main','/base:0x10000000','/out:'+str(efi),*objects)
     loader = efi.read_bytes()
@@ -44,7 +44,7 @@ def boot_image(folder,sources=('tests/fixtures/ovmf_exit.c','tests/fixtures/ovmf
     with disk.open('r+b') as file:
         file.seek(1 << 20)
         file.write(data)
-    check(disk,efi)
+    check(disk,efi,fallback_limit=fallback_limit)
     return disk, hashlib.sha256(loader).hexdigest()
 
 
