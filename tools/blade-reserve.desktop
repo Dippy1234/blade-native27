@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Blade Memory Test
+Comment=Back up the Micron diagnostic and install the returning collection memory test
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/install_survey.py --reserve
+Icon=drive-removable-media
+Terminal=false
+Categories=System;

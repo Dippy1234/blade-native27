@@ -13,7 +13,9 @@ MAPPING='5378b55d4d9a03f746cc2e73c2b175f80894da04b5c9c88ba0e1215abde8b7f2'
 MAP_SOURCE=PROJECT/'private/confirmed-surveys'/MAPPING/'BOOTX64.EFI'
 PCI='c488096a21752f7637526546b9a2455793c63bb2a55abfc9e71b685b37464bd1'
 PCI_SOURCE=PROJECT/'private/confirmed-surveys'/PCI/'BOOTX64.EFI'
-PREVIOUS={STAGING:(EXPECTED,MAPPING),MAPPING:(STAGING,PCI),PCI:(MAPPING,)}
+RESERVE='f9a4d36b9f11334391ee0f0bed59b5864a063ea7ccd2df4b2e4fa133c4d0f72a'
+RESERVE_SOURCE=PROJECT/'private/confirmed-surveys'/RESERVE/'BOOTX64.EFI'
+PREVIOUS={STAGING:(EXPECTED,MAPPING),MAPPING:(STAGING,PCI),PCI:(MAPPING,RESERVE),RESERVE:(PCI,)}
 IDENTITY='8d9da266ac9af7c37cc0d20beda7c8671f28add4d9ca882e3903ca3589480377'
 ESP='c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 
@@ -203,13 +205,14 @@ def repair(link,root,dialog):
     image.with_suffix('.checked').write_text('UDisks repair and consistency check passed.\n')
     dialog('BLADEEFI repaired and checked. Reopen Install Blade EFI Diagnostic to install the 30-second test.')
 
-def install_staging(link,root,dialog,mapping=False,pci=False):
+def install_staging(link,root,dialog,mapping=False,pci=False,reserve=False):
     original=fingerprint(link)
     target='512 GB Micron USB • serial ending 006D • '+str(original[0])+'\nBLADEEFI • 1 GiB FAT32 • partition 1'
-    names={EXPECTED:'30-second diagnostic',STAGING:'XNU RAM test',MAPPING:'XNU mapping test',PCI:'PCI device check'}
-    expected=PCI if pci else MAPPING if mapping else STAGING
+    names={EXPECTED:'30-second diagnostic',STAGING:'XNU RAM test',MAPPING:'XNU mapping test',PCI:'PCI device check',
+           RESERVE:'collection memory test'}
+    expected=RESERVE if reserve else PCI if pci else MAPPING if mapping else STAGING
     label=names[expected]
-    blob={STAGING:STAGE_SOURCE,MAPPING:MAP_SOURCE,PCI:PCI_SOURCE}[expected].read_bytes()
+    blob={STAGING:STAGE_SOURCE,MAPPING:MAP_SOURCE,PCI:PCI_SOURCE,RESERVE:RESERVE_SOURCE}[expected].read_bytes()
     require(digest(blob)==expected,'Diagnostic checksum mismatch.')
     if not dialog(target+'\n\nClose windows using this drive. Mount if needed and check the current EFI file. Installation requires separate confirmation.',True,'Check SSD'):return
     def guard(expected_root):
@@ -230,10 +233,12 @@ def install_staging(link,root,dialog,mapping=False,pci=False):
             'Unexpected diagnostic for this step. Current EFI is the '+names[current]+'.')
     if current!=expected:
         undo={EXPECTED:'Install Blade EFI Diagnostic',STAGING:'Install Blade XNU RAM Test',
-              MAPPING:'Install Blade XNU Mapping Test',PCI:'Install Blade PCI Check'}[current]
+              MAPPING:'Install Blade XNU Mapping Test',PCI:'Install Blade PCI Check',
+              RESERVE:'Install Blade Memory Test'}[current]
         details={STAGING:'Copy XNU into RAM, verify it and release the buffer.',
                  MAPPING:'Check EFI code and stack mappings and release the XNU buffer.',
-                 PCI:'Repeat the mapping test and read PCI controller status without changing it.'}[expected]
+                 PCI:'Repeat the mapping test and read PCI controller status without changing it.',
+                 RESERVE:'List firmware memory from 1 MiB to 0x4756000, claim it, verify a RAM pattern and release it.'}[expected]
         if not dialog(target+'\n\nCurrent EFI: '+names[current]+'. Back up the EFI folder locally and replace only EFI/BOOT/BOOTX64.EFI with the '+label+'. Restore with '+undo+'.\n\n'+details+' No kernel execution, partition changes or reboot.',True,'Back up and install '+label):return
         def recheck():guard(root)
         guard(root)
@@ -243,7 +248,7 @@ def install_staging(link,root,dialog,mapping=False,pci=False):
     guard(root)
     command('/usr/bin/udisksctl','unmount','-b',str(link))
     guard(None)
-    capture='full screen including PCI snapshot' if pci else 'PASS or FAIL line'
+    capture='full screen including PCI snapshot' if pci else 'full screen including the memory list' if reserve else 'PASS or FAIL line'
     dialog(result+'\n\nBLADEEFI unmounted. At your next planned F12 boot, select the Micron SSD. Photograph the '+capture+' before the 30-second timer expires.')
 
 def main():
@@ -269,6 +274,7 @@ def main():
         require(digest(blob)==EXPECTED,'Diagnostic checksum mismatch.')
         link,root=identify()
         import sys
+        if sys.argv[1:]==['--reserve']:return install_staging(link,root,dialog,reserve=True)
         if sys.argv[1:]==['--pci']:return install_staging(link,root,dialog,pci=True)
         if sys.argv[1:]==['--mapping']:return install_staging(link,root,dialog,mapping=True)
         if sys.argv[1:]==['--staging']:return install_staging(link,root,dialog)
