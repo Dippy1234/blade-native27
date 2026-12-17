@@ -309,3 +309,6 @@ The owner approved the additive layout in docs/micron-plan.md. Partition 2 is AP
 - **Launchers:** install_survey.identify() now accepts a second partition only if it is the planned APFS partition, so the restore launchers keep working.
 
 tests/test_micron.py covers the binding diff, reproducible hash, copy and O_DIRECT readback (including detection of a 1-byte change) and the chain. `bash test.sh`: 130 tests, zero failures, four hardware skips. No disk write. The read-only state() check on the real drive found sda1 BLADEEFI and no partition 2.
+
+## 17 December 11:46 — Micron partition 2 written and verified
+The launcher (version 6b1df38, started 11:23) created partition 2 as planned and wrote all 99.8 GiB by 11:42. Its second UDisks OpenDevice call, for the read-back, timed out, so no receipt was saved and no BLADEEFI files were added. A separate read-back on a new read-only O_DIRECT UDisks handle gave SHA-256 d68534f6…, equal to the source and the rehearsal (MATCH, 193 s). Commit 2d85b30 makes the installer use one handle and verify an existing partition before copying. Remaining: rerun the launcher ("Verify and finish") to add EFI/BLADE27/FLAT.BIN and the bound BOOTX64.EFI and write the receipt.
