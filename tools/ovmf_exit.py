@@ -70,13 +70,13 @@ def verify_legacy_nmi(vm, folder, registers):
     raise RuntimeError('Injected NMI did not reach the 32-bit stop handler.')
 
 
-def ovmf_args(folder,disk):
+def ovmf_args(folder,disk,cpu='max,la57=off,pcid=off'):
     firmware = Path('/usr/share/edk2/x64')
     vars_file = folder/'vars.fd'
     shutil.copyfile(firmware/'OVMF_VARS.4m.fd',vars_file)
     trace = folder/'guest.log'
     return ['qemu-system-x86_64','-machine','q35,smm=off,accel=tcg',
-            '-cpu','max,la57=off,pcid=off','-m','512M','-smp','1','-nodefaults',
+            '-cpu',cpu,'-m','512M','-smp','1','-nodefaults',
             '-no-user-config','-nic','none','-display','none','-no-reboot',
             '-device','qemu-xhci,addr=0x2','-device','usb-storage,drive=boot,bootindex=1',
             '-drive',f'if=pflash,format=raw,readonly=on,file={firmware}/OVMF_CODE.4m.fd',

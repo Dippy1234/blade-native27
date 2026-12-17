@@ -14,6 +14,11 @@ from ovmf_exit import boot_image, ovmf_args
 from tcg_handoff import FRAME_BYTES, command, halted_rip, monitor, reply
 import vstart
 
+# XNU's cpuid_set_cpufamily() panics "Unsupported CPU" for TCG's default max
+# model. TCG cannot supply the Blade's leaf 0x15 ratio that patch 0003 needs,
+# so the emulator presents a stock-supported Intel Ice Lake model instead.
+XNU_CPU='max,la57=off,pcid=off,vendor=GenuineIntel,family=6,model=126'
+
 CHECKPOINTS={
     'vstart': ('vstart',(),0),
     'idt': ('idt',('IDT',),0),
@@ -52,7 +57,7 @@ def run(folder,disk,kernel,root):
     require(halt_rips)
     guest=folder/'guest.log'
     with (folder/'qemu.log').open('wb') as log, subprocess.Popen(
-            ovmf_args(folder,disk),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,bufsize=0) as vm:
+            ovmf_args(folder,disk,XNU_CPU),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,bufsize=0) as vm:
         try:
             require('QMP' in reply(vm.stdout))
             command(vm,'qmp_capabilities')
