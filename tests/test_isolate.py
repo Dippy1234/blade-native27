@@ -14,6 +14,13 @@ class Isolate(unittest.TestCase):
         self.assertIn('Isolation rehearsal'.encode('utf-16le'),data)
         self.assertIn('Arch NVMe 2:0.0'.encode('utf-16le'),data)
 
+    def test_policy(self):
+        isolate_test.policy()
+
+    def test_entry(self):
+        data=isolate_test.build_entry().read_bytes()
+        self.assertIn('The Arch NVMe will be detached first.'.encode('utf-16le'),data)
+
     def test_ovmf(self):
         folder,summary,report=isolate_test.ovmf()
         self.assertEqual(summary['result'],'PASS - isolation applied, verified and fully restored')

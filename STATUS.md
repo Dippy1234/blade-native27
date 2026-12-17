@@ -281,10 +281,20 @@ OVMF (-DISOLATE_QEMU table, NVMe behind a root port with bootindex so its driver
 Launcher **Install Blade Isolation Test** (`install_survey.py --isolate`) installs only over the memory test. **Install Blade Memory Test** restores it. tests/test_isolate.py covers build, OVMF and chain. `bash test.sh`: 124 tests, zero failures, four hardware skips. No disk write or reboot.
 
 ## 17 December — Blade physical PASS for device isolation
-The owner photo (about 10:10 local) was shared in the conversation only. No image file is stored in private/physical, so the transcription below is the record. ISOLATE.EFI 123b8eb1… ran from the Micron via F12. Installer receipt private/efi-backups/BLADEEFI-9a8a9pq1/verified.json, installed over RESERVE.EFI.
+Owner photo private/physical/isolate-20261217.jpg (SHA-256 25c653a7932415e69585ac4f426d46eab9fa41b198f50bbef514ed0bdb900e80, about 10:10 local). It was recovered from the desktop Trash. The transcription below matches it. ISOLATE.EFI 123b8eb1… ran from the Micron via F12. Installer receipt private/efi-backups/BLADEEFI-9a8a9pq1/verified.json, installed over RESERVE.EFI.
 - **Before:** 28 PCI functions, complete, with 14 bus masters: 0:0.0, 0:1.0, 0:1.1, 2:0.0 NVMe, 0:2.0 iGPU, 0:7.0, 0:7.2, 0:D.0, 0:14.0, 0:15.0, 0:1B.0, 0:1B.2, 0:1B.3 and 0:1F.0. The two the earlier PCI photo did not show are 0:1B.3 (Wi-Fi root port) and 0:1F.0 (eSPI).
 - **Isolation:** the NVMe, root port 0:1.1 and PCH xHCI were cleared through PciIo. The I2C 0:15.0 needed the checked config-write fallback ("(config write)"). Boot xHCI detached with BM off, and the NVMe firmware driver detached.
 - **Isolated:** 9 bus masters remain (0:0.0, 0:1.0, 0:2.0, 0:7.0, 0:7.2, 0:1B.0, 0:1B.2, 0:1B.3, 0:1F.0). Zero are outside the allowlist.
 - **Restore:** boot USB back, NVMe driver back, zero functions not restored, zero command registers changed. PASS - isolation applied, verified and fully restored.
 
 Handover step 3 is proven as a rehearsal. Next is local work: use iso_apply() plus the allowlist check in efi/collection_entry.h in place of pci_only_boot_usb_master(), with iso_restore() on cancel, and retest in OVMF. A physical kernel entry needs owner approval for an APFS system partition on the Micron.
+
+## 17 December — collection entry uses the proven isolation
+efi/collection_entry.h no longer refuses every bus master. It uses entry/isolate.h, the same code that passed on the Blade:
+- **Before confirmation:** iso_preflight_ok() refuses an incomplete inventory, any bus master that is neither allowlisted nor an isolation target, any storage controller that is not a target, and a missing or wrong boot xHCI at 0:D.0. Nothing is changed before the owner confirms.
+- **After confirmation:** a recheck, the early gates, iso_apply(), boot_usb_stop(), then a fresh inventory that must pass iso_handoff_ready() before leave_firmware().
+- **Any cancel:** boot_usb_resume() and iso_restore() run, and a restore failure tells the owner to power off fully.
+
+build/apfs-entry-isolated/APFS-ENTRY.EFI (SHA-256 d3ad156c3ca597b128724152722fa0fd8280f1eb793268368a7c94a19bd32f4e) is compiled against build/root-mount-5vq5t5su's binding, range and transition stub. It contains the stub exactly once. Build with `python3 -c 'import sys;sys.path.insert(0,"tools");import isolate_test;print(isolate_test.build_entry())'`. It is not packaged and not installed.
+tests/isolate_policy.c runs both decisions against the 28-function Blade inventory from the photo and lspci. The photographed before-state passes preflight but not handoff, and the isolated 9-master state passes handoff. It refuses the NVMe port or boot xHCI left on, RTX or Wi-Fi DMA, uncovered storage, an incomplete inventory and a wrong boot function. ISOLATE.EFI stays byte-identical (123b8eb1…).
+The 16 December F12 photos and today's isolation photo were recovered from the desktop Trash into private/physical, with hashes matching. test_uefi now prefers those copies. `bash test.sh`: 126 tests, zero failures, four hardware skips. The entry path through ExitBootServices with isolation is not yet run anywhere: OVMF refuses the fixed range, and the Blade needs an APFS system partition on the Micron (owner approval).

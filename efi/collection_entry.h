@@ -4,8 +4,8 @@
 #endif
 #include "../entry/early_gates.h"
 #include "../entry/identity.h"
-#include "../entry/pci.h"
 #include "../entry/usb_handoff.h"
+#include "../entry/isolate.h"
 #include "../entry/confirm.h"
 #include "../entry/boot_exit.h"
 
@@ -27,23 +27,29 @@ static void start_collection(System *st,void *image){
     if(!collection_pending)return;
     Services *s=st->boot;
     U code=(U)blade_transition;
-    PciReport inventory;
+    static IsoInventory inventory;
+    static IsoState iso;
     BootUsb boot={0};
+    iso=(IsoState){0};
     if((U)collection_pending!=0x100000 || code>0x100000000ULL-BLADE_STUB_BYTES ||
        survey_cpu()!=compatible){
         puts16(L"\r\nCollection entry CPU or memory prerequisites rejected");
         goto cancel;
     }
-    if(!inspect_pci(s,&inventory)||
-       !boot_usb_find(s,image,0x9a178086,&boot)||boot.address!=0x68||
-       !pci_only_boot_usb_master(&inventory,boot.address)){
-        puts16(L"\r\nCollection entry blocked by PCI state or visible storage");
+    // Nothing is changed until the owner confirms. Unknown bus masters or an
+    // uncovered storage controller stop the entry here.
+    iso_inventory(s,&inventory);
+    if(!iso_preflight_ok(&inventory,0x68)||
+       !boot_usb_find(s,image,0x9a178086,&boot)||boot.address!=0x68){
+        puts16(L"\r\nCollection entry blocked by an unknown bus master, storage or boot USB");
         goto cancel;
     }
-    puts16(L"\r\nRead-only APFS mount probe. Boot may require a manual restart.\r\n");
+    puts16(L"\r\nRead-only APFS mount probe. The Arch NVMe will be detached first.");
+    puts16(L"\r\nBoot may require a manual restart.\r\n");
     if(!confirm(st))goto cancel;
     // The active controller inventory may have changed during confirmation.
-    if(!inspect_pci(s,&inventory)||!pci_only_boot_usb_master(&inventory,boot.address)){
+    iso_inventory(s,&inventory);
+    if(!iso_preflight_ok(&inventory,boot.address)){
         puts16(L"\r\nCollection entry cancelled after PCI recheck");
         goto cancel;
     }
@@ -56,8 +62,20 @@ static void start_collection(System *st,void *image){
         puts16(L"\r\nUnsupported code segment");
         goto cancel;
     }
-    if(boot_usb_stop(s,&boot)!=USB_IDLE||!inspect_pci(s,&inventory)||pci_blocked(&inventory)){
-        puts16(L"\r\nCollection entry cancelled by USB shutdown or PCI readback");
+    // Same order as the Blade rehearsal that passed on 17 December.
+    D failed=iso_apply(s,&iso);
+    if(failed<ISO_TARGETS){
+        puts16(L"\r\nCollection entry cancelled: isolation refused by ");
+        puts16(iso_targets[failed].name);
+        goto cancel;
+    }
+    if(boot_usb_stop(s,&boot)!=USB_IDLE){
+        puts16(L"\r\nCollection entry cancelled by boot USB shutdown");
+        goto cancel;
+    }
+    iso_inventory(s,&inventory);
+    if(!iso_handoff_ready(&inventory,boot.address)){
+        puts16(L"\r\nCollection entry cancelled: a bus master outside the allowlist remains");
         goto cancel;
     }
     enum Result result=leave_firmware(s,image,(boot_args*)stack,0x100000,
@@ -71,5 +89,7 @@ static void start_collection(System *st,void *image){
 cancel:
     if(!boot_usb_resume(s,&boot))
         puts16(L"\r\nFirmware could not restore the boot USB controller");
+    if(iso_restore(s,&iso))
+        puts16(L"\r\nSome devices were not restored. Power off fully before starting Arch");
     discard_pending(s);
 }

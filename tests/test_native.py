@@ -142,7 +142,11 @@ class Physical(unittest.TestCase):
         digest='2ebad33adaa501b0c6df4e6ece27eebe5bbcf2958b020c5bf5a0720d01190eb0'
         receipt=pathlib.Path('private/efi-backups/BLADEEFI-2h18agtd/verified.json')
         loader=pathlib.Path('private/confirmed-surveys')/digest/'BOOTX64.EFI'
-        files={pathlib.Path.home()/'Downloads'/name:value for name,value in photos.items()}
+        # Prefer the project's private copies; fall back to the original download.
+        def photo(name):
+            kept=pathlib.Path('private/physical')/name
+            return kept if kept.is_file() else pathlib.Path.home()/'Downloads'/name
+        files={photo(name):value for name,value in photos.items()}
         files[loader]=digest
         if not all(p.is_file() for p in [receipt,*files]):
             self.skipTest('Private 16 December F12 evidence unavailable')

@@ -25,6 +25,34 @@ def build():
     (OUT/'isolate.dis').write_text(audit(obj,efi))
     return efi
 
+def build_entry(paired=Path('build/root-mount-5vq5t5su')):
+    """Rebuild the collection entry EFI with isolation against a paired build."""
+    import struct
+    from system_image import compile_bound_efi
+    out=Path('build/apfs-entry-isolated')
+    out.mkdir(exist_ok=True)
+    for name in ('binding.h','range.h','transition.obj'):
+        shutil.copyfile(paired/name,out/name)
+    meta=json.loads((paired/'kernel.json').read_text())
+    layout=json.loads((paired/'collection/layout.json').read_text())
+    entry=meta['rip']-layout['base']+0x100000
+    efi=compile_bound_efi(out,out/'binding.h',out/'range.h',
+        ['-DBLADE_ACPI_SNAPSHOT','-DBLADE_COLLECTION_ENTRY',f'-DBLADE_ENTRY={entry}'],
+        name='APFS-ENTRY',objects=[out/'transition.obj'])
+    data=efi.read_bytes()
+    pe.verify(data)
+    raw=(out/'transition.obj').read_bytes()
+    size,offset,_=struct.unpack_from('<III',raw,36)
+    require(data.count(raw[offset:offset+size])==1)
+    require('Arch NVMe 2:0.0'.encode('utf-16le') in data and 'Type HALT'.encode('utf-16le') in data)
+    return efi
+
+def policy():
+    binary=Path('build/test-isolate-policy')
+    subprocess.run(['clang','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-fshort-wchar',
+                    'tests/isolate_policy.c','-o',binary],check=True)
+    subprocess.run([binary],check=True,timeout=5)
+
 def ovmf():
     os.umask(0o077)
     folder=Path(tempfile.mkdtemp(dir='build',prefix='isolate-ovmf-')).resolve()

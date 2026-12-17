@@ -87,6 +87,37 @@ static int iso_allowed(D address,D klass){
     return 0;
 }
 
+static inline int iso_is_target(D address){
+    for(D i=0;i<ISO_TARGETS;i++)if(iso_targets[i].address==address)return 1;
+    return 0;
+}
+
+// Before any change: refuse unknown bus masters and any storage controller
+// the isolation does not cover. Nothing has been touched if this fails.
+static inline int iso_preflight_ok(const IsoInventory *r,D boot_usb){
+    if(!r->complete||!r->count)return 0;
+    int boot_seen=0;
+    for(D i=0;i<r->count;i++){
+        D a=r->address[i],k=r->klass[i];
+        if(a==boot_usb){boot_seen=k==0x0c0330;if(!boot_seen)return 0;continue;}
+        if((k>>16)==1&&!iso_is_target(a))return 0;
+        if((r->command[i]&4)&&!iso_allowed(a,k)&&!iso_is_target(a))return 0;
+    }
+    return boot_seen;
+}
+
+// After isolation and the boot xHCI stop: only allowlisted bus masters remain.
+static inline int iso_handoff_ready(const IsoInventory *r,D boot_usb){
+    if(!r->complete||!r->count)return 0;
+    for(D i=0;i<r->count;i++){
+        D a=r->address[i];
+        if(a==boot_usb&&(r->command[i]&4))return 0;
+        if((r->command[i]&4)&&!iso_allowed(a,r->klass[i]))return 0;
+        if((r->klass[i]>>16)==1&&(r->command[i]&4))return 0;
+    }
+    return 1;
+}
+
 static BladePci *iso_find(Services *s,const IsoTarget *t,void **out,D *command){
     U (*list)(D,Guid*,void*,U*,void***)=s->slot[36];
     U (*handle)(void*,Guid*,void**)=s->slot[16];
