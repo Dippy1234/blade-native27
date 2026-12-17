@@ -40,27 +40,28 @@ import json, hashlib
                        relocations=len(rebases),uuid=kc_uuid.hex()),f)
 '''+section(445,486)+''.join(lines[524:]))
 
-def main():
-    OUT.mkdir(exist_ok=True)
+def build(kernel=KERNEL,out=OUT):
+    out.mkdir(exist_ok=True)
     graph=scan(ROOT)
     bundles=[]
     for name,row in sorted(graph.items()):
         if row['state']=='kernel interface required':continue
         require(row['state'] in ('Intel slice','plist only'))
         bundles.append((ROOT/row['path']).parents[1])
-    info=inspect(str(KERNEL))
-    require(info['sha256']==json.loads(KERNEL.with_name('kernel.json').read_text())['sha256'])
-    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+    info=inspect(str(kernel))
+    require(info['sha256']==json.loads(kernel.with_name('kernel.json').read_text())['sha256'])
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
         script=Path(tmp)/'kcgen.py'
         script.write_text(adapt())
         image=Path(tmp)/'zero-slide.bin'
-        subprocess.run([sys.executable,'-I',script,'-k',KERNEL,'-s',ROOT/'System.kext','-o',image,*bundles],check=True)
+        subprocess.run([sys.executable,'-I',script,'-k',kernel,'-s',ROOT/'System.kext','-o',image,*bundles],check=True)
         meta=json.loads(Path(str(image)+'.json').read_text())
         meta.update(verify(image.read_bytes(),meta,graph,info["rip"]))
         meta.update(kernel=info['sha256'],sha256=hashlib.sha256(image.read_bytes()).hexdigest(),transfer=False)
-        image.replace(OUT/image.name)
-        (OUT/'layout.json').write_text(json.dumps(meta,indent=2))
+        image.replace(out/image.name)
+        (out/'layout.json').write_text(json.dumps(meta,indent=2))
         print(meta)
+        return meta
 
 
 def checked_layout():
@@ -72,4 +73,4 @@ def checked_layout():
     require(all(meta[k]==v for k,v in result.items()))
     return meta
 
-if __name__=='__main__':main()
+if __name__=='__main__':build()

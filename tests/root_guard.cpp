@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstring>
 #include "../rootprobe/guard.h"
+#include "../rootprobe/bsd_device.h"
 static const char vol[]="12345678-1234-1234-abcd-1234567890ab";
 static const char part[]="12345678-1234-1234-abcd-1234567890ac";
 static BladeRoot fresh() {
@@ -29,4 +30,13 @@ int main() {
     g=fresh();partition(g);partition(g);usb(g);assert(!g.allowed());
     g=fresh();partition(g);g.ancestor(nullptr,0,true,0x152d,0x1234);assert(!g.allowed());
     g=fresh();g.ancestor(vol,36,false,0,0);usb(g);assert(!g.allowed());
+    assert(blade_bsd_device("disk3s5",7,14,5));
+    assert(blade_bsd_device("disk12s2s1",10,14,5));
+    assert(!blade_bsd_device("disk333",7,14,5));
+    assert(!blade_bsd_device("disk3s5x",8,14,5));
+    assert(!blade_bsd_device("disk3s55",7,14,5));
+    assert(!blade_bsd_device("disk3s5",7,0,5));
+    assert(!blade_bsd_device("disk3s5",7,256,5));
+    assert(!blade_bsd_device("disk3s5",7,14,0x1000000));
+    assert(!blade_bsd_device("disk3s5",7,255,0xffffff));
 }

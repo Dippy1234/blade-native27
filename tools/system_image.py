@@ -91,6 +91,17 @@ def binding(f,meta):
         'static const unsigned long long root_blocks[][2]={'+','.join(
             '{%dULL,%dULL}'%(n,field(block(n),0)) for n in indices)+'};',''])
 
+def compile_bound_efi(work,config,ranges):
+    binary=work/'BOOTX64.EFI'
+    obj=work/'main.obj'
+    sp.run(['clang','-Isrc/xnu/pexpert','-include',ranges,'-include',config,'--target=x86_64-pc-windows-msvc',
+        '-DBLADE_PREFLIGHT','-Wall','-Wextra','-Werror','-O2','-ffreestanding','-fshort-wchar','-fno-stack-protector',
+        '-mno-red-zone','-c','efi/main.c','-o',obj],check=True)
+    sp.run(['lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application','/entry:efi_main',
+            '/out:'+str(binary),obj],check=True)
+    return binary
+
+
 def finish(out,previous=None):
     from image import make_esp
     from collection_probe import OUT,checked_layout
@@ -118,13 +129,7 @@ def finish(out,previous=None):
     config.write_text(header)
     sp.run(['bash','efi/preflight.sh','--collection'],check=True)
     ranges=Path('build/preflight-collection/range.h')
-    binary=work/'BOOTX64.EFI'
-    obj=work/'main.obj'
-    sp.run(['clang','-Isrc/xnu/pexpert','-include',ranges,'-include',config,'--target=x86_64-pc-windows-msvc',
-        '-DBLADE_PREFLIGHT','-Wall','-Wextra','-Werror','-O2','-ffreestanding','-fshort-wchar','-fno-stack-protector',
-        '-mno-red-zone','-c','efi/main.c','-o',obj],check=True)
-    sp.run(['lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application','/entry:efi_main',
-            '/out:'+str(binary),obj],check=True)
+    binary=compile_bound_efi(work,config,ranges)
     loader=binary.read_bytes()
     verify(loader)
     payload=OUT/'zero-slide.bin'

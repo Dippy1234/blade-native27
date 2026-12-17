@@ -3,7 +3,7 @@ from inspect_macho import require
 from pe import verify
 import struct,sys,stat,os,hashlib
 from pathlib import Path
-def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI'),payload=None,probes=None):
+def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI'),payload=None,probes=None,*,standalone_esp=False):
     require(stat.S_ISREG(path.lstat().st_mode))
     with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
         length=os.fstat(f.fileno()).st_size
@@ -11,9 +11,13 @@ def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI'),payload=None,probes=Non
             require(0<=p<=p+n<=length and n<=65536)
             f.seek(p)
             return f.read(n)
-        require(read(512,8)==b'EFI PART')
-        table=struct.unpack('<Q',read(584,8))[0]*512
-        first,last=struct.unpack('<QQ',read(table+32,16))
+        if standalone_esp:
+            require(length%512==0 and length>=512)
+            first,last=0,length//512-1
+        else:
+            require(read(512,8)==b'EFI PART')
+            table=struct.unpack('<Q',read(584,8))[0]*512
+            first,last=struct.unpack('<QQ',read(table+32,16))
         base=first*512
         bpb=read(base,512)
         require(bpb[510:]==b'\x55\xaa' and bpb[11:14]==b'\0\2\1')
