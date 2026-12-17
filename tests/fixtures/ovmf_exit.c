@@ -6,6 +6,7 @@
 #include "../../efi/acpi_snapshot.h"
 #include "../../entry/early_gates.h"
 #include "../../entry/identity.h"
+#include "../../entry/usb_handoff.h"
 #include <pexpert/i386/boot.h>
 #include "../../entry/boot_exit.h"
 
@@ -111,11 +112,20 @@ U efi_main(void *image,System *st){
         trace("FAIL ACPI-only EFI table preparation\n");
         return INVALID_KEY;
     }
+    BootUsb boot;
+    if(!boot_usb_find(firmware,image,0x000d1b36,&boot)||boot.address!=0x10||
+       boot_usb_stop(firmware,&boot)!=USB_IDLE){
+        trace("FAIL boot USB controller shutdown\n");
+        boot_usb_resume(firmware,&boot);
+        return INVALID_KEY;
+    }
+    trace("Boot xHCI detached before firmware exit\n");
     static Services wrapped;
     wrapped.slot[4]=firmware->slot[4];
     wrapped.slot[26]=record_exit;
     enum Result result=leave_firmware(&wrapped,image,args,first,first+bytes,code,stack,1);
     if(result==EXITED && exits==2)blade_transition((D)stack,(D)(U)legacy_checkpoint,stack);
+    if(result==CANCEL || result==BAD_MAPPING)boot_usb_resume(firmware,&boot);
     trace(result==BAD_MAPPING?"FAIL firmware translation checks\n":
           result==CANCEL?"FAIL firmware map ownership\n":"FAIL firmware exit path\n");
     for(;;)__asm__ volatile("cli; hlt");

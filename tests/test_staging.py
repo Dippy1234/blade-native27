@@ -6,6 +6,9 @@ class Staging(unittest.TestCase):
     def test_pci_inventory(self):
         subprocess.run(['clang','-O2','-Wall','-Wextra','-Werror','tests/pci.c','-o','build/mock-pci'],check=True)
         subprocess.run(['build/mock-pci'],check=True,timeout=5)
+        subprocess.run(['clang','-O2','-Wall','-Wextra','-Werror',
+                        'tests/usb_handoff.c','-o','build/test-usb-handoff'],check=True)
+        subprocess.run(['build/test-usb-handoff'],check=True,timeout=5)
 
     def test_return_only(self):
         subprocess.run(['clang','-O2','-Wall','-Werror','-Isrc/xnu/pexpert','-fshort-wchar',

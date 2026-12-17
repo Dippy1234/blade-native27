@@ -34,6 +34,29 @@ legacy_checkpoint:
     rdmsr
     testl $0x500, %eax
     jne .Lbad
+    // QEMU fixture only. Read PCI config for the xHCI at 00:02.0
+    // after ExitBootServices and restore the config address latch.
+    movw $0xcf8, %dx
+    inl %dx, %eax
+    movl %eax, %edi
+    movl $0x80001000, %eax
+    outl %eax, %dx
+    addw $4, %dx
+    inl %dx, %eax
+    movl %eax, %esi
+    subw $4, %dx
+    movl $0x80001004, %eax
+    outl %eax, %dx
+    addw $4, %dx
+    inl %dx, %eax
+    movl %eax, %ebx
+    subw $4, %dx
+    movl %edi, %eax
+    outl %eax, %dx
+    cmpl $0x000d1b36, %esi
+    jne .Lbad
+    testl $4, %ebx
+    jne .Lbad
     call 1f
 1:  popl %esi
     addl $(.Lok-1b), %esi
@@ -53,6 +76,6 @@ legacy_checkpoint:
     hlt
     jmp .Lstop
 .Lok:
-    .asciz "Legacy checkpoint verified boot arguments and CPU mode\n"
+    .asciz "Legacy checkpoint verified boot arguments, CPU mode and idle xHCI\n"
 .Lfail:
-    .asciz "FAIL legacy CPU mode or boot arguments\n"
+    .asciz "FAIL legacy CPU mode, boot arguments or xHCI bus mastering\n"

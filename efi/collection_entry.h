@@ -5,6 +5,7 @@
 #include "../entry/early_gates.h"
 #include "../entry/identity.h"
 #include "../entry/pci.h"
+#include "../entry/usb_handoff.h"
 #include "../entry/confirm.h"
 #include "../entry/boot_exit.h"
 
@@ -27,19 +28,22 @@ static void start_collection(System *st,void *image){
     Services *s=st->boot;
     U code=(U)blade_transition;
     PciReport inventory;
+    BootUsb boot={0};
     if((U)collection_pending!=0x100000 || code>0x100000000ULL-BLADE_STUB_BYTES ||
        survey_cpu()!=compatible){
         puts16(L"\r\nCollection entry CPU or memory prerequisites rejected");
         goto cancel;
     }
-    if(!inspect_pci(s,&inventory)||pci_blocked(&inventory)){
+    if(!inspect_pci(s,&inventory)||
+       !boot_usb_find(s,image,0x9a178086,&boot)||boot.address!=0x68||
+       !pci_only_boot_usb_master(&inventory,boot.address)){
         puts16(L"\r\nCollection entry blocked by PCI state or visible storage");
         goto cancel;
     }
     puts16(L"\r\nRead-only APFS mount probe. Boot may require a manual restart.\r\n");
     if(!confirm(st))goto cancel;
     // The active controller inventory may have changed during confirmation.
-    if(!inspect_pci(s,&inventory)||pci_blocked(&inventory)){
+    if(!inspect_pci(s,&inventory)||!pci_only_boot_usb_master(&inventory,boot.address)){
         puts16(L"\r\nCollection entry cancelled after PCI recheck");
         goto cancel;
     }
@@ -52,6 +56,10 @@ static void start_collection(System *st,void *image){
         puts16(L"\r\nUnsupported code segment");
         goto cancel;
     }
+    if(boot_usb_stop(s,&boot)!=USB_IDLE||!inspect_pci(s,&inventory)||pci_blocked(&inventory)){
+        puts16(L"\r\nCollection entry cancelled by USB shutdown or PCI readback");
+        goto cancel;
+    }
     enum Result result=leave_firmware(s,image,(boot_args*)stack,0x100000,
         BLADE_SURVEY_END,code,stack,1);
     if(result==EXITED)blade_transition((D)stack,BLADE_ENTRY,stack);
@@ -61,5 +69,7 @@ static void start_collection(System *st,void *image){
     }
     puts16(L"\r\nCollection entry cancelled by final memory map or translation check");
 cancel:
+    if(!boot_usb_resume(s,&boot))
+        puts16(L"\r\nFirmware could not restore the boot USB controller");
     discard_pending(s);
 }

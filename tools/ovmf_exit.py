@@ -17,10 +17,11 @@ from tcg_handoff import command, halted_rip, monitor, reply
 from vstart import run
 
 
-def boot_image(folder):
-    efi = folder/'OVMF-EXIT.EFI'
+def boot_image(folder,sources=('tests/fixtures/ovmf_exit.c','tests/fixtures/ovmf_legacy.S','efi/transition.S'),
+               name='OVMF-EXIT.EFI'):
+    efi = folder/name
     objects = []
-    for source in ('tests/fixtures/ovmf_exit.c','tests/fixtures/ovmf_legacy.S','efi/transition.S'):
+    for source in sources:
         obj = folder/(Path(source).stem+'.obj')
         objects.append(obj)
         run('clang','--target=x86_64-pc-windows-msvc','-Wall','-Wextra','-Werror','-O2',
@@ -69,20 +70,25 @@ def verify_legacy_nmi(vm, folder, registers):
     raise RuntimeError('Injected NMI did not reach the 32-bit stop handler.')
 
 
-def launch(folder, disk):
+def ovmf_args(folder,disk):
     firmware = Path('/usr/share/edk2/x64')
     vars_file = folder/'vars.fd'
     shutil.copyfile(firmware/'OVMF_VARS.4m.fd',vars_file)
     trace = folder/'guest.log'
-    args = ['qemu-system-x86_64','-machine','q35,smm=off,accel=tcg',
+    return ['qemu-system-x86_64','-machine','q35,smm=off,accel=tcg',
             '-cpu','max,la57=off,pcid=off','-m','512M','-smp','1','-nodefaults',
             '-no-user-config','-nic','none','-display','none','-no-reboot',
-            '-device','qemu-xhci','-device','usb-storage,drive=boot,bootindex=1',
+            '-device','qemu-xhci,addr=0x2','-device','usb-storage,drive=boot,bootindex=1',
             '-drive',f'if=pflash,format=raw,readonly=on,file={firmware}/OVMF_CODE.4m.fd',
             '-drive',f'if=pflash,format=raw,file={vars_file}',
             '-drive',f'if=none,format=raw,readonly=on,id=boot,file={disk}',
             '-debugcon',f'file:{trace}','-qmp','stdio',
             '-d','guest_errors,cpu_reset','-D',str(folder/'cpu.log')]
+
+
+def launch(folder, disk):
+    trace = folder/'guest.log'
+    args = ovmf_args(folder,disk)
     with (folder/'qemu.log').open('wb') as log, subprocess.Popen(
             args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,bufsize=0) as vm:
         try:
@@ -93,13 +99,14 @@ def launch(folder, disk):
                 lines = trace.read_text(errors='replace').splitlines()
                 if any(line.startswith('FAIL ') for line in lines):
                     raise RuntimeError('\n'.join(lines))
-                if 'Legacy checkpoint verified boot arguments and CPU mode' in lines:
+                if 'Legacy checkpoint verified boot arguments, CPU mode and idle xHCI' in lines:
                     registers = monitor(vm,'info registers')
                     match = re.search(r'\bCR0=([a-fA-F0-9]+)',registers)
                     if halted_rip(registers) is not None:
                         require(match and not (int(match[1],16)&0x80000000))
-                        require('CS =0050' in registers and len(lines)==5)
-                        require(lines[1:4]==['ACPI-only EFI table prepared before exit',
+                        require('CS =0050' in registers and len(lines)==6)
+                        require(lines[1:5]==['ACPI-only EFI table prepared before exit',
+                                             'Boot xHCI detached before firmware exit',
                                              'OVMF rejected the stale map key',
                                              'OVMF accepted the refreshed map key'])
                         (folder/'registers.txt').write_text(registers)

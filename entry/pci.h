@@ -1,12 +1,4 @@
-// EFI_PCI_IO_PROTOCOL prefix. No configuration writes or BAR access.
-typedef struct BladePci {
-    void *poll_mem,*poll_io,*mem[2],*io[2];
-    U (*read)(struct BladePci*,D,D,U,void*);
-    void *write,*copy,*map,*unmap,*alloc,*free,*flush;
-    U (*location)(struct BladePci*,U*,U*,U*,U*);
-} BladePci;
-_Static_assert(__builtin_offsetof(BladePci,read)==48,"Pci.Read");
-_Static_assert(__builtin_offsetof(BladePci,location)==112,"GetLocation");
+#include "pci_io.h"
 typedef struct {
     D count,masters,storage,usb,nvme,unknown;
     D address[128],kind[128],command[128];
@@ -48,4 +40,12 @@ static int inspect_pci(Services *s,PciReport *r){
 
 static int pci_blocked(const PciReport *r){
     return r->masters || r->storage || r->unknown || r->usb!=1;
+}
+
+static inline int pci_only_boot_usb_master(const PciReport *r,D address){
+    if(r->storage||r->unknown||r->usb!=1||r->masters!=1||r->count>128)return 0;
+    for(D i=0;i<r->count;i++){
+        if(r->command[i]&4)return r->address[i]==address&&r->kind[i]==0x0c0330;
+    }
+    return 0;
 }

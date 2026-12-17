@@ -52,5 +52,7 @@ int main(void){
         if(ok)assert(pci_blocked(&report)==(scenario!=1));
         if(!scenario)assert(report.storage==1&&report.nvme==1&&!report.masters);
         if(scenario==2)assert(report.masters==1&&!report.storage);
+        assert(pci_only_boot_usb_master(&report,0x68)==(scenario==2));
+        assert(!pci_only_boot_usb_master(&report,0x70));
     }
 }
