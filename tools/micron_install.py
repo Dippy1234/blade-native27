@@ -105,7 +105,7 @@ def open_partition(conn,node,mode,flags):
     path='/org/freedesktop/UDisks2/block_devices/'+node.name
     args=GLib.Variant('(sa{sv})',(mode,{'flags':GLib.Variant('i',flags)}))
     result,fds=conn.call_with_unix_fd_list_sync(SERVICE,path,SERVICE+'.Block','OpenDevice',args,
-        GLib.VariantType.new('(h)'),0,120000,None,None)
+        GLib.VariantType.new('(h)'),0,600000,None,None)
     fd=fds.get(result.unpack()[0])
     require(os.fstat(fd).st_rdev==node.stat().st_rdev,'Opened the wrong device.')
     require(os.lseek(fd,0,os.SEEK_END)==ROOT_BYTES,'Partition size differs.')
@@ -229,13 +229,18 @@ def main():
         if check:
             return dialog('Check passed. Source image matches the rehearsal.\nPartition 2 '+
                           ('already exists as planned.' if p2 else 'would be created.')+'\nNothing was written.')
-        if not dialog(layout+'\n\nAdd partition 2 if needed and copy 99.8 GiB to it, then read it back from the drive and compare. '
-                      'Undo: delete partition 2. This takes roughly 10–30 minutes. Keep the drive connected.',True,'Add and copy'):return
+        step=('Partition 2 already exists. First read it back from the drive (about 10 minutes); '
+              'copy again only if it differs, then add the two BLADEEFI files.' if p2 else
+              'Add partition 2 and copy 99.8 GiB to it, then read it back from the drive and compare. '
+              'This takes roughly 20–40 minutes.')
+        if not dialog(layout+'\n\n'+step+' Undo: delete partition 2. Keep the drive connected.',True,
+                      'Verify and finish' if p2 else 'Add and copy'):return
         conn=bus()
         link=next(p for p in Path('/dev/disk/by-id').glob('usb-*-part1')
                   if p.resolve()==Path('/dev',p1['name']))
         if any(p1['mountpoints'] or []):
             subprocess.check_output(['/usr/bin/udisksctl','unmount','-b',str(link)],text=True)
+        existed=p2 is not None
         if p2 is None:
             create_partition(conn,device)
             time.sleep(1)
@@ -244,16 +249,23 @@ def main():
         node=Path('/dev',p2['name'])
         busy('Opening partition 2…')
         log(f'partition {node}')
-        fd=open_partition(conn,node,'w',os.O_EXCL|os.O_CLOEXEC)
+        # One handle for copy and readback: a second UDisks open timed out after a full copy.
+        fd=open_partition(conn,node,'rw',os.O_EXCL|os.O_CLOEXEC)
         try:
-            written=write_root(fd,progress('Copied'))
-        finally:
-            os.close(fd)
-        log(f'written {written}')
-        require(written==expected,'Source changed while copying.')
-        fd=open_partition(conn,node,'r',os.O_EXCL|os.O_CLOEXEC|os.O_DIRECT)
-        try:
-            readback=read_root(fd,progress('Verified from the drive'))
+            readback=None
+            if existed:
+                # An earlier run may already have copied it: verify first, copy only if needed.
+                os.posix_fadvise(fd,0,0,os.POSIX_FADV_DONTNEED)
+                readback=read_root(fd,progress('Checking the existing partition on the drive:'))
+                log(f'existing {readback}')
+            if readback!=expected:
+                os.lseek(fd,0,os.SEEK_SET)
+                written=write_root(fd,progress('Copied'))
+                log(f'written {written}')
+                require(written==expected,'Source changed while copying.')
+                # write_root synced and dropped the cache: these reads come from the drive.
+                os.posix_fadvise(fd,0,0,os.POSIX_FADV_DONTNEED)
+                readback=read_root(fd,progress('Verified from the drive'))
         finally:
             os.close(fd)
         log(f'readback {readback}')
