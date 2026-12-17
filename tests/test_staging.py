@@ -114,3 +114,18 @@ class Staging(unittest.TestCase):
         payload=Path('build/vstart/payload.bin').read_bytes()
         self.assertEqual(0x100000+len(payload)+8192,0x1864000)
         self.assertEqual(data.count(payload),1)
+
+    def test_reviewed_blade_pci(self):
+        import json
+        photo=Path('private/physical/pci-20261217.jpg')
+        backup=Path('private/efi-backups/BLADEEFI-ydoa2sr5')
+        if not photo.exists() or not (backup/'verified.json').exists():
+            self.skipTest('Private Blade PCI evidence unavailable')
+        self.assertEqual(app.digest(photo.read_bytes()),
+                         'd58dce34f1c688ebc07ab3b93234ca119029bac75b37e874823c3f1c594f2426')
+        record=json.loads((backup/'verified.json').read_text())
+        data=app.PCI_SOURCE.read_bytes()
+        self.assertEqual((record['sha256'],record['size']),(app.digest(data),len(data)))
+        self.assertEqual(record['sha256'],app.PCI)
+        self.assertEqual(app.digest((backup/'EFI/BOOT/BOOTX64.EFI').read_bytes()),app.MAPPING)
+        self.assertIn('No handoff'.encode('utf-16le'),data)
