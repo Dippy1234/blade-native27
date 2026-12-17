@@ -11,6 +11,9 @@ STAGING='4fbef0472cabcb29729c79631e3bc0e50e5f63f5187b3967fb3ba5f178d737b3'
 STAGE_SOURCE=PROJECT/'private/confirmed-surveys'/STAGING/'BOOTX64.EFI'
 MAPPING='5378b55d4d9a03f746cc2e73c2b175f80894da04b5c9c88ba0e1215abde8b7f2'
 MAP_SOURCE=PROJECT/'private/confirmed-surveys'/MAPPING/'BOOTX64.EFI'
+PCI='c488096a21752f7637526546b9a2455793c63bb2a55abfc9e71b685b37464bd1'
+PCI_SOURCE=PROJECT/'private/confirmed-surveys'/PCI/'BOOTX64.EFI'
+PREVIOUS={STAGING:(EXPECTED,MAPPING),MAPPING:(STAGING,PCI),PCI:(MAPPING,)}
 IDENTITY='8d9da266ac9af7c37cc0d20beda7c8671f28add4d9ca882e3903ca3589480377'
 ESP='c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 
@@ -84,7 +87,7 @@ def snapshot(root):
     return files
 
 def deploy(root,backup_dir,blob,recheck,expected=EXPECTED,prior=EXPECTED):
-    require(expected in (EXPECTED,STAGING,MAPPING) and digest(blob)==expected,'Diagnostic checksum mismatch.')
+    require(expected in (EXPECTED,*PREVIOUS) and digest(blob)==expected,'Diagnostic checksum mismatch.')
     efi=root/'EFI'
     dest=efi/'BOOT/BOOTX64.EFI'
     require(not any(p.is_symlink() for p in (efi,dest.parent,dest)),'Unexpected link in EFI path.')
@@ -106,8 +109,8 @@ def deploy(root,backup_dir,blob,recheck,expected=EXPECTED,prior=EXPECTED):
     try:
         require(tmp.read_bytes()==blob,'Temporary file verification failed.')
         recheck()
-        if expected in (STAGING,MAPPING):
-            allowed=(EXPECTED,MAPPING) if expected==STAGING else (STAGING,)
+        if expected in PREVIOUS:
+            allowed=PREVIOUS[expected]
             require(prior in allowed,'Unexpected prior diagnostic.')
             require(backup and before.get(Path('BOOT/BOOTX64.EFI'))==prior
                     and digest(dest.read_bytes())==prior,'Working survey changed. Copy cancelled.')
@@ -200,12 +203,13 @@ def repair(link,root,dialog):
     image.with_suffix('.checked').write_text('UDisks repair and consistency check passed.\n')
     dialog('BLADEEFI repaired and checked. Reopen Install Blade EFI Diagnostic to install the 30-second test.')
 
-def install_staging(link,root,dialog,mapping=False):
+def install_staging(link,root,dialog,mapping=False,pci=False):
     original=fingerprint(link)
     target='512 GB Micron USB • serial ending 006D • '+str(original[0])+'\nBLADEEFI • 1 GiB FAT32 • partition 1'
-    expected=MAPPING if mapping else STAGING
-    label='XNU mapping test' if mapping else 'XNU RAM test'
-    blob=(MAP_SOURCE if mapping else STAGE_SOURCE).read_bytes()
+    names={EXPECTED:'30-second diagnostic',STAGING:'XNU RAM test',MAPPING:'XNU mapping test',PCI:'PCI device check'}
+    expected=PCI if pci else MAPPING if mapping else STAGING
+    label=names[expected]
+    blob={STAGING:STAGE_SOURCE,MAPPING:MAP_SOURCE,PCI:PCI_SOURCE}[expected].read_bytes()
     require(digest(blob)==expected,'Diagnostic checksum mismatch.')
     if not dialog(target+'\n\nClose windows using this drive. Mount if needed and check the current EFI file. Installation requires separate confirmation.',True,'Check SSD'):return
     def guard(expected_root):
@@ -221,14 +225,15 @@ def install_staging(link,root,dialog,mapping=False):
     require(dest.is_file() and 0<dest.stat().st_size<=32*1024*1024,
             'Unexpected current EFI. Installation cancelled.')
     current=digest(dest.read_bytes())
-    names={EXPECTED:'30-second diagnostic',STAGING:'XNU RAM test',MAPPING:'XNU mapping test'}
     require(current in names,'Unrecognized EFI. Installation cancelled.')
-    if mapping:require(current in (STAGING,MAPPING),'Install the XNU RAM test first.')
+    require(current==expected or current in PREVIOUS[expected],
+            'Unexpected diagnostic for this step. Current EFI is the '+names[current]+'.')
     if current!=expected:
-        undo='Install Blade XNU RAM Test' if current==STAGING else (
-             'Install Blade XNU Mapping Test' if current==MAPPING else 'Install Blade EFI Diagnostic')
-        details=('Check the current EFI code and scratch stack mappings, then release the XNU buffer.'
-                 if mapping else 'Copy XNU into RAM, verify it and release the buffer.')
+        undo={EXPECTED:'Install Blade EFI Diagnostic',STAGING:'Install Blade XNU RAM Test',
+              MAPPING:'Install Blade XNU Mapping Test',PCI:'Install Blade PCI Check'}[current]
+        details={STAGING:'Copy XNU into RAM, verify it and release the buffer.',
+                 MAPPING:'Check EFI code and stack mappings and release the XNU buffer.',
+                 PCI:'Repeat the mapping test and read PCI controller status without changing it.'}[expected]
         if not dialog(target+'\n\nCurrent EFI: '+names[current]+'. Back up the EFI folder locally and replace only EFI/BOOT/BOOTX64.EFI with the '+label+'. Restore with '+undo+'.\n\n'+details+' No kernel execution, partition changes or reboot.',True,'Back up and install '+label):return
         def recheck():guard(root)
         guard(root)
@@ -238,7 +243,8 @@ def install_staging(link,root,dialog,mapping=False):
     guard(root)
     command('/usr/bin/udisksctl','unmount','-b',str(link))
     guard(None)
-    dialog(result+'\n\nBLADEEFI unmounted. At your next planned F12 boot, select the Micron SSD. Photograph the PASS or FAIL line before the 30-second timer expires.')
+    capture='full screen including PCI snapshot' if pci else 'PASS or FAIL line'
+    dialog(result+'\n\nBLADEEFI unmounted. At your next planned F12 boot, select the Micron SSD. Photograph the '+capture+' before the 30-second timer expires.')
 
 def main():
     import gi
@@ -263,6 +269,7 @@ def main():
         require(digest(blob)==EXPECTED,'Diagnostic checksum mismatch.')
         link,root=identify()
         import sys
+        if sys.argv[1:]==['--pci']:return install_staging(link,root,dialog,pci=True)
         if sys.argv[1:]==['--mapping']:return install_staging(link,root,dialog,mapping=True)
         if sys.argv[1:]==['--staging']:return install_staging(link,root,dialog)
         if sys.argv[1:]==['--repair']:return repair(link,root,dialog)

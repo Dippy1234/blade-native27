@@ -9,15 +9,17 @@ def build():
     src=vstart.b/'vstart'
     for mapping in (False,True):
         compile_test(src,mapping)
+    compile_test(src,True,pci=True)
 
-def compile_test(src,mapping):
-    out=vstart.b/('mapping-test' if mapping else 'staging')
+def compile_test(src,mapping,pci=False):
+    out=vstart.b/('pci-test' if pci else 'mapping-test' if mapping else 'staging')
     out.mkdir(exist_ok=True)
     import json
     entry=json.loads((src/'kernel.json').read_text())['layout']['entry']
     payload=(src/'payload.bin').read_bytes()
-    target=out/('CHECK.EFI' if mapping else 'STAGE.EFI')
+    target=out/('PCI.EFI' if pci else 'CHECK.EFI' if mapping else 'STAGE.EFI')
     vstart.run('clang','--target=x86_64-pc-windows-msvc','-c','-DBLADE_RETURN_ONLY',
+        *(['-DBLADE_PCI_TEST'] if pci else []),
         *(['-DBLADE_MAPPING_TEST'] if mapping else []),
         '-Isrc/xnu/pexpert',f'-DPAYLOAD_BYTES={len(payload)}',f'-DPSTART={entry}',
         '-O2','-ffreestanding','-fshort-wchar','-mno-red-zone','-fno-stack-protector',

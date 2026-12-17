@@ -61,6 +61,30 @@ U efi_main(void *image,System *st){
     puts16(cpu);
     puts16(L"\r\n");
     puts16(cpu==compatible?check_ram(s,mode):L"FAIL - CPU state");
+#ifdef BLADE_PCI_TEST
+    PciReport inventory;
+    int complete=inspect_pci(s,&inventory);
+    puts16(L"\r\nPCI read-only | functions ");number(inventory.count,10);
+    puts16(L" unreadable/duplicate ");number(inventory.unknown,10);
+    puts16(L"\r\nMicron USB controller ");puts16(inventory.usb==1?L"seen":L"unconfirmed");
+    puts16(L" | Arch NVMe ");puts16(inventory.nvme?L"seen":L"unconfirmed");
+    puts16(L"\r\nStorage controllers ");number(inventory.storage,10);
+    puts16(L" | bus mastering enabled ");number(inventory.masters,10);
+    D shown=0;
+    for(D k=0;k<inventory.count && shown<12;k++){
+        if(!(inventory.command[k]&4) && (inventory.kind[k]>>16)!=1)continue;
+        puts16(shown%3?L"  ":L"\r\n");
+        D address=inventory.address[k];
+        number(address>>8,16);puts16(L":");number((address>>3)&31,16);
+        puts16(L".");number(address&7,16);puts16(L"/");number(inventory.kind[k],16);
+        puts16(inventory.command[k]&4?L" BM":L" --");
+        shown++;
+    }
+    puts16(L"\r\nPCI snapshot: ");
+    puts16(!complete?L"INCOMPLETE":pci_blocked(&inventory)?L"BLOCKED":L"no blockers seen");
+    puts16(L" | No handoff");
+    g=0; // Keep all text visible on a short console.
+#endif
     visible_wait(st,g);
     return 0;
 }

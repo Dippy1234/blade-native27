@@ -3,6 +3,9 @@
 #include "../efi/owned.h"
 #include "../efi/entry_state.h"
 #include <pexpert/i386/boot.h>
+#if !defined(BLADE_RETURN_ONLY) || defined(BLADE_PCI_TEST)
+#include "pci.h"
+#endif
 
 #ifdef BLADE_PLATFORM
 #include "../efi/tree.h"
@@ -178,6 +181,9 @@ U efi_main(void *image,System *st){
     g=entry_graphics(st,&id);
     if(!g)return reject(st,L"No graphics output.\r\n");
     if(!confirm(st))return INVALID_KEY;
+    PciReport inventory;
+    if(!inspect_pci(s,&inventory)||pci_blocked(&inventory))
+        return reject(st,L"PCI inventory incomplete, storage present or bus mastering enabled. Cancelled.\r\n");
     U hz=0;
 #ifdef BLADE_PLATFORM
     hz=native_art();

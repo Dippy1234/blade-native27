@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Blade PCI Check
+Comment=Back up the Micron diagnostic and install the read-only firmware PCI diagnostic
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/install_survey.py --pci
+Icon=drive-removable-media
+Terminal=false
+Categories=System;

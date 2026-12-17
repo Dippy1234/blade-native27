@@ -3,6 +3,10 @@ from pathlib import Path
 import install_survey as app
 
 class Staging(unittest.TestCase):
+    def test_pci_inventory(self):
+        subprocess.run(['clang','-O2','-Wall','-Wextra','-Werror','tests/pci.c','-o','build/mock-pci'],check=True)
+        subprocess.run(['build/mock-pci'],check=True,timeout=5)
+
     def test_return_only(self):
         subprocess.run(['clang','-O2','-Wall','-Werror','-Isrc/xnu/pexpert','-fshort-wchar',
                         'tests/staging.c','-o','build/mock-stage'],check=True)
@@ -14,6 +18,9 @@ class Staging(unittest.TestCase):
         self.assertEqual(app.digest(data),app.STAGING)
         check=Path('build/mapping-test/CHECK.EFI').read_bytes()
         self.assertEqual(app.digest(check),app.MAPPING)
+        pci=Path('build/pci-test/PCI.EFI').read_bytes()
+        self.assertEqual(app.digest(pci),app.PCI)
+        self.assertIn('PCI snapshot'.encode('utf-16le'),pci)
         self.assertIn('stack identity mapped'.encode('utf-16le'),check)
         self.assertIn('XNU staged'.encode('utf-16le'),data)
 
@@ -52,6 +59,14 @@ class Staging(unittest.TestCase):
                     self.assertEqual(app.digest(dest.read_bytes()),app.MAPPING)
                     self.assertIsNone(mounted)
                     mounted=root
+                    with patch.object(app,'PCI_SOURCE',armed.parents[1]/'pci-test/PCI.EFI'):
+                        app.install_staging(link,root,lambda *args:True,pci=True)
+                        self.assertEqual(app.digest(dest.read_bytes()),app.PCI)
+                        self.assertIsNone(mounted)
+                        mounted=root
+                        app.install_staging(link,root,lambda *args:True,mapping=True)
+                        self.assertEqual(app.digest(dest.read_bytes()),app.MAPPING)
+                        mounted=root
                     app.install_staging(link,root,lambda *args:True)
                     self.assertEqual(app.digest(dest.read_bytes()),app.STAGING)
                 app.deploy(root,p/'backup',original,lambda:None)
