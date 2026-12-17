@@ -2,6 +2,8 @@
 #include "../../efi/types.h"
 #include "../../efi/owned.h"
 #include "../../efi/entry_state.h"
+#include "../../efi/acpi.h"
+#include "../../efi/acpi_snapshot.h"
 #include "../../entry/early_gates.h"
 #include "../../entry/identity.h"
 #include <pexpert/i386/boot.h>
@@ -14,6 +16,9 @@ _Static_assert(__builtin_offsetof(boot_args,MemoryMap)==1032,"fixture map addres
 _Static_assert(__builtin_offsetof(boot_args,MemoryMapSize)==1036,"fixture map size");
 _Static_assert(__builtin_offsetof(boot_args,MemoryMapDescriptorSize)==1040,"fixture map stride");
 _Static_assert(__builtin_offsetof(boot_args,MemoryMapDescriptorVersion)==1044,"fixture map version");
+_Static_assert(__builtin_offsetof(boot_args,efiSystemTable)==1104,"fixture EFI table");
+_Static_assert(__builtin_offsetof(System,runtime)==88,"fixture runtime table offset");
+_Static_assert(__builtin_offsetof(System,count)==104,"fixture EFI configuration count");
 _Static_assert(kBootArgsVersion==2,"fixture boot arguments version");
 
 static Services *firmware;
@@ -48,6 +53,31 @@ static U record_exit(void *image,U key){
     return result;
 }
 
+static int prepare_acpi(System *st,boot_args *args){
+    if(!system_crc(st)||!st->config||st->count>4096)return 0;
+    const Guid acpi={0x8868e871,0xe4f1,0x11d3,{0xbc,0x22,0,0x80,0xc7,0x3c,0x88,0x81}};
+    U rsdp=0;
+    for(U i=0;i<st->count;i++){
+        const Config *cfg=&st->config[i];
+        if(cfg->id.a==acpi.a && cfg->id.b==acpi.b && cfg->id.c==acpi.c &&
+           acpi_le(cfg->id.d,8)==acpi_le(acpi.d,8)){
+            if(rsdp)return 0;
+            rsdp=(U)cfg->table;
+        }
+    }
+    U n=BLADE_MAP_CAPACITY,key=0,stride=0;
+    D version=0;
+    B *buffer=(B*)args+8192;
+    U (*get_map)(U*,B*,U*,U*,D*)=st->boot->slot[4];
+    if(get_map(&n,buffer,&key,&stride,&version) || version!=1 || n>BLADE_MAP_CAPACITY)return 0;
+    AcpiMap map={buffer,n,stride};
+    U physical=(U)args+4096+ACPI_SNAPSHOT_OFFSET;
+    if(!make_acpi_snapshot((AcpiSnapshot*)physical,physical,&map,rsdp))return 0;
+    args->efiSystemTable=physical;
+    trace("ACPI-only EFI table prepared before exit\n");
+    return 1;
+}
+
 U efi_main(void *image,System *st){
     if(!under_tcg())return INVALID_KEY;
     trace("OVMF rehearsal started\n");
@@ -57,13 +87,13 @@ U efi_main(void *image,System *st){
     }
     firmware=st->boot;
     U (*claim)(D,D,U,U*)=firmware->slot[2];
-    const U bytes=8192+sizeof(boot_args)+BLADE_MAP_CAPACITY;
+    const U bytes=12288+sizeof(boot_args)+BLADE_MAP_CAPACITY;
     U first=0xffffffffULL;
     if(claim(1,2,bytes/4096,&first)){
         trace("FAIL below-4-GiB allocation\n");
         return INVALID_KEY;
     }
-    for(U i=0;i<bytes;i++)((B*)first)[i]=0;
+    for(U i=0;i<bytes;i++)((volatile B*)first)[i]=0;
     W cs;
     __asm__ volatile("mov %%cs,%0":"=r"(cs));
     U code=(U)blade_transition;
@@ -77,10 +107,14 @@ U efi_main(void *image,System *st){
     args->Revision=kBootArgsRevision1;
     args->Version=kBootArgsVersion;
     args->efiMode=kBootArgsEfiMode64;
-    Services wrapped={0};
+    if(!prepare_acpi(st,args)){
+        trace("FAIL ACPI-only EFI table preparation\n");
+        return INVALID_KEY;
+    }
+    static Services wrapped;
     wrapped.slot[4]=firmware->slot[4];
     wrapped.slot[26]=record_exit;
-    enum Result result=leave_firmware(&wrapped,image,args,first,first+bytes,code,stack);
+    enum Result result=leave_firmware(&wrapped,image,args,first,first+bytes,code,stack,1);
     if(result==EXITED && exits==2)blade_transition((D)stack,(D)(U)legacy_checkpoint,stack);
     trace(result==BAD_MAPPING?"FAIL firmware translation checks\n":
           result==CANCEL?"FAIL firmware map ownership\n":"FAIL firmware exit path\n");

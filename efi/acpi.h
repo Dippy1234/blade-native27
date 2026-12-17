@@ -4,15 +4,19 @@ static U acpi_le(const B *b,D n){
  while(n)v=(v<<8)|b[--n];
  return v;
 }
-static int system_crc(const System *st){
+static D system_crc_value(const System *st){
  const B *b=(const B*)st;
- if(st->header[0]!=0x5453595320494249ULL||acpi_le(b+12,4)!=sizeof(*st))return 0;
  D crc=~0U;
  for(D i=0;i<sizeof(*st);i++){
    if(i<16||i>=20)crc^=b[i];
    for(D j=0;j<8;j++)crc=(crc>>1)^(0xedb88320U&-(crc&1));
  }
- return (~crc)==acpi_le(b+16,4);
+ return ~crc;
+}
+static int system_crc(const System *st){
+ const B *b=(const B*)st;
+ return st->header[0]==0x5453595320494249ULL&&acpi_le(b+12,4)==sizeof(*st)&&
+        system_crc_value(st)==acpi_le(b+16,4);
 }
 typedef struct {const B *data;U bytes,stride;} AcpiMap;
 static const B *acpi_range(const AcpiMap *map,U address,U size){

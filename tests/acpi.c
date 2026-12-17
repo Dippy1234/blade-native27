@@ -2,6 +2,7 @@
 #include <string.h>
 #include "../efi/main.c"
 #include "../efi/acpi.h"
+#include "../efi/acpi_snapshot.h"
 static _Alignas(4096) B page[4096];
 static void checksum(B *b,D n,D pos){
  B sum=0;
@@ -24,6 +25,18 @@ int main(void){
  checksum(a,a[4],9);
  #define COUNT() blade_processors(&map,(U)r)
  assert(COUNT()==16);
+ AcpiSnapshot table;
+ memset(&table,0xff,sizeof(table));
+ assert(make_acpi_snapshot(&table,0x01000c00,&map,(U)r));
+ assert(system_crc(&table.header)&&table.header.count==1);
+ assert((U)table.header.config==0x01000c00+sizeof(System));
+ assert(!table.header.boot&&!table.header.out&&!table.header.runtime&&!table.header.vendor);
+ assert((U)table.acpi.table==(U)r&&table.acpi.id.a==0x8868e871);
+ assert(!make_acpi_snapshot(&table,0x01000c01,&map,(U)r));
+ assert(!make_acpi_snapshot(&table,0x40000000,&map,(U)r));
+ r[8]^=1;
+ assert(!make_acpi_snapshot(&table,0x01000c00,&map,(U)r));
+ r[8]^=1;
  a[48]=0;checksum(a,a[4],9);assert(COUNT()==15);
  a[48]=1;a[47]=1;checksum(a,a[4],9);assert(!COUNT());
  a[47]=0;a[45]=0;checksum(a,a[4],9);assert(!COUNT());

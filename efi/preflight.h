@@ -60,6 +60,9 @@ static int fileset(File *f){
 #ifdef BLADE_SYSTEM
 #include "system_probe.h"
 #endif
+#ifdef BLADE_COLLECTION_ENTRY
+#include "collection_entry.h"
+#endif
 static const W *preflight(Services *s,void *image){
  Guid loaded={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};
  Guid fs={0x964e5b22,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
@@ -81,8 +84,18 @@ static const W *preflight(Services *s,void *image){
  if(!root->open(root,&file,L"\\EFI\\BLADE27\\BootKC.kc",1,0)&&file){
    message=fileset(file)?L"Intel fileset headers found; trust unchecked":L"Rejected collection headers";
 #endif
-   file->close(file);
+   if(file->close(file)){
+#ifdef BLADE_COLLECTION_ENTRY
+     discard_pending(s);
+     message=L"Collection file close failed";
+#endif
+   }
  }
- root->close(root);
+ if(root->close(root)){
+#ifdef BLADE_COLLECTION_ENTRY
+   discard_pending(s);
+   message=L"Boot filesystem close failed";
+#endif
+ }
  return message;
 }

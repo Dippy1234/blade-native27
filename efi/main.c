@@ -108,8 +108,14 @@ U efi_main(void *image,System *st){
  if(!system_crc(st)){puts16(L"\r\nEFI system table CRC rejected");cpus=0;}
  puts16(L"\r\nXNU enabled LAPIC count ");number(cpus,10);
  platform=(Platform){(U)st,g?g->mode:0,cpus!=0,(U)st->runtime,(U)st->config,st->count};
+#ifdef BLADE_ACPI_SNAPSHOT
+ platform_rsdp=rsdp;
+#endif
 #endif
  puts16(L"\r\n");puts16(preflight(s,image));
+#ifdef BLADE_COLLECTION_ENTRY
+ start_collection(st,image);
+#endif
 #endif
 #ifdef BLADE_VISIBLE
  visible_wait(st,g);

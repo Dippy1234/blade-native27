@@ -2,10 +2,18 @@
 #include "handoff.h"
 #include "installed.h"
 #include "entry_state.h"
+#ifdef BLADE_ACPI_SNAPSHOT
+#include "acpi_snapshot.h"
+static U platform_rsdp;
+#else
 #include "runtime.h"
+#endif
 typedef struct Rng {void *info; U (*get)(struct Rng*,Guid*,U,B*);} Rng;
 typedef struct {U system; Mode *mode; int acpi; U runtime,config,count;} Platform;
 static Platform platform;
+#ifdef BLADE_COLLECTION_ENTRY
+static B *collection_pending;
+#endif
 #define PAYLOAD_END (0x100000ULL+BLADE_SIZE)
 #define PHYSFREE (PAYLOAD_END+4*4096+BLADE_MAP_CAP)
 _Static_assert(BLADE_SURVEY_END-PHYSFREE==(32ULL<<20),"early page-table reserve");
@@ -49,17 +57,37 @@ static const W *rehearse(Services *s,B *base){
    .system=platform.system,.kernel=0x200000,.end=PHYSFREE,.payload_end=PAYLOAD_END,
    .kc_header=BLADE_HEADER,.fb=m->base,.fb_size=m->bytes,.map_size=n,.stride=stride,
    .version=version,.width=i->width,.height=i->height,.pixels=i->stride,.format=i->format};
+#ifdef BLADE_ACPI_SNAPSHOT
+ status=L"Staged, ACPI handoff snapshot rejected";
+ AcpiMap snapshot={map,n,stride};
+ r.system=r.tree+ACPI_SNAPSHOT_OFFSET;
+ if(t.n>ACPI_SNAPSHOT_OFFSET||
+    !make_acpi_snapshot((AcpiSnapshot*)(tree+ACPI_SNAPSHOT_OFFSET),r.system,&snapshot,platform_rsdp))
+   goto done;
+#endif
  status=L"Staged, boot args rejected";
  if(make_args((boot_args*)args,&r,&t)){
    ((boot_args*)args)->PhysicalMemorySize=bytes;
+#ifdef BLADE_ACPI_SNAPSHOT
+#ifdef BLADE_COLLECTION_ENTRY
+   collection_pending=base;
+   status=L"Verified collection and boot arguments ready";
+#else
+   status=L"Boot args and ACPI snapshot built, no transfer";
+#endif
+#else
    RuntimeStatus rt=project_runtime(map,n,stride,platform.system,platform.runtime,platform.config,platform.count);
    if(rt==RT_ALIAS)status=L"Boot args built, EFI config pointer exceeds XNU alias";
    else if(rt==RT_COVERAGE)status=L"Boot args built, runtime tables not covered";
    else if(rt!=RT_OK)status=L"Boot args built, runtime layout unsupported";
    else status=L"Boot args and runtime projection built, no transfer";
+#endif
  }
 done:
  for(D j=0;j<64;j++)((volatile B*)seed)[j]=0;
+#ifdef BLADE_COLLECTION_ENTRY
+ if(collection_pending==base)return status;
+#endif
  for(D j=0;j<4096;j++)((volatile B*)tree)[j]=0;
  return status;
 }

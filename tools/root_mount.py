@@ -21,7 +21,9 @@ from research_members import link_inputs
 from symbolsets import generate
 from preflight_range import collection_header
 from system_image import START, binding, compile_bound_efi, layout, regular, system
+from transition import validate
 from verify_types import records
+import struct
 
 MARKER = 'System/Library/CoreServices/SystemVersion.plist'
 
@@ -108,6 +110,36 @@ def root_objects(folder,build,volume,partition,marker):
     return io_object,bsd_object,vfs_object
 
 
+def acpi_archive(folder,build):
+    source = Path('src/xnu/osfmk/i386/AT386/model_dep.c')
+    original = source.read_text()
+    begin = original.index('\nefi_init(void)\n{')+len('\nefi_init(void)\n')
+    end = original.index('\n}',begin)+2
+    patched = folder/'model_dep.c'
+    patched.write_text(original[:begin]+'#include "efi_init.inc"'+original[end:])
+    obj = patched.with_suffix('.o')
+    cc = json.loads((build/'entry/flags.json').read_text())
+    subprocess.run([*cc,'-include','meta_features.h','-std=gnu17',
+                    '-Irootprobe','-I'+str(source.parent.resolve()),'-c',patched,'-o',obj],check=True)
+    reference = build/'entry/model_dep.o'
+    for variable in (False,True):
+        require(records(obj,True,variable)==records(reference,True,variable))
+    def exports(path):
+        return sorted(subprocess.check_output(['llvm-nm','-gj','--defined-only',path],text=True).splitlines())
+    require(exports(obj)==exports(reference))
+    def imports(path):
+        return set(subprocess.check_output(['llvm-nm','-uj',path],text=True).splitlines())
+    require(imports(reference)-imports(obj)=={'_pmap_map_bd'} and not imports(obj)-imports(reference))
+    original_archive = archive(build)
+    result = folder/'intel-acpi.a'
+    result.write_bytes(original_archive.read_bytes())
+    subprocess.run(['llvm-ar','rcsD',result,obj],check=True)
+    require(subprocess.check_output(['llvm-ar','p',result,'model_dep.o'])==obj.read_bytes())
+    require(subprocess.check_output(['llvm-ar','t',result])==
+            subprocess.check_output(['llvm-ar','t',original_archive]))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image',type=Path,help='Existing private grouped GPT image in build/')
@@ -128,7 +160,7 @@ def main():
     with (folder/'link.log').open('w') as log:
         subprocess.run([ld,*flags,'-alias_list',aliases,'-sectcreate','__LINKINFO','__symbolsets',sets,
                         '-segprot','__LINKINFO','r--','r--','-map',folder/'kernel.map','-o',kernel,
-                        '-force_load',archive(build),*members],stderr=log,check=True)
+                        '-force_load',acpi_archive(folder,build),*members],stderr=log,check=True)
     meta = inspect(str(kernel))
     require((meta['arch'],meta['filetype'])==('x86_64',2))
     require(not subprocess.check_output(['llvm-nm','-uj',kernel]).strip())
@@ -138,10 +170,26 @@ def main():
     config.write_text(firmware_binding)
     ranges = folder/'range.h'
     ranges.write_text(collection_header(collection))
-    efi = compile_bound_efi(folder,config,ranges)
+    efi = compile_bound_efi(folder,config,ranges,['-DBLADE_ACPI_SNAPSHOT'])
     binary = efi.read_bytes()
     verify(binary)
     require(volume.encode() in binary and partition.encode() in binary)
+    transition = folder/'transition.obj'
+    subprocess.run(['clang','--target=x86_64-pc-windows-msvc','-c','efi/transition.S',
+                    '-o',transition],check=True)
+    raw = transition.read_bytes()
+    size,offset,relocations = struct.unpack_from('<III',raw,36)
+    require(not relocations)
+    stub = raw[offset:offset+size]
+    validate(stub)
+    entry = meta['rip']-collection['base']+0x100000
+    entry_efi = compile_bound_efi(folder,config,ranges,
+                                  ['-DBLADE_ACPI_SNAPSHOT','-DBLADE_COLLECTION_ENTRY',f'-DBLADE_ENTRY={entry}'],
+                                  name='APFS-ENTRY',objects=[transition])
+    entry_binary = entry_efi.read_bytes()
+    verify(entry_binary)
+    require(entry_binary.count(stub)==1 and stub not in binary)
+    require('Type HALT'.encode('utf-16le') in entry_binary)
     esp = folder/'esp.img'
     payload = folder/'collection/zero-slide.bin'
     flattened = payload.read_bytes()
@@ -150,11 +198,14 @@ def main():
         file.truncate(64<<20)
     make_esp(esp,binary,payload)
     check(esp,efi,payload,standalone_esp=True)
-    report = dict(efi_sha256=hashlib.sha256(binary).hexdigest(),volume=volume,
+    report = dict(efi_sha256=hashlib.sha256(binary).hexdigest(),
+                  entry_efi_sha256=hashlib.sha256(entry_binary).hexdigest(),
+                  entry_efi_packaged=False,volume=volume,
                   partition=partition,marker=MARKER,
                   marker_size=len(marker),marker_sha256=hashlib.sha256(marker).hexdigest(),
                   kernel_sha256=meta['sha256'],collection_sha256=collection['sha256'],
-                  mount_mode='read-only',stop_after_marker=True,efi_returns=True,executed=False)
+                  mount_mode='read-only',runtime_services=False,stop_after_marker=True,
+                  efi_returns=True,executed=False)
     (folder/'verified.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report))
 

@@ -98,8 +98,9 @@ def launch(folder, disk):
                     match = re.search(r'\bCR0=([a-fA-F0-9]+)',registers)
                     if halted_rip(registers) is not None:
                         require(match and not (int(match[1],16)&0x80000000))
-                        require('CS =0050' in registers and len(lines)==4)
-                        require(lines[1:3]==['OVMF rejected the stale map key',
+                        require('CS =0050' in registers and len(lines)==5)
+                        require(lines[1:4]==['ACPI-only EFI table prepared before exit',
+                                             'OVMF rejected the stale map key',
                                              'OVMF accepted the refreshed map key'])
                         (folder/'registers.txt').write_text(registers)
                         return lines, verify_legacy_nmi(vm,folder,registers)

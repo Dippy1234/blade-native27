@@ -5,19 +5,21 @@ enum Result { CANCEL, EXITED, STOP, TREE_FAILED, RAM_FAILED, VERIFIED, COPY_FAIL
 
 #ifndef BLADE_RETURN_ONLY
 static enum Result leave_firmware(Services *s,void *image,boot_args *args,
-                                  U first,U limit,U transition,U stack){
+                                  U first,U limit,U transition,U stack,D extra_map_page){
     U (*get_map)(U*,B*,U*,U*,D*)=s->slot[4];
     U (*finish)(void*,U)=s->slot[26];
-    B *buffer=(B*)(args+1);
+    if(extra_map_page>1)return CANCEL;
+    U map_offset=sizeof(*args)+4096ULL*extra_map_page;
+    B *buffer=(B*)args+map_offset;
     if(!get_map||!finish||stack<first||stack-first<8192||limit>0x100000000ULL||
-       stack>=limit||limit-stack<sizeof(*args)+BLADE_MAP_CAPACITY)return CANCEL;
+       stack>=limit||limit-stack<map_offset+BLADE_MAP_CAPACITY)return CANCEL;
     for(int attempt=0;attempt<2;attempt++){
         U size=BLADE_MAP_CAPACITY,key=0,stride=0;
         D version=0;
         if(get_map(&size,buffer,&key,&stride,&version)||
            !loader_range_owned(buffer,size,stride,version,BLADE_MAP_CAPACITY,first,limit))
             return attempt?STOP:CANCEL;
-        args->MemoryMap=stack+sizeof(*args);
+        args->MemoryMap=stack+map_offset;
         args->MemoryMapSize=size;
         args->MemoryMapDescriptorSize=stride;
         args->MemoryMapDescriptorVersion=version;

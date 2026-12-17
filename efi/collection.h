@@ -60,6 +60,9 @@ static const W *stage_collection(Services *s,File *f,U target){
  if(!matches_build(buf,n))msg=L"Digest mismatch";
  else msg=fixed?rehearse(s,buf):L"SHA-256 matched, fixed range unavailable";
 done:
+#ifdef BLADE_COLLECTION_ENTRY
+ if(fixed&&collection_pending==buf)return msg;
+#endif
  if(fixed){
    if(free_pages(address,count))return L"Page release failed";
  }else if(release(buf))return L"Pool release failed";

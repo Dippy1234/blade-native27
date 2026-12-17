@@ -5,7 +5,7 @@
 legacy_checkpoint:
     cmpw $2, 2(%eax)
     jne .Lbad
-    leal 4096(%eax), %edx
+    leal 8192(%eax), %edx
     cmpl %edx, 1032(%eax)
     jne .Lbad
     cmpl $0, 1036(%eax)
@@ -13,6 +13,19 @@ legacy_checkpoint:
     cmpl $40, 1040(%eax)
     jb .Lbad
     cmpl $1, 1044(%eax)
+    jne .Lbad
+    leal 7168(%eax), %edx
+    cmpl %edx, 1104(%eax)
+    jne .Lbad
+    cmpl $0x20494249, (%edx)
+    jne .Lbad
+    cmpl $0, 88(%edx)
+    jne .Lbad
+    cmpl $0, 92(%edx)
+    jne .Lbad
+    cmpl $1, 104(%edx)
+    jne .Lbad
+    cmpl $0x8868e871, 120(%edx)
     jne .Lbad
     movl %cr0, %edx
     testl $0x80000000, %edx
