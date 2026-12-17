@@ -17,6 +17,8 @@ PROJECT=Path(__file__).resolve().parents[1]
 SYSTEM=PROJECT/'build/system-26B131-group-enmkzpgz/disk.img'
 STAGE=PROJECT/'build/micron-stage'
 CHUNK=4<<20
+STEP=256<<20   # progress and cache-drop interval
+LOG=PROJECT/'private/micron-install.log'
 ROOT_BYTES=ROOT_SECTORS*512
 
 def require(ok,reason):
@@ -55,15 +57,18 @@ def state():
             not any(p2['mountpoints'] or []),'Partition 2 is not the planned APFS partition. No changes made.')
     return device,p1,p2
 
-def source_hash():
+def source_hash(progress=lambda n:None):
     h=hashlib.sha256()
     with SYSTEM.open('rb') as f:
         f.seek(IMAGE_ROOT_START*512)
-        left=ROOT_BYTES
-        while left:
-            data=f.read(min(CHUNK,left))
+        done=0
+        while done<ROOT_BYTES:
+            data=f.read(min(CHUNK,ROOT_BYTES-done))
             require(data,'Short system image.')
-            h.update(data);left-=len(data)
+            h.update(data);done+=len(data)
+            if done%STEP<CHUNK:
+                os.posix_fadvise(f.fileno(),0,0,os.POSIX_FADV_DONTNEED)
+                progress(done)
     return h.hexdigest()
 
 def expected_hash():
@@ -122,7 +127,7 @@ def write_root(fd,progress):
                 require(n>0,'Write failed.')
                 view=view[n:]
             done+=len(data)
-            if done%(1<<30)<CHUNK:progress(done)
+            if done%STEP<CHUNK:progress(done)
     os.fsync(fd)
     os.posix_fadvise(fd,0,0,os.POSIX_FADV_DONTNEED)
     return h.hexdigest()
@@ -136,7 +141,7 @@ def read_root(fd,progress):
         require(n>0 and n%512==0,'Read failed.')
         h.update(memoryview(buf)[:n])
         done+=n
-        if done%(1<<30)<CHUNK:progress(done)
+        if done%STEP<CHUNK:progress(done)
     return h.hexdigest()
 
 def esp_files(link,stage,dialog):
@@ -171,6 +176,10 @@ def esp_files(link,stage,dialog):
     subprocess.check_output(['/usr/bin/udisksctl','unmount','-b',str(link)],text=True)
     return result
 
+def log(text):
+    with LOG.open('a') as f:
+        f.write(f'{datetime.now().isoformat(timespec="seconds")} {text}\n')
+
 def main():
     import gi
     gi.require_version('Gtk','3.0')
@@ -197,8 +206,26 @@ def main():
                 '\nKeep: 1 BLADEEFI 1 GiB (sectors 2048–2099199)'
                 '\nAdd: 2 APFS macOS 27.2.1 system, 99.8 GiB (sectors 2099200–211400703)'
                 '\nThe rest (about 376 GiB) stays free. The internal Arch drive is not touched.')
-        if not dialog(layout+'\n\nFirst check the source image (a few minutes, nothing is written).',True,'Check source'):return
-        require(source_hash()==expected,'The system image changed since the rehearsal. Nothing written.')
+        window=Gtk.Window(title='Blade Native 27 — macOS system partition')
+        window.set_default_size(460,-1)
+        label=Gtk.Label(label='Starting…')
+        label.set_margin_start(24);label.set_margin_end(24);label.set_margin_top(18);label.set_margin_bottom(18)
+        window.add(label)
+        def progress(text):
+            def update(n):
+                label.set_text(f'{text} {n>>30} of {ROOT_BYTES>>30} GiB.\nKeep the drive connected and this session open.')
+                while Gtk.events_pending():Gtk.main_iteration()
+            return update
+        def busy(text):
+            label.set_text(text);window.show_all()
+            while Gtk.events_pending():Gtk.main_iteration()
+        log(f'start check={check} partition2={bool(p2)}')
+        if not dialog(layout+'\n\nFirst check the source image (about 1–2 minutes, nothing is written).',True,'Check source'):return
+        busy('Checking the source image. Nothing is written.')
+        source=source_hash(progress('Checking the source image, nothing is written:'))
+        window.hide()
+        log(f'source {source}')
+        require(source==expected,'The system image changed since the rehearsal. Nothing written.')
         if check:
             return dialog('Check passed. Source image matches the rehearsal.\nPartition 2 '+
                           ('already exists as planned.' if p2 else 'would be created.')+'\nNothing was written.')
@@ -215,26 +242,21 @@ def main():
             device2,_,p2=state()
             require(device2==device and p2 is not None,'Partition 2 was not created as planned. Undo: delete it in Disks.')
         node=Path('/dev',p2['name'])
-        window=Gtk.Window(title='Blade Native 27 — copying macOS system')
-        label=Gtk.Label(label='Starting…')
-        label.set_margin_start(24);label.set_margin_end(24);label.set_margin_top(18);label.set_margin_bottom(18)
-        window.add(label);window.show_all()
-        def progress(text):
-            def update(n):
-                label.set_text(f'{text} {n>>30} of {ROOT_BYTES>>30} GiB. Keep the drive connected.')
-                while Gtk.events_pending():Gtk.main_iteration()
-            return update
+        busy('Opening partition 2…')
+        log(f'partition {node}')
         fd=open_partition(conn,node,'w',os.O_EXCL|os.O_CLOEXEC)
         try:
             written=write_root(fd,progress('Copied'))
         finally:
             os.close(fd)
+        log(f'written {written}')
         require(written==expected,'Source changed while copying.')
         fd=open_partition(conn,node,'r',os.O_EXCL|os.O_CLOEXEC|os.O_DIRECT)
         try:
             readback=read_root(fd,progress('Verified from the drive'))
         finally:
             os.close(fd)
+        log(f'readback {readback}')
         require(readback==expected,'Readback differs from the source. Do not boot it; delete partition 2.')
         window.destroy()
         result=esp_files(link,stage,dialog)
@@ -247,7 +269,10 @@ def main():
         dialog('macOS system partition copied and verified from the drive.\n'+result+
                '\n\nAt your next planned F12 boot, select the Micron and photograph the whole screen. '
                'This EFI checks the system partition and collection, then returns. No kernel starts.')
+        log('done '+result.replace('\n',' '))
     except Exception as e:
-        dialog('Stopped. '+str(e))
+        import traceback
+        log('stopped '+traceback.format_exc().replace('\n',' | '))
+        dialog('Stopped. '+str(e)+'\nDetails: private/micron-install.log')
 
 if __name__=='__main__':main()
