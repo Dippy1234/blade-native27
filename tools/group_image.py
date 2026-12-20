@@ -1,5 +1,8 @@
-"""Build an offline, private EFI test image from the owner's inactive stage-one APFS partition."""
-import os,shutil,json,subprocess as sp,fcntl,tempfile
+"""Build an offline, private EFI test image from the owner's inactive stage-one or stage-two APFS partition.
+
+Stage two adds 39 libraries, the arm64e shared cache and the WindowServer shims. loginwindow needs them.
+"""
+import argparse,os,shutil,json,subprocess as sp,fcntl,tempfile
 from pathlib import Path
 from system_image import BASE,START,ESP,APFS,layout,source,system,regular,require,finish,stream
 
@@ -7,9 +10,9 @@ def stamp(f):
     s=os.fstat(f.fileno())
     return s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns
 
-def prepare_group():
+def prepare_group(stage=1):
     os.umask(0o077)
-    path=BASE/'disk/stage1.raw'
+    path=BASE/f'disk/stage{stage}.raw'
     with regular(source()) as orig:
         expected=system(orig,0,os.fstat(orig.fileno()).st_size)
     with regular(path) as src:
@@ -43,9 +46,12 @@ start={START},size={size//512},type={APFS},name=GroupProbe
             digest=stream(src,size,f,sparse=True)
             f.flush()
             require(before==stamp(src) and system(f,START*512,size)==meta)
-        report=dict(build='26B131',**ids,**meta,system_sha256=digest,installed=False,transfer=False)
+        report=dict(build='26B131',source=path.name,**ids,**meta,system_sha256=digest,installed=False,transfer=False)
         (out/'system.json').write_text(json.dumps(report,indent=2))
         print('Grouped partition copied, awaiting complete readback',flush=True)
         return out
 
-if __name__=='__main__':finish(prepare_group())
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--stage',type=int,choices=(1,2),default=1)
+    finish(prepare_group(parser.parse_args().stage))

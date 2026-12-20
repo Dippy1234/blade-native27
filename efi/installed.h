@@ -35,3 +35,15 @@ static U installed(Services *s){
  }
  return 0;
 }
+// The computer's own UUID (SMBIOS Type 1, offset 8). Blank identifiers are refused, never replaced.
+static inline int system_id(Services *s,B out[16]){
+ Guid id={0x03583ff6,0xcb36,0x4940,{0x94,0x7e,0xb9,0xb3,0x9f,0x4a,0xfa,0xf7}};
+ U (*locate)(Guid*,void*,void**)=s->slot[37];
+ Smbios *bios=0;
+ if(locate(&id,0,(void**)&bios)||!bios||!bios->next)return 0;
+ W handle=0xfffe;
+ B type=1,*r=0,any=0,all=255;
+ if(bios->next(bios,&handle,&type,&r,0)||!r||r[0]!=1||r[1]<24)return 0;
+ for(D i=0;i<16;i++){out[i]=r[8+i];any|=out[i];all&=out[i];}
+ return any&&all!=255;
+}

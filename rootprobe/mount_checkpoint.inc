@@ -1,5 +1,8 @@
 // Inserted after the confirmed APFS mount and root vnode setup.
-static __attribute__((noreturn)) void blade_check_mounted_system(mount_t mounted)
+#ifndef BLADE_LAUNCHD
+__attribute__((noreturn))
+#endif
+static void blade_check_mounted_system(mount_t mounted)
 {
     static char bytes[sizeof(blade_expected_version) + 1];
     vnode_t version_file = NULLVP;
@@ -28,5 +31,10 @@ static __attribute__((noreturn)) void blade_check_mounted_system(mount_t mounted
     if (error || unread != 1 || memcmp(bytes, blade_expected_version, sizeof(blade_expected_version))) {
         panic("Blade Native 27: SystemVersion readback mismatch (%d)", error);
     }
+#ifdef BLADE_LAUNCHD
+    // VM-only kernels: go on to the first process.
+    printf("Blade Native 27: verified read-only APFS root, macOS 26B131, continuing to launchd\n");
+#else
     panic("Blade Native 27: verified read-only APFS root, macOS 26B131");
+#endif
 }

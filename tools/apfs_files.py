@@ -130,10 +130,11 @@ class Volume:
         require(0<size<=limit)
         consumed=0
         for key,val in self.records(stream,8):
+            if consumed>=size:break   # space reserved behind the end of a file that was growing
             n,physical=field(val,0)&((1<<56)-1),field(val,8)*BLOCK
-            require(field(key,8)==consumed and 0<n<=limit+BLOCK-consumed and 0<physical<=self.size-n)
+            require(field(key,8)==consumed and 0<n and 0<physical<=self.size-n)
             self.f.seek(self.start+physical)
-            require(consumed<size and consumed+n<size+BLOCK and n%BLOCK==0)
+            require(n%BLOCK==0)
             remaining=min(n,size-consumed)
             while remaining:
                 part=self.f.read(min(remaining,1<<20))
@@ -141,4 +142,4 @@ class Volume:
                 remaining-=len(part)
                 yield part
             consumed+=n
-        require(size<=consumed<size+BLOCK)
+        require(size<=consumed)

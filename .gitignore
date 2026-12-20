@@ -7,3 +7,4 @@ src/
 *.kc
 *.efi
 __pycache__/
+graphify-out/

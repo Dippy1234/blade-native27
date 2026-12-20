@@ -67,7 +67,7 @@ def verify(data,m,graph,entry):
         require(start<=pos<end)
         if not primary:
             row=bundles[key]
-            require(row["_PrelinkBundlePath"]=="/System/Library/Extensions/"+graph[key]["path"].removesuffix("/Contents/Info.plist"))
+            require(row["_PrelinkBundlePath"]=="/System/Library/Extensions/"+graph[key]["path"].removesuffix("/Info.plist").removesuffix("/Contents"))
             start=pos
             require(row['_PrelinkExecutableLoadAddr']==BASE+pos and row['CFBundleVersion']==graph[key]['version'])
             limit=start+row['_PrelinkExecutableSize']

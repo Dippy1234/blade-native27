@@ -84,6 +84,9 @@ static const W *preflight(Services *s,void *image){
  if(!root->open(root,&file,L"\\EFI\\BLADE27\\BootKC.kc",1,0)&&file){
    message=fileset(file)?L"Intel fileset headers found; trust unchecked":L"Rejected collection headers";
 #endif
+#if defined(BLADE_COLLECTION_ENTRY)&&defined(BLADE_WRITABLE_ROOT)
+   read_account(root);
+#endif
    if(file->close(file)){
 #ifdef BLADE_COLLECTION_ENTRY
      discard_pending(s);

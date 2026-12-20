@@ -53,7 +53,7 @@ def check(path,binary=Path('build/EFI/BOOT/BOOTX64.EFI'),payload=None,probes=Non
                 require(blob==probe.read_bytes())
                 print('EFI/PROBES/'+probe.name,hashlib.sha256(blob).hexdigest())
         if payload:
-            blob=extract(b'BLADE27    ',b'FLAT    BIN',64<<20)
+            blob=extract(b'BLADE27    ',b'FLAT    BIN',256<<20)     # the loader's own limit (efi/availability.h)
             require(blob==payload.read_bytes())
             print('EFI/BLADE27/FLAT.BIN',hashlib.sha256(blob).hexdigest())
         data=extract(b'BOOT       ',b'BOOTX64 EFI',fallback_limit)

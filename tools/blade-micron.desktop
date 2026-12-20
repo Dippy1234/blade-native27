@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Install Blade macOS System Partition
-Comment=Add the 26B131 APFS system partition to the Micron, verify it from the drive and install the partition check EFI
+Name=Install Blade macOS Desktop Test
+Comment=Put macOS 27.2.1 and the desktop test kernel on the Micron and verify both
 Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/micron_install.py
 Icon=drive-removable-media
 Terminal=false

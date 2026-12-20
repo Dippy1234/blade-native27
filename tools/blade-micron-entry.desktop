@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Blade Kernel Update
+Comment=Put the newest loader and kernel on the Micron; macOS on it stays as it is
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/install_survey.py --micron-entry
+Icon=drive-removable-media
+Terminal=false
+Categories=System;

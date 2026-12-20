@@ -1,0 +1,39 @@
+#!/usr/bin/python3 -I
+"""The part of pkg-config that meson uses, for Arch's own .pc files (pkgconf is not installed)."""
+import re,shlex,sys
+from pathlib import Path
+DIRS=[Path('/usr/lib/pkgconfig'),Path('/usr/share/pkgconfig')]
+def load(name):
+    for d in DIRS:
+        p=d/(name+'.pc')
+        if p.exists():break
+    else:sys.exit(f"Package {name} was not found")
+    var={'pcfiledir':str(p.parent)};field={}
+    expand=lambda s:re.sub(r'\$\{([^}]+)\}',lambda m:var.get(m[1],''),s)
+    for line in p.read_text().replace('\\\n',' ').split('\n'):
+        line=line.split('#')[0].strip()
+        if m:=re.match(r'([\w.]+)\s*=\s*(.*)',line):var[m[1]]=expand(m[2]).strip('"')
+        elif m:=re.match(r'([\w.]+)\s*:\s*(.*)',line):field[m[1].lower()]=expand(m[2])
+    return var,field
+def names(text):
+    return re.findall(r'([A-Za-z][\w+.-]*)(?:\s*(?:[<>]=?|!?=)\s*[\w.:+-]+)?',text or '')
+def walk(name,private,seen):
+    if name in seen:return
+    seen[name]=load(name)
+    for k in ('requires',*(('requires.private',) if private else ())):
+        for n in names(seen[name][1].get(k)):walk(n,private,seen)
+a=sys.argv[1:];flags=[x for x in a if x.startswith('-')];pk=[x for x in a if not x.startswith('-')]
+pk=[n for x in pk for n in names(x)]
+if '--version' in flags:print('2.5.1');sys.exit()
+static='--static' in flags
+for n in pk:load(n)
+if '--modversion' in flags:print('\n'.join(load(n)[1].get('version','') for n in pk));sys.exit()
+for f in flags:
+    if f.startswith('--variable='):print('\n'.join(load(n)[0].get(f[11:],'') for n in pk));sys.exit()
+if '--print-variables' in flags:print('\n'.join(load(pk[0])[0]));sys.exit()
+out=[]
+if '--cflags' in flags:
+    s={};[walk(n,True,s) for n in pk];out+=[x for _,f in s.values() for x in shlex.split(f.get('cflags','')) if x!='-I/usr/include']
+if '--libs' in flags:
+    s={};[walk(n,static,s) for n in pk];out+=[x for _,f in s.values() for x in shlex.split(f.get('libs','')+(' '+f.get('libs.private','') if static else '')) if x!='-L/usr/lib']
+print(' '.join(dict.fromkeys(out)))

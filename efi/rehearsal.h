@@ -38,11 +38,18 @@ static const W *rehearse(Services *s,B *base){
  Rng *rng=0;
  B *args=base+BLADE_SIZE+8192,*tree=args+4096,*map=tree+4096;
  B seed[64];
+#ifdef BLADE_ACPI_SNAPSHOT
+ B uuid[16];
+#endif
  const W *status=L"Staged, RNG unavailable";
  if(locate(&id,0,(void**)&rng)||!rng||!rng->get||rng->get(rng,0,64,seed))goto done;
  D any=0;
  for(D j=0;j<64;j++)any|=seed[j];
- Tree t={tree,0,4096};
+ Tree t={tree,0,4096,0,0};
+#ifdef BLADE_ACPI_SNAPSHOT
+ t.rsdp=platform_rsdp; // checked again by make_acpi_snapshot below
+ if(system_id(s,uuid))t.id=uuid;
+#endif
 #ifdef BLADE_SYSTEM
  const BladeIdentity root={ROOT_VOLUME,ROOT_PARTITION};
  if(!any||!make_tree(&t,seed,64,&root,hz))goto done;

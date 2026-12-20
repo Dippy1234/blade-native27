@@ -44,7 +44,7 @@ def build_entry(paired=Path('build/root-mount-5vq5t5su')):
     raw=(out/'transition.obj').read_bytes()
     size,offset,_=struct.unpack_from('<III',raw,36)
     require(data.count(raw[offset:offset+size])==1)
-    require('Arch NVMe 2:0.0'.encode('utf-16le') in data and 'Type HALT'.encode('utf-16le') in data)
+    require('Arch NVMe 2:0.0'.encode('utf-16le') in data and 'macOS starts in 3 seconds. Any key cancels.'.encode('utf-16le') in data)
     return efi
 
 def policy():

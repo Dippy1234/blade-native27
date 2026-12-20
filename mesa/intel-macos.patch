@@ -1,0 +1,245 @@
+diff --git a/meson.build b/meson.build
+index 59d30c8..296e351 100644
+--- a/meson.build
++++ b/meson.build
+@@ -811,6 +811,13 @@ if system_has_kms_drm
+       'amdgpu' : _libdrm_checks['amdgpu']['enabled'].to_string('enabled', 'disabled'),
+     },
+   )
++elif host_machine.system() == 'darwin' and with_intel_vk
++  # the Blade: src/blade stands in for libdrm, over our own kernel's BladeGPU service
++  dep_libdrm = declare_dependency(
++    include_directories : include_directories('src/blade'),
++    compile_args : ['-include', meson.current_source_dir() / 'src/blade/bladedrm_compat.h'],
++    link_args : ['-framework', 'IOKit', '-framework', 'CoreFoundation'],
++  )
+ else
+   # We should prevent libdrm from being available when the target doesn't have it to avoid transitive
+   # dependencies (such as vk-runtime) linking to it
+diff --git a/src/intel/vulkan/anv_allocator.c b/src/intel/vulkan/anv_allocator.c
+index 22186c4..5171f72 100644
+--- a/src/intel/vulkan/anv_allocator.c
++++ b/src/intel/vulkan/anv_allocator.c
+@@ -113,6 +113,15 @@ struct anv_state_table_cleanup {
+    size_t size;
+ };
+ 
++/* macOS has no memfd, and a file in /tmp is refused to WindowServer (real user root, files of another user) and to every
++ * sandboxed program. There, the largest size is reserved once as plain memory, and growing only moves the limit.
++ */
++#if defined(__APPLE__) || defined(BLADE_TEST_STATE_TABLE)
++#define ANV_STATE_TABLE_RESERVED 1
++#else
++#define ANV_STATE_TABLE_RESERVED 0
++#endif
++
+ #define ANV_STATE_TABLE_CLEANUP_INIT ((struct anv_state_table_cleanup){0})
+ #define ANV_STATE_ENTRY_SIZE (sizeof(struct anv_free_entry))
+ 
+@@ -132,8 +141,10 @@ anv_state_table_init(struct anv_state_table *table,
+     * with pages until we either map and fault on one of them or we use
+     * userptr and send a chunk of it off to the GPU.
+     */
+-   table->fd = os_create_anonymous_file(BLOCK_POOL_MEMFD_SIZE, "state table");
+-   if (table->fd == -1)
++   table->map = NULL;
++   table->fd = ANV_STATE_TABLE_RESERVED ? -1 :
++      os_create_anonymous_file(BLOCK_POOL_MEMFD_SIZE, "state table");
++   if (table->fd == -1 && !ANV_STATE_TABLE_RESERVED)
+       return vk_error(device, VK_ERROR_INITIALIZATION_FAILED);
+ 
+    if (!u_vector_init(&table->cleanups, 8,
+@@ -156,7 +167,8 @@ anv_state_table_init(struct anv_state_table *table,
+  fail_cleanups:
+    u_vector_finish(&table->cleanups);
+  fail_fd:
+-   close(table->fd);
++   if (table->fd != -1)
++      close(table->fd);
+ 
+    return result;
+ }
+@@ -174,6 +186,11 @@ anv_state_table_expand_range(struct anv_state_table *table, uint32_t size)
+    if (size > BLOCK_POOL_MEMFD_SIZE)
+       return vk_error(table->device, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
++   if (ANV_STATE_TABLE_RESERVED && table->map) {
++      table->size = size;
++      return VK_SUCCESS;
++   }
++
+    cleanup = u_vector_add(&table->cleanups);
+    if (!cleanup)
+       return vk_error(table->device, VK_ERROR_OUT_OF_HOST_MEMORY);
+@@ -186,15 +203,17 @@ anv_state_table_expand_range(struct anv_state_table *table, uint32_t size)
+     * current map.  MAP_POPULATE seems like the right thing to do, but we
+     * should try to get some numbers.
+     */
+-   map = mmap(NULL, size, PROT_READ | PROT_WRITE,
+-              MAP_SHARED | MAP_POPULATE, table->fd, 0);
++   const size_t map_size = ANV_STATE_TABLE_RESERVED ? BLOCK_POOL_MEMFD_SIZE : size;
++   map = mmap(NULL, map_size, PROT_READ | PROT_WRITE,
++              ANV_STATE_TABLE_RESERVED ? MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE :
++                                         MAP_SHARED | MAP_POPULATE, table->fd, 0);
+    if (map == MAP_FAILED) {
+       return vk_errorf(table->device, VK_ERROR_OUT_OF_HOST_MEMORY,
+                        "mmap failed: %m");
+    }
+ 
+    cleanup->map = map;
+-   cleanup->size = size;
++   cleanup->size = map_size;
+ 
+    table->map = map;
+    table->size = size;
+@@ -249,7 +268,8 @@ anv_state_table_finish(struct anv_state_table *table)
+ 
+    u_vector_finish(&table->cleanups);
+ 
+-   close(table->fd);
++   if (table->fd != -1)
++      close(table->fd);
+ }
+ 
+ VkResult
+diff --git a/src/intel/vulkan/meson.build b/src/intel/vulkan/meson.build
+index 21725fd..ef18a13 100644
+--- a/src/intel/vulkan/meson.build
++++ b/src/intel/vulkan/meson.build
+@@ -268,6 +268,10 @@ anv_deps = [
+   idep_metrics_library_intel,
+ ]
+ 
++if host_machine.system() == 'darwin'
++  libanv_files += files('../../blade/bladedrm.c')
++endif
++
+ if with_platform_x11
+   anv_deps += dep_xcb_dri3
+ endif
+@@ -305,6 +309,16 @@ libanv_common = static_library(
+   dependencies : anv_deps
+ )
+ 
++anv_link_args = []
++anv_link_depends = []
++if host_machine.system() == 'darwin'
++  # Entry points the driver lacks are empty on ELF. Only for this library: as a global argument it would make every
++  # "does this function exist" check succeed. build-intel.sh writes nulls.o and refuses any other missing name.
++  anv_nulls = meson.project_source_root() / '..' / 'nulls.o'
++  anv_link_args = ['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip', anv_nulls]
++  anv_link_depends = [anv_nulls]
++endif
++
+ libvulkan_intel = shared_library(
+   'vulkan_intel',
+   [files('anv_gem.c'), anv_entrypoints[0], bvh_spv],
+@@ -325,8 +339,8 @@ libvulkan_intel = shared_library(
+   ],
+   c_args : anv_flags,
+   gnu_symbol_visibility : 'hidden',
+-  link_args : [vulkan_icd_link_args, ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections],
+-  link_depends : vulkan_icd_link_depends,
++  link_args : [vulkan_icd_link_args, ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, anv_link_args],
++  link_depends : [vulkan_icd_link_depends, anv_link_depends],
+   install : true,
+ )
+ 
+diff --git a/src/util/futex.c b/src/util/futex.c
+index df3e949..ad8dd8c 100644
+--- a/src/util/futex.c
++++ b/src/util/futex.c
+@@ -114,6 +114,36 @@ int futex_wait(uint32_t *addr, int32_t value, const struct timespec *timeout)
+    return futex(addr, FUTEX_WAIT, value, &tsrel, NULL);
+ }
+ 
++#elif defined(__APPLE__)
++
++#include <errno.h>
++#include <time.h>
++#include <os/os_sync_wait_on_address.h>
++
++int futex_wake(uint32_t *addr, int32_t count)
++{
++   int ret = count == 1 ? os_sync_wake_by_address_any(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE)
++                        : os_sync_wake_by_address_all(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
++   return ret < 0 && errno != ENOENT ? -1 : 0;
++}
++
++int futex_wait(uint32_t *addr, int32_t value, const struct timespec *timeout)
++{
++   if (timeout == NULL)
++      return os_sync_wait_on_address(addr, (uint32_t)value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE) < 0 ? -1 : 0;
++
++   /* Absolute on CLOCK_MONOTONIC, as on Linux; a zero wait is refused by the system call. */
++   struct timespec now;
++   clock_gettime(CLOCK_MONOTONIC, &now);
++   int64_t left = (timeout->tv_sec - now.tv_sec) * 1000000000ll + timeout->tv_nsec - now.tv_nsec;
++   if (left <= 0) {
++      errno = ETIMEDOUT;
++      return -1;
++   }
++   return os_sync_wait_on_address_with_timeout(addr, (uint32_t)value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE,
++                                               OS_CLOCK_MACH_ABSOLUTE_TIME, (uint64_t)left) < 0 ? -1 : 0;
++}
++
+ #elif defined(_WIN32) && !defined(WINDOWS_NO_FUTEX)
+ 
+ #include <windows.h>
+diff --git a/src/util/futex.h b/src/util/futex.h
+index b7ce088..eb8536a 100644
+--- a/src/util/futex.h
++++ b/src/util/futex.h
+@@ -33,6 +33,8 @@
+ #define UTIL_FUTEX_SUPPORTED 1
+ #elif defined(__OpenBSD__)
+ #define UTIL_FUTEX_SUPPORTED 1
++#elif defined(__APPLE__)
++#define UTIL_FUTEX_SUPPORTED 1
+ #elif defined(_WIN32) && !defined(WINDOWS_NO_FUTEX)
+ #define UTIL_FUTEX_SUPPORTED 1
+ #else
+diff --git a/src/vulkan/runtime/vk_image.c b/src/vulkan/runtime/vk_image.c
+index 474cd41..e5e778e 100644
+--- a/src/vulkan/runtime/vk_image.c
++++ b/src/vulkan/runtime/vk_image.c
+@@ -23,7 +23,7 @@
+ 
+ #include "vk_image.h"
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE
+ #include <drm-uapi/drm_fourcc.h>
+ #endif
+ 
+@@ -111,7 +111,7 @@ vk_image_init(struct vk_device *device,
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+    image->wsi_legacy_scanout = wsi_info && wsi_info->scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE
+    image->drm_format_mod = ((1ULL << 56) - 1) /* DRM_FORMAT_MOD_INVALID */;
+ #endif
+ 
+@@ -196,7 +196,7 @@ vk_image_destroy(struct vk_device *device,
+    vk_object_free(device, alloc, image);
+ }
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_common_GetImageDrmFormatModifierPropertiesEXT(UNUSED VkDevice device,
+                                                  VkImage _image,
+diff --git a/src/vulkan/runtime/vk_image.h b/src/vulkan/runtime/vk_image.h
+index 4518281..84c8a5e 100644
+--- a/src/vulkan/runtime/vk_image.h
++++ b/src/vulkan/runtime/vk_image.h
+@@ -80,7 +80,7 @@ struct vk_image {
+    /* wsi_image_create_info::scanout */
+    bool wsi_legacy_scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE
+    /* VK_EXT_drm_format_modifier
+     *
+     * Initialized by vk_image_create/init() to DRM_FORMAT_MOD_INVALID.  It's

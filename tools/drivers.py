@@ -3,19 +3,37 @@ from pathlib import Path
 import json,plistlib
 from inspect_macho import inspect
 
+# AppleRTC is left out: it writes CMOS, and the Blade hides its ACPI device. See rootprobe/blade_clock.inc.
 # Matched by IOKit service personalities, not necessarily linked by OSBundleLibraries.
-BOOT_PROVIDERS=('AppleACPIPlatform','AppleAPIC','AppleRTC','AppleHPET','AppleUSBXHCIPCI',
+BOOT_PROVIDERS=('AppleACPIPlatform','AppleAPIC','AppleHPET','AppleUSBXHCIPCI',
                 'AppleUSBHostCompositeDevice','IOUSBMassStorageDriver','IOSCSIArchitectureModelFamily',
                 'IOSCSIBlockCommandsDevice','IOStorageFamily','apfs','AppleFileSystemDriver',
                 'pthread','AppleFSCompressionTypeZlib','AppleFSCompressionTypeDataless',
                 'AppleSMBIOS','Sandbox','Quarantine','AppleSystemPolicy','AppleUSBHostPlatformProperties',
                 'IOHIDFamily','IOUSBHostHIDDevice')
-def scan(root,hao=False):
+# What macOS's own services and WindowServer look for once launchd runs. Not needed to mount the root.
+DESKTOP_PROVIDERS=('AppleKeyStore','AppleCredentialManager','AppleSEPManager','EndpointSecurity','IOSurface',
+                   'IOGraphicsFamily','IOAcceleratorFamily2','AppleGPUWrangler','AppleGraphicsDeviceControl',
+                   'IONetworkingFamily','IOSkywalkFamily','IOAudioFamily','HFS','HFSEncodings','lifs','ALF',
+                   # The last three are Apple's trackpad driver, the rules and the click motor's driver; VoodooInput
+                   # poses as Apple's model 641, motor included.
+                   'AppleInputDeviceSupport','AppleMultitouchDriver','AppleTopCaseHIDEventDriver','AppleTopCaseDriverV2','AppleActuatorDriver',
+                   'IOSerialFamily',
+                   # The second one drives mice and the keyboard's extra interfaces; the first only boot keyboards.
+                   'IOHIDEventDriver','IOUSBHostHIDDeviceSafeBoot','IOHIDEventDriverSafeBoot','IOHIDSystem','IOHIDUserClient','IOBluetoothFamily',
+                   # For the BE200 card (wireless_kexts.py).
+                   'IO80211Family','corecapture')
+def scan(root,hao=False,extra=()):
     index={}
     for path in root.rglob('*.kext/Contents/Info.plist'):
         if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve()):continue
         try:info=plistlib.loads(path.read_bytes())
         except (ValueError,plistlib.InvalidFileException):continue
+        if 'CFBundleIdentifier' in info:index.setdefault(info['CFBundleIdentifier'],[]).append((path,info))
+    # A few kexts, IOGraphicsFamily among them, keep Info.plist and the program directly in the bundle.
+    flat=[p for p in root.rglob('*.kext/Info.plist') if not p.is_symlink() and p.resolve().is_relative_to(root.resolve())]
+    for path in flat if extra else ():
+        info=plistlib.loads(path.read_bytes())
         if 'CFBundleIdentifier' in info:index.setdefault(info['CFBundleIdentifier'],[]).append((path,info))
     graph={}
     def visit(key):
@@ -34,7 +52,7 @@ def scan(root,hao=False):
         entry['state']='plist only'
         if exe:
             entry['state']='executable absent'
-            binary=path.parent/'MacOS'/exe
+            binary=path.parent/'MacOS'/exe if path.parent.name=='Contents' else path.parent/exe
             if binary.is_file() and not binary.is_symlink() and binary.resolve().is_relative_to(root.resolve()):
                 data=inspect(str(binary))
                 entry['sha256']=data['sha256']
@@ -42,8 +60,8 @@ def scan(root,hao=False):
         if key.endswith('.AppleUSBXHCIPCI'):
             entry['pci_class']=info.get('IOKitPersonalities',{}).get('AppleUSBXHCIPCI',{}).get('IOPCIClassMatch')
         for dep in deps:visit(dep)
-    for name in (['HaoExec'] if hao else BOOT_PROVIDERS):
-        hits=[k for k,v in index.items() if any(p.parents[1].name==name+'.kext' for p,i in v)]
+    for name in (['HaoExec'] if hao else (*BOOT_PROVIDERS,*extra)):
+        hits=[k for k,v in index.items() if any((p.parents[1] if p.parent.name=='Contents' else p.parent).name==name+'.kext' for p,i in v)]
         for key in hits:visit(key)
         if not hits:graph[name]=dict(state='missing')
     return graph

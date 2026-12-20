@@ -82,3 +82,9 @@ Pinned osfmk/i386/mp_desc.c provides fix_desc64, cpu_data_alloc, cpu_desc_init, 
 
 ### Clock diagnostic
 Apple osfmk/i386/tsc.c contains EFI_get_frequency and tsc_init. osfmk/i386/rtclock.c initializes the nanotime scale. The host test exercises the pinned TSC code with modeled CPU inputs and the SecureDT parser. The ELF host harness never runs kernel clock code that requires privileged access.
+
+## Darwin 27 user space
+Adapted from the owner's hosted trees, which are read only and were not changed:
+- patches/0004-cs-16k-hash-cache.patch, rootprobe/darwin27/{darwin27.c,spawn_attributes.inc,threads.c}, rootprobe/display.inc: xnulinux `x86/` (xnu patches 0018, 0028 and 16 KiB signatures; kexts XnuDarwin27 and XnuPlatform).
+- rootprobe/darwin27/sandbox_*.h: hao (github.com/lythka/hao), MIT, licence in rootprobe/darwin27/MIT.txt.
+- build/system-26B131-group-5moi1w0g: copied from ~/macos27/disk/stage2.raw by `tools/group_image.py --stage 2`.

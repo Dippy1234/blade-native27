@@ -35,6 +35,15 @@ static U next(Smbios *bios,W *handle,B *type,B **rec,void **producer){
  if(*handle==0xfffe){*rec=dimm;*handle=1;return 0;}
  *handle=0xfffe;return 0x800000000000000eULL;
 }
+static B computer[27]={1,27,0,1,[8]=9};
+static U next_computer(Smbios *bios,W *handle,B *type,B **rec,void **producer){
+ assert(bios&&*type==1&&*handle==0xfffe&&!producer);
+ *rec=computer;*handle=256;return 0;
+}
+static U locate_computer(Guid *id,void *reg,void **out){
+ static Smbios bios={.next=next_computer};
+ assert(id->a==0x03583ff6&&!reg);*out=&bios;return 0;
+}
 static U locate(Guid *id,void *reg,void **out){
  static Smbios bios={.next=next};
  if(id->a==0x03583ff6){*out=&bios;return 0;}
@@ -69,6 +78,17 @@ int main(int argc,char **argv){
  dimm[13]=127;dimm[29]=128;assert(installed(&services)==32ULL<<30);
  dimm[1]=31;assert(!installed(&services));dimm[1]=32;
  dimm[2]=2;assert(!installed(&services));dimm[2]=1;
+ Services owner={.slot={[37]=locate_computer}};
+ B uuid[16];
+ assert(system_id(&owner,uuid)&&uuid[0]==9&&!uuid[15]);
+ computer[8]=0;assert(!system_id(&owner,uuid)); // blank
+ memset(computer+8,255,16);assert(!system_id(&owner,uuid));
+ computer[8]=9;computer[1]=23;assert(!system_id(&owner,uuid)); // SMBIOS 2.0 has no UUID
+ B blob[4096];
+ Tree plain={blob,0,sizeof(blob)},named={blob,0,sizeof(blob),0,uuid};
+ B random[64]={1};
+ assert(diagnostic_tree(&plain,random,38400000)&&diagnostic_tree(&named,random,38400000));
+ assert(named.n==plain.n+32+4+16);
  FILE *f=fopen(argv[1],"rb");
  assert(f&&fread(buf,1,sizeof(buf),f)==sizeof(buf)&&fgetc(f)==EOF);
  fclose(f);

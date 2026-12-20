@@ -1,0 +1,68 @@
+// The firmware's screen as a display for macOS: Apple's IOBootFramebuffer (IOGraphicsFamily) draws on it at its one
+// size, with no acceleration. With `metal`, metal/kext's framebuffer takes it instead, tied to the Metal service.
+static void blade_publish_display(bool metal)
+{
+    IOPlatformExpert *platform = IOService::getPlatform();
+    PE_Video video = {};
+    if (!platform || platform->getConsoleInfo(&video) != kIOReturnSuccess || !video.v_baseAddr ||
+        !video.v_rowBytes || !video.v_height) {
+        IOLog("Blade Native 27: no screen from the loader\n");
+        return;
+    }
+    static const char *const watched[] = {"IOFramebuffer", "IODisplay", "IOHIDEventDriver"};
+    for (const char *name : watched) {
+        IOService::addMatchingNotification(gIOFirstPublishNotification, IOService::serviceMatching(name),
+            [](void *, void *, IOService *service, IONotifier *) -> bool {
+            IOLog("Blade Native 27: %s is up\n", service->getMetaClass()->getClassName());
+            return true;
+        }, nullptr, nullptr, 0);
+    }
+    OSDictionary *driver = OSDictionary::withCapacity(6);
+    OSArray *drivers = OSArray::withCapacity(1);
+    IOPlatformDevice *nub = new IOPlatformDevice;
+    if (!driver || !drivers || !nub || !nub->init()) panic("Blade Native 27: no memory for the display");
+    static const char *const keys[][2] = {
+        {"CFBundleIdentifier", "com.apple.iokit.IOGraphicsFamily"}, {"IOClass", "IOBootFramebuffer"},
+        {"IOProviderClass", "IOPlatformDevice"}, {"IONameMatch", "blade-display"},
+        {"IOMatchCategory", "IOFramebuffer"},
+    };
+    for (auto &key : keys) {
+        OSString *value = OSString::withCString(key[1]);
+        if (!value || !driver->setObject(key[0], value)) panic("Blade Native 27: display personality");
+        value->release();
+    }
+    nub->setName(metal ? "blade-panel" : "blade-display");
+    nub->setProperty("AAPL,boot-display", kOSBooleanTrue);
+#ifndef BLADE_VM_DISK
+    blade_pointer_calls pointer;
+    if (metal && blade_pointer_start(&pointer)) nub->setProperty("BladePointer", (void *)&pointer, sizeof(pointer));   // the driver takes it away
+#endif
+    IODeviceMemory *memory = IODeviceMemory::withRange(video.v_baseAddr & ~3ULL,
+        (IOByteCount)video.v_rowBytes * video.v_height);
+    OSArray *ranges = memory ? OSArray::withObjects((const OSObject **)&memory, 1) : nullptr;
+    if (!ranges) panic("Blade Native 27: display memory");
+    nub->setDeviceMemory(ranges);
+    ranges->release();
+    memory->release();
+    if (!metal && (!drivers->setObject(driver) || !gIOCatalogue->addDrivers(drivers, true))) {
+        IOLog("Blade Native 27: display personality refused\n");
+    }
+    if (nub->attach(platform)) {
+        nub->registerService();
+        IOLog("Blade Native 27: screen %lux%lu, %lu bits, at %#llx\n", video.v_width, video.v_height, video.v_depth,
+            (unsigned long long)video.v_baseAddr);
+    }
+    nub->release();
+    drivers->release();
+    driver->release();
+}
+
+#ifndef BLADE_VM_DISK
+// When the Data volume is there and before WindowServer starts (darwin27/boot_log.inc).
+extern "C" void blade_screen_publish(bool metal);
+extern "C" void blade_screen_publish(bool metal)
+{
+    blade_publish_display(metal);
+    blade_say("blade-screen: %s\n", metal ? "drawn by the GPU" : "drawn in software");
+}
+#endif

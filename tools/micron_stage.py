@@ -11,8 +11,8 @@ from system_image import compile_bound_efi
 from image import make_esp
 import pe
 
-PAIRED=Path('build/root-mount-5vq5t5su')
-SYSTEM=Path('build/system-26B131-group-enmkzpgz/disk.img')
+PAIRED=Path('build/root-mount-izkusv8e')
+SYSTEM=Path('build/system-26B131-group-5moi1w0g/disk.img')
 OUT=Path('build/micron-stage')
 DISK_SECTORS=1000215216
 ESP_START,ESP_SECTORS=2048,2097152
@@ -33,30 +33,55 @@ def micron_binding(paired=PAIRED):
     require(n==1)
     text=text.replace(f'#define ROOT_START {IMAGE_ROOT_START}ULL',
                       f'#define ROOT_START {ROOT_START}ULL\n#define ESP_SECTORS {ESP_SECTORS}ULL')
+    if desktop(paired):
+        # macOS writes to the container, so its blocks cannot be compared with the image's any more.
+        container=uuid.UUID(json.loads((SYSTEM.parent/'system.json').read_text())['container']).bytes
+        text,n=re.subn(r'static const unsigned long long root_blocks\[\]\[2\]=.*;\n','',text)
+        text,m=re.subn(r'static const unsigned char volume_id\[\]=.*;\n','',text)
+        require(n==m==1)
+        text+='#define BLADE_WRITABLE_ROOT 1\nstatic const unsigned char container_id[]={'+','.join(map(str,container))+'};\n'
     return text
 
+# amfi_get_out_of_my_way: macOS 27's own Intel programs here are not signed by Apple. blade-setup-done: go to the
+# login screen, the first setup needs Metal. The two limits: XNU panics when a device register takes over 125 ms.
+# dk=0: no DriverKit drivers. This Intel system has no DriverKit library, so AppleUserHIDDrivers took the keyboard and
+# crashed; without it the kernel's own IOHIDEventDriver gets its turn.
+# -vi2c-force-polling: how the owner's OpenCore ran the trackpad; it needs no GPIO controller.
+# For a diagnosis only, they cost speed: blade-watch=1 (profile of WindowServer), blade-trackpad-report=1, more names in blade-log.
+# msgbuf: the largest allowed, so that report still finds the first driver messages.
+DESKTOP_ARGS=' halt_restart_timeout=10 blade-crash=1 blade-exits=1 blade-log=WindowServer blade-skip=modelmanagerd,xprotectd,rapportd blade-bt=0 blade-watch=1 msgbuf=1048576 dk=0 -vi2c-force-polling amfi_get_out_of_my_way=1 blade-setup-done=1 phyreadmaxus=2000000 phywritemaxus=2000000'
+
+def desktop(paired):
+    return not json.loads((paired/'verified.json').read_text())['stop_after_marker']
+
 def build(paired=PAIRED):
+    identity=(paired/'root_identity.h').read_text()
+    require(paired.name.startswith('root-mount-') and 'BLADE_VM_DISK' not in identity)   # never stage a VM-only kernel
     OUT.mkdir(exist_ok=True)
     for name in ('range.h','transition.obj'):
         shutil.copyfile(paired/name,OUT/name)
     (OUT/'binding.h').write_text(micron_binding(paired))
     returning=compile_bound_efi(OUT,OUT/'binding.h',OUT/'range.h',['-DBLADE_ACPI_SNAPSHOT'])
+    # Same check with the 30-second results screen: the plain one returns before it can be read.
+    visible=compile_bound_efi(OUT,OUT/'binding.h',OUT/'range.h',['-DBLADE_ACPI_SNAPSHOT','-DBLADE_VISIBLE'],name='CHECK')
     meta=json.loads((paired/'kernel.json').read_text())
     layout=json.loads((paired/'collection/layout.json').read_text())
     entry_point=meta['rip']-layout['base']+0x100000
     entry=compile_bound_efi(OUT,OUT/'binding.h',OUT/'range.h',
-        ['-DBLADE_ACPI_SNAPSHOT','-DBLADE_COLLECTION_ENTRY',f'-DBLADE_ENTRY={entry_point}'],
-        name='APFS-ENTRY',objects=[OUT/'transition.obj'])
+        ['-DBLADE_ACPI_SNAPSHOT','-DBLADE_COLLECTION_ENTRY','-DBLADE_VISIBLE','-DBLADE_STOP_ON_PANIC',f'-DBLADE_ENTRY={entry_point}',
+         *([f'-DBLADE_EXTRA_ARGS="{DESKTOP_ARGS}"'] if desktop(paired) else [])],
+        name='APFS-ENTRY',objects=[OUT/'transition.obj'],image_base=0x10000000)
     raw=(OUT/'transition.obj').read_bytes()
     size,offset,_=struct.unpack_from('<III',raw,36)
     stub=raw[offset:offset+size]
-    for efi in (returning,entry):
+    for efi in (returning,visible,entry):
         data=efi.read_bytes()
         pe.verify(data)
         require(ROOT_UUID.encode() in data)
-    require(stub not in returning.read_bytes() and entry.read_bytes().count(stub)==1)
+    require(stub not in returning.read_bytes() and stub not in visible.read_bytes() and entry.read_bytes().count(stub)==1)
     collection=paired/'collection/zero-slide.bin'
     report=dict(returning_sha256=hashlib.sha256(returning.read_bytes()).hexdigest(),
+                check_sha256=hashlib.sha256(visible.read_bytes()).hexdigest(),
                 entry_sha256=hashlib.sha256(entry.read_bytes()).hexdigest(),
                 collection_sha256=hashlib.sha256(collection.read_bytes()).hexdigest(),
                 esp=dict(start=ESP_START,sectors=ESP_SECTORS,uuid=ESP_UUID),

@@ -32,6 +32,16 @@ static int apfs_match(BlockIo *io){
  if(!m||!m->present||!m->logical||m->block!=512||m->last!=ROOT_SECTORS-1||
     m->align>4096||(m->align&&(m->align&(m->align-1)))||!io->read)return 0;
  D id=m->id;
+#ifdef BLADE_WRITABLE_ROOT
+ // macOS writes to this container, so no block keeps its contents. Check that it is an intact APFS
+ // superblock of the right container and size; the kernel checks the volume and the system version.
+ if(io->read(io,id,0,4096,data))return 0;
+ U a=0,b=0,mod=0xffffffffULL;
+ for(D j=8;j<4096;j+=4){a+=acpi_le(data+j,4);b+=a;}
+ U lo=mod-(a+b)%mod,hi=mod-(lo+a)%mod;
+ return acpi_le(data,8)==(lo|(hi<<32))&&acpi_le(data+32,4)==0x4253584e&&acpi_le(data+36,4)==4096&&
+        acpi_le(data+40,8)==ROOT_SECTORS/8&&same_bytes(data+72,container_id,16);
+#else
  for(D i=0;i<sizeof(root_blocks)/sizeof(root_blocks[0]);i++){
    if(root_blocks[i][0]>=ROOT_SECTORS/8||io->read(io,id,root_blocks[i][0]*8,4096,data))return 0;
    U a=0,b=0,mod=0xffffffffULL;
@@ -40,6 +50,7 @@ static int apfs_match(BlockIo *io){
    if(acpi_le(data,8)!=(lo|(hi<<32))||acpi_le(data,8)!=root_blocks[i][1])return 0;
  }
  return acpi_le(data+32,4)==0x42535041&&acpi_le(data+964,2)==1&&same_bytes(data+240,volume_id,16);
+#endif
 }
 static int system_sibling(Services *s,void *device){
  Guid path={0x09576e91,0x6d3f,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};

@@ -7,6 +7,7 @@
 static int check_translation(const B*,U,U,U,U);
 #include "../entry/loader.c"
 #include "../entry/banner.h"
+#include "../entry/countdown.h"
 const B blade_payload[PAYLOAD_BYTES]={42,[4095]=19};
 void blade_transition(D args,D entry,U top){__builtin_trap();}
 static _Alignas(4096) B ram[PAYLOAD_BYTES+EXTRA];
@@ -40,6 +41,9 @@ static U finish(void *img,U key){
     return scenario?INVALID_KEY:0;
 }
 static const W *keys;
+static int stale,pauses,press;
+static U quiet_key(void *in,Key *key){key->unicode=13;if(stale){stale--;return 0;}return pauses && pauses==press?0:6;}
+static U rest(U us){assert(us==50000);pauses++;return 0;}
 static U read_key(void *in,Key *key){key->unicode=*keys++;return 0;}
 static U wait_key(U count,void **event,U *index){*index=0; return 0;}
 static U print(void *con,const W *msg){return 0;}
@@ -99,6 +103,11 @@ int main(void){
     assert(!entry_graphics(&st,&id));
     keys=L"HALX";assert(!confirm(&st));
     keys=L"HALT";assert(confirm(&st));
+    in.read=quiet_key;s.slot[28]=rest;
+    stale=3;assert(countdown(&st) && pauses==60 && !stale);
+    pauses=0;press=20;assert(!countdown(&st) && pauses==20);
+    press=0;stale=100;assert(!countdown(&st));
+    st.in=0;assert(!countdown(&st));st.in=&in;in.read=read_key;
     Info i={.width=1920,.height=1080,.stride=2048,.format=1};
     Mode m={.info=&i,.size=sizeof(i),.base=0x4000000000,.bytes=2048*1080*4};
     enum Result expected[]={EXITED,EXITED,STOP,CANCEL,STOP,STOP,CANCEL,STOP,CANCEL,CANCEL,BAD_MAPPING,STOP};

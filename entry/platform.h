@@ -10,7 +10,7 @@ static int prepare_platform(Services *s,boot_args *args,U hz){
     U (*locate)(Guid*,void*,void**)=s->slot[37];
     Rng *rng=0;
     B seed[64]={0};
-    Tree tree={(B*)(args+1)+256*1024,0,4096};
+    Tree tree={(B*)(args+1)+256*1024,0,4096,0,0};
     if(hz!=38400000 || !locate || locate(&id,0,(void**)&rng) || !rng || !rng->get)return 0;
     int ok=!rng->get(rng,0,sizeof(seed),seed) && diagnostic_tree(&tree,seed,hz);
     for(D i=0;i<sizeof(seed);i++)((volatile B*)seed)[i]=0;

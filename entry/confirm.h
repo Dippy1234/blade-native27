@@ -1,7 +1,7 @@
 typedef struct { W scan,unicode; } Key;
 typedef struct { void *reset; U (*read)(void *,Key *); void *event; } Input;
 
-static int confirm(System *st){
+__attribute__((unused)) static int confirm(System *st){
     Input *in=st->in;
     U (*wait)(U,void **,U *)=st->boot->slot[9];
     if(!in || !in->read || !in->event || !wait || !st->out)return 0;

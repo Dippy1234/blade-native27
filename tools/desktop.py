@@ -10,7 +10,9 @@ from group_audit import Volume,START,system,regular as image_file
 TIMELINE='/System/Library/PrivateFrameworks/TimelineUI.framework/Versions/A/TimelineUI'
 
 def system_library(key):
-    disk,=Path('build').glob('system-26B131-group-*/disk.img')
+    # The staged programs are checked against stage 1, the image on the Micron. Its record predates the source field.
+    disk,=[p.parent/'disk.img' for p in Path('build').glob('system-26B131-group-*/system.json')
+           if json.loads(p.read_text()).get('source','stage1.raw')=='stage1.raw']
     with image_file(disk) as f:
         start,size=START*512,209301504*512
         volume=Volume(f,start,size,system(f,start,size)['volume_block'])

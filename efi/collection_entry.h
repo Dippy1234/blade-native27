@@ -7,14 +7,38 @@
 #include "../entry/usb_handoff.h"
 #include "../entry/isolate.h"
 #include "../entry/confirm.h"
+#include "../entry/countdown.h"
 #include "../entry/boot_exit.h"
 
 extern void blade_transition(D args,D entry,U stack);
 _Static_assert(BLADE_ENTRY>=0x100000 && BLADE_ENTRY<0x200000,"Intel pstart");
 _Static_assert(BLADE_MAP_CAP==BLADE_MAP_CAPACITY,"collection memory map size");
 
+// The owner's account (tools/set_account.py) goes to the last pages of the memory map's buffer, which a map never fills.
+// The kernel finds them there and checks them (rootprobe/blade_account.h); no file, no account.
+#include "../rootprobe/blade_account.h"
+#ifdef BLADE_WRITABLE_ROOT
+static void clear_account(void){
+    B *at=collection_pending+BLADE_SIZE+16384+BLADE_MAP_CAP-BLADE_ACCOUNT_BYTES;
+    for(D i=0;i<BLADE_ACCOUNT_BYTES;i++)((volatile B*)at)[i]=0;
+}
+static void read_account(File *root){
+    if(!collection_pending)return;
+    clear_account();
+    File *file=0;
+    if(root->open(root,&file,L"\\BLADE-ACCOUNT.BIN",1,0)||!file)return;
+    U n=0;
+    if(file->seek(file,~(U)0)||file->getpos(file,&n)||n!=BLADE_ACCOUNT_BYTES||
+       !read_at(file,0,collection_pending+BLADE_SIZE+16384+BLADE_MAP_CAP-BLADE_ACCOUNT_BYTES,n))clear_account();
+    file->close(file);
+}
+#endif
+
 static void discard_pending(Services *s){
     if(!collection_pending)return;
+#ifdef BLADE_WRITABLE_ROOT
+    clear_account();
+#endif
     B *tree=collection_pending+BLADE_SIZE+12288;
     for(D i=0;i<4096;i++)((volatile B*)tree)[i]=0;
     U (*release)(U,U)=s->slot[3];
@@ -36,7 +60,7 @@ static void start_collection(System *st,void *image){
         puts16(L"\r\nCollection entry CPU or memory prerequisites rejected");
         goto cancel;
     }
-    // Nothing is changed until the owner confirms. Unknown bus masters or an
+    // Nothing is changed until the countdown ends. Unknown bus masters or an
     // uncovered storage controller stop the entry here.
     iso_inventory(s,&inventory);
     if(!iso_preflight_ok(&inventory,0x68)||
@@ -44,9 +68,13 @@ static void start_collection(System *st,void *image){
         puts16(L"\r\nCollection entry blocked by an unknown bus master, storage or boot USB");
         goto cancel;
     }
+#ifdef BLADE_WRITABLE_ROOT
+    puts16(L"\r\nmacOS 27 desktop test. The Arch NVMe will be detached first. macOS writes to the Micron.");
+#else
     puts16(L"\r\nRead-only APFS mount probe. The Arch NVMe will be detached first.");
+#endif
     puts16(L"\r\nBoot may require a manual restart.\r\n");
-    if(!confirm(st))goto cancel;
+    if(!countdown(st))goto cancel;
     // The active controller inventory may have changed during confirmation.
     iso_inventory(s,&inventory);
     if(!iso_preflight_ok(&inventory,boot.address)){
@@ -62,6 +90,9 @@ static void start_collection(System *st,void *image){
         puts16(L"\r\nUnsupported code segment");
         goto cancel;
     }
+#ifdef BLADE_VISIBLE
+    puts16(L"\r\nPreparing hardware and XNU handoff.\r\n");
+#endif
     // Same order as the Blade rehearsal that passed on 17 December.
     D failed=iso_apply(s,&iso);
     if(failed<ISO_TARGETS){

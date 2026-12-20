@@ -312,3 +312,689 @@ tests/test_micron.py covers the binding diff, reproducible hash, copy and O_DIRE
 
 ## 17 December 11:46 — Micron partition 2 written and verified
 The launcher (version 6b1df38, started 11:23) created partition 2 as planned and wrote all 99.8 GiB by 11:42. Its second UDisks OpenDevice call, for the read-back, timed out, so no receipt was saved and no BLADEEFI files were added. A separate read-back on a new read-only O_DIRECT UDisks handle gave SHA-256 d68534f6…, equal to the source and the rehearsal (MATCH, 193 s). Commit 2d85b30 makes the installer use one handle and verify an existing partition before copying. Remaining: rerun the launcher ("Verify and finish") to add EFI/BLADE27/FLAT.BIN and the bound BOOTX64.EFI and write the receipt.
+
+## 19 December — Micron installed; partition check returned too fast to read
+- **Install complete (17 December 11:52):** the rerun verified partition 2 (d68534f6…), added EFI/BLADE27/FLAT.BIN (bfb6ec32…) and BOOTX64.EFI (f6e66d63…). Receipt private/efi-backups/MICRON-uw8jso05. A read-only mount on 19 December confirmed both hashes.
+- **Owner's F12 result:** the screen closes and the F12 menu comes back. Cause: BOOTX64.EFI was built without BLADE_VISIBLE, so it returns with no pause. Its physical result is unknown, neither PASS nor FAIL.
+- **Fix:** build/micron-stage/CHECK.EFI (41e3828a…) is the same check with the 30-second screen. OVMF with a VGA display on a Micron-layout copy showed "SHA-256 matched, fixed range unavailable" for 30.0 s (build/micron-check-ovmf-zk27_5rx: report.txt, screen.png). Launcher **Install Blade Partition Check (30 seconds)**, not run yet.
+- **Tests:** 132 run, 4 hardware skips, 1 error in test_entry_launcher_checks_collection_and_restores. That test covers the uncommitted APFS entry launcher (not part of this fix); its mock list is one guard call short, and it passes with six root entries instead of five. Left for its author. The entry launcher accepts only f6e66d63… or the entry EFI, so it must also learn 41e3828a… before it is used.
+- Not committed: these edits share files with the uncommitted entry-launcher work.
+
+## 19 December — Blade physical PASS for the Micron partition check
+Photo private/physical/check-20261219.jpg (985bb37e…), receipt private/efi-backups/BLADEEFI-20hkuii_ (CHECK.EFI 41e3828a…). Firmware loaded it from USB at Pci(0xD,0x0)/USB(0x3,0x0), partition 3DCBF6D9…. GOP 2560x1440 format 1, range 0x100000-0x4756000 free, 16 LAPICs, result "Boot args and ACPI snapshot built, no transfer". APFS sibling, collection digest, fixed placement, boot args and ACPI snapshot are therefore accepted on the real drive. No kernel ran.
+
+## 19 December — first kernel entry ready, not installed or run
+- **Panic would have restarted the laptop.** The probe ends in panic() on success and on failure. With only "-v", XNU's debugger_collect_diagnostics restarts after a panic, so the result would vanish. efi/handoff.h now has BLADE_STOP_ON_PANIC (entry build only): "-v debug=0x20000" (stay on screen, no local core dump) plus csrActiveConfig=CSR_ALLOW_KERNEL_DEBUGGER, because XNU ignores debug= without it. tests/stop_on_panic.c covers both variants. From source reading; not yet observed on hardware.
+- **Entry EFI:** build/micron-stage/APFS-ENTRY.EFI 45d61cb0…, staged in private/confirmed-surveys. It replaces 3771be94…, which was never installed. CHECK.EFI and BOOTX64.EFI are byte-identical to before.
+- **Launcher:** **Install Blade APFS Entry Test** switches between CHECK.EFI and the entry EFI.
+- **Rehearsal:** OVMF (build/micron-entry-ovmf-dfszmpg4) loads it, matches the digest and returns because OVMF refuses the fixed range. The HALT prompt, isolation, firmware exit and kernel start from this EFI are untested until the Blade runs it.
+- **Expected success text:** "Blade Native 27: verified read-only APFS root, macOS 26B131".
+- `bash test.sh`: 133 tests, zero failures, four hardware skips. Still uncommitted, together with the earlier entry-launcher work.
+
+## 19 December — first physical kernel entry: blank after HALT. Causes found, fixed kernel mounts the root in the VM
+**Blade result:** HALT accepted, "Preparing hardware and XNU handoff.", then no kernel text (private/physical/entry-20261219.jpg). No physical kernel checkpoint yet.
+
+**VM:** tools/vm_collection.py boots the real collection under KVM with the host CPU, a 2560x1440 framebuffer and the system image as a read-only USB disk. Faults found in order, all in our build or loader:
+1. Compiler-generated SSE ran before init_fpu (silent double fault: the blank screen). tools/kernel_flags.py rebuilds 1093 objects with -mno-sse and Apple's missing -ftrivial-auto-var-init=zero.
+2. The loader asked for GRAPHICS_MODE, which hides all console text. Now FB_TEXT_MODE.
+3. Static constructors ran in the wrong order. link_order() follows Apple's component and conf/files order.
+4. The ACPI root pointer was not published. Now in /efi/configuration-table.
+5. CPU registration raced machine_lockdown with more than one CPU. lockdown_object() waits for it.
+6. No IODTNVRAM object existed. AppleSystemPolicy waited for it forever on the IOResources matching thread, so IOBSD was never delivered, disks never got a partition scheme and the volume timed out. nvram_object() publishes an empty store in RAM. No controller is registered and AppleEFIRuntime is not in the collection, so firmware variables cannot be written. This also removed a 30 s pause.
+7. AppleImage4 asks that object for a null name. null_name_object() returns "no property".
+
+**Evidence:**
+- Laptop kernel build/root-mount-im1wpydm (collection e9bc1d2d…, 39915520 bytes, range end 0x4755000): finds "Macintosh HD" and stops at "unverified external ancestry", because QEMU's disk is not the Micron bridge (build/vm-collection-jjd7pnje).
+- build/vm-only-root-mount-a2cs6o0n differs only in `--vm-disk`, which accepts QEMU's USB ID: **"verified read-only APFS root, macOS 26B131"** with 8 CPUs (build/vm-collection-kw0v9su8) and in 4 of 4 boots with 8 cores/16 threads, at about 2.5 s. micron_stage.py refuses VM-only builds.
+- The VM does not cover: NVMe/USB isolation followed by a real kernel start, the Blade's ACPI tables and xHCI, or the Micron bridge.
+
+**Staged, not installed:** entry EFI db64ce40…, check EFI ed9ecdc5…, FLAT.BIN e9bc1d2d… in private/confirmed-surveys. Launcher **Install Blade APFS Entry Test** now replaces BOOTX64.EFI and FLAT.BIN after a full EFI backup; a second run switches to the partition check. The loader rejects a mismatched pair, and an interrupted install can be rerun. The old partition-check launcher only shows a notice.
+
+**Micron rehearsal:** build/micron-ovmf-q4umnol0, returning EFI baee55be… on a Micron-layout file (root copy d68534f6…), see report.txt. OVMF cannot run the kernel from this fixed range.
+
+`bash test.sh`: 135 tests, zero failures, four hardware skips. No physical disk write. First blocker: physical run. Next: the owner runs the launcher, then F12, Micron, HALT. VM command: `python3 tools/vm_collection.py --paired build/vm-only-root-mount-a2cs6o0n --cpus 16 --seconds 130 --system build/system-26B131-group-enmkzpgz/disk.img`.
+
+## 19 December 11:11 — first physical kernel checkpoint: PCI setup. Stop traced to a missing clock; fix staged, not installed
+**Blade result:** entry EFI db64ce40… (receipt private/efi-backups/BLADEEFI-vqjrxmfm) started our kernel after HALT. Photo private/physical/entry2-20261219.jpg (ef9dc7b7…). Text shows 16 enabled CPUs, ACPI tables, the security policies and "console relocated to 0x4000000000". Last line: "[ PCI configuration end, bridges 8, devices 21 ]". No panic. The root mount was not reached.
+
+**Cause (strong evidence, not yet confirmed on the Blade):** AppleACPIPlatform's getUTCTimeOfDay waits for an IORTC service with no timeout. AppleRTC provides it only for the ACPI device PNP0B00, which the Blade's firmware reports with status 0 (Linux: `\_SB_.PC00.LPCB.RTC_`); only AWAC (ACPI000E) is present. The same kernel without AppleRTC stops silently in the VM after the same PCI line, with no " found RTC service" (build/vm-collection-du224zux).
+
+**Changes:**
+1. rootprobe/blade_clock.inc publishes a read-only IORTC that reads the CMOS clock. It writes only the CMOS index port, never clock data. AppleRTC, which can write CMOS, is out of the collection (40 images instead of 41).
+2. Boot argument dart=0, plus CSR_ALLOW_UNRESTRICTED_FS, which XNU requires before it honours it. The Blade has a DMAR table, so the kernel would otherwise turn on the IOMMU. This is a precaution, not the cause of this stop. VM with an emulated Intel IOMMU: status 0xc4000000 (translating) without it, 0x40000000 (off) with it.
+
+**Evidence:** VM-only kernel build/vm-only-root-mount-thd7mz0r: "verified read-only APFS root, macOS 26B131" in 4 of 4 boots with 16 threads and an IOMMU (build/vm-collection-f1r8gr3f, -1pwtdkst, -zzqa_uwk, -uj5f_g_r). Laptop kernel build/root-mount-7vh_4n3a stops at "unverified external ancestry", as expected with QEMU's disk (build/vm-collection-ees3rbi6). Micron rehearsal build/micron-ovmf-jc3kaauv: "SHA-256 matched, fixed range unavailable" (its large image was deleted).
+
+**Staged, not installed:** entry 09a0981b…, check 60edad28…, FLAT.BIN fe700bfa…. Launcher **Install Blade APFS Entry Test** accepts the installed pair db64ce40…/e9bc1d2d… and replaces both files after a full EFI backup.
+
+`bash test.sh`: 137 tests, zero failures, four hardware skips. Source d340632 plus uncommitted changes. No physical disk write. First blocker: physical run. Next: the owner runs the launcher, then F12, Micron, HALT. VM command: `python3 tools/vm_collection.py --paired build/vm-only-root-mount-thd7mz0r --cpus 16 --seconds 60 --iommu --system build/system-26B131-group-enmkzpgz/disk.img`.
+
+## 19 December 11:28 — clock fix confirmed on the Blade; Micron volume never appeared. USB report kernel staged, not installed
+**Blade result:** entry EFI 09a0981b… (receipt private/efi-backups/BLADEEFI-xb39t468). Photos private/physical/entry3a-20261219.jpg (524e4904…) and entry3b-20261219.jpg (34d81337…). The kernel passed the old stop, started networking and opened both xHCI controllers (00:0d.0 and 00:14.0, createPorts messages). At 62.8 s our guard ended it: "Blade Native 27: external volume timeout @probe.inc:50". The panic stayed on screen, so debug=0x20000 works on hardware. No root mount.
+
+**First blocker:** unknown stage between USB port and APFS volume on 00:0d.0 port 3 (Micron bridge 152d:f583, 5 Gb/s in this Linux boot, 10 Gb/s in the one before).
+
+**Ruled out or unlikely (VM or source only):** MSI-only xHCI mounts the root (build/vm-collection-52y8sbax). UAS finds the volume, then stops at the ancestry check on QEMU's UAS USB ID (-xur554s2, -m2r9xhxx). The default USB 3 port limit is 900 mA, the bridge asks for 896. Linux logs no pre-enabled IOMMU.
+
+**Change:** rootprobe/usb_report.inc replaces that panic with a report: recent USB/SCSI/APFS kernel messages, the four IOMMU status registers, xHCI and port registers, and the USB device tree. Reads only. It then idles, because a panic report would push it off the screen. vm_collection.py gained --msi and --uas.
+
+**Evidence:** VM-only kernel build/vm-only-root-mount-wu5ovl85 mounts the verified root (build/vm-collection-ys4o5gb1, -qwhy8sgd); with the system disk missing it shows the report (-xumxfqnh/screen.png). Laptop kernel build/root-mount-39one0bn stops at "unverified external ancestry" as expected (-qlrgroa4). Micron rehearsal build/micron-ovmf-2fsr2qve: "SHA-256 matched, fixed range unavailable" (large image deleted).
+
+**Staged, not installed:** entry 8979574a…, check e015ce02…, FLAT.BIN 101448f3…. Launcher **Install Blade APFS Entry Test** accepts the installed pair 09a0981b…/fe700bfa….
+
+`bash test.sh`: 137 tests, zero failures, four hardware skips. Source d340632 plus uncommitted changes. Next: the owner runs the launcher, then F12, Micron, HALT, and photographs the report. VM command: `python3 tools/vm_collection.py --paired build/vm-only-root-mount-wu5ovl85 --cpus 16 --seconds 75 --msi --iommu`.
+
+## 19 December 11:43 — USB report from the Blade: controllers powered off, no ports. Port-list kernel staged, not installed
+**Blade result:** entry EFI 8979574a… (receipt private/efi-backups/BLADEEFI-0l4uuy1o). Photo private/physical/entry4-20261219.jpg (0144b4f8…). Both xHCI drivers start, then at 2.7 s close their PCI device and move it to D3 ("handleClose() client TXHC", "setPCIPowerState(OFF) - did move PMCSR to D3"). No port logs "powering on" and no USB device appears. Registers read all ones because the controllers are off. All four IOMMUs: translation off, no faults. No root mount.
+
+**Cause (reproduced in the VM, not yet confirmed on the Blade):** AppleUSBXHCIPCI builds its ports from ACPI when the firmware describes them. If it cannot look a port up, it creates none, closes the controller and powers it down. A test SSDT with unusable port entries (`--ports missing`) gives the same messages and no volume with the previous kernel (build/vm-collection-91yr0e_v). Entries marked USB-A or USB-C work (-aanm61ol, -4q1sv1e6). Why the lookup fails on the Blade is unknown: its tables are readable by root only, and that report hid empty ports. Linux does see usable entries for the Micron's port.
+
+**Changes:**
+1. rootprobe/blade_usb.inc adds driver matches with fixed port lists for 8086:9a17 (ports 1, 2, 4; the Micron is on 4, SS03) and 8086:43ed. The driver then skips the ACPI lookup. A QEMU list exists only in VM-only builds.
+2. Boot argument usb-no-rtd3=1, a precaution. It did not fix the reproduced case by itself.
+3. The USB report now lists empty ports too. vm_collection.py gained --ports (tools/usb_acpi.py).
+
+**Evidence:** VM-only kernel build/vm-only-root-mount-ax1u5x5p: "verified read-only APFS root, macOS 26B131" in 6 of 6 boots: 4 with unusable ACPI ports (build/vm-collection-b15j8jlv, -4xqhlfj_, -7oa4wi81, -kwq_a5jc), one USB-C (-sxbzf_kz), one without a port table (-rzj80cwc). Laptop kernel build/root-mount-7toi3lci stops at "unverified external ancestry" as expected (-7_7wm5mr). Micron rehearsal build/micron-ovmf-71nlx577: "SHA-256 matched, fixed range unavailable" (large image deleted).
+
+**Staged, not installed:** entry 06ae511d…, check 76a36700…, FLAT.BIN 1fa8213c…. Launcher **Install Blade APFS Entry Test** accepts the installed pair 8979574a…/101448f3….
+
+`bash test.sh`: 139 tests, zero failures, four hardware skips. Source d340632 plus uncommitted changes. No physical disk write by this session. First blocker: physical run. Next: the owner runs the launcher, then F12, Micron, HALT. VM command: `python3 tools/vm_collection.py --paired build/vm-only-root-mount-ax1u5x5p --cpus 16 --seconds 75 --msi --iommu --ports missing --system build/system-26B131-group-enmkzpgz/disk.img`.
+
+## 19 December 12:14 — USB and the Micron work on the Blade; boot volume never announced. Direct-wait kernel staged, not installed
+**Blade result:** entry EFI 06ae511d… (receipt private/efi-backups/BLADEEFI-mkrclsc3, installed 12:11:49 UTC). Photo private/physical/entry5-20261219.jpg (22251d34…). The fixed port lists work: TXHC port 4 enumerates the Micron bridge 152d:f583 at 10 Gbps over UAS, and the tree reaches its APFS volumes Macintosh HD, Data, Preboot and VM. The Razer keyboard (1532:0276) and Bluetooth (8087:0036) enumerate on XHCI. It still ended in "external volume timeout": no root mount.
+
+**Finding:** the unfiltered live output above the report goes from the APFS messages straight to the report, without "AppleFileSystemDriver: using boot-uuid" or "publishing boot-uuid-media", which the VM prints there. So that driver apparently never started. It matches on IOResources, where one driver that does not return from start() holds up all later ones. Which one is unknown.
+
+**Ruled out in the VM (all mounted the root):** late boot-uuid request (build/vm-collection-gk5ax4j9, -u67pm8fb); USB disks and keyboard arriving before BSD, the Blade's order (-9smzmp04, -bv7_h3xk).
+
+**Changes:** rootprobe/probe.inc waits for the IOMedia with the bound volume UUID instead of boot-uuid-media; the volume, partition and USB ancestry checks are unchanged. It then prints the IOResources clients and volume identities, on success too. The report's message filter now includes AppleFileSystemDriver. vm_collection.py gained --wait, --bsd-wait, --jam and --hid (VM-only kernels).
+
+**Evidence:** VM-only kernel build/vm-only-root-mount-hozpxuhq with matching jammed on purpose just before AppleFileSystemDriver: "verified read-only APFS root, macOS 26B131" in 3 of 3 (build/vm-collection-mg5rddzi, -wmzrooll, -9r4tklqh), and 1 of 1 unjammed (-kf__p4ok). Jamming earlier, before the disk drivers start, still fails (-83kuiiao), but the photo shows those drivers started. Laptop kernel build/root-mount-jaynb80r stops at "unverified external ancestry" as expected (-f8krgky9). Micron rehearsal build/micron-ovmf-1rtmdxl1: "SHA-256 matched, fixed range unavailable" (large image deleted).
+
+**Staged, not installed:** entry de980ad9…, check ad13ba86…, FLAT.BIN dc10f637…. Launcher **Install Blade APFS Entry Test** accepts the installed pair 06ae511d…/1fa8213c….
+
+`bash test.sh`: 139 tests, zero failures, four hardware skips. Source d340632 plus uncommitted changes. No physical disk write by this session. First blocker: physical run. Next: the owner runs the launcher, then F12, Micron, HALT. VM command: `python3 tools/vm_collection.py --paired build/vm-only-root-mount-hozpxuhq --cpus 16 --seconds 85 --msi --iommu --ports missing --hid --bsd-wait 4000 --jam --system build/system-26B131-group-enmkzpgz/disk.img`.
+
+## 19 December 12:35 — PASS on the Blade: source-built XNU mounted the external APFS root read-only (handover step 4)
+**Blade result:** "panic … Blade Native 27: verified read-only APFS root, macOS 26B131 @mount_checkpoint.inc:31", 9.7 s after kernel start. This panic is the deliberate stop after the check. Volume Macintosh HD, disk1s1, UUID 368C57E1-2C56-4EE3-8238-AA5CA2E8187D, on the Micron ("external solidstate").
+
+**Evidence:** photo private/physical/entry6-20261219.jpg (5d1b1637…). Receipt private/efi-backups/BLADEEFI-mjcr4srd, entry de980ad9… installed 12:34:21 UTC. The photographed kernel UUID A557D2E8-ED70-3A0F-877E-08762B61C066 equals build/root-mount-jaynb80r/kernel.mount-probe. Boot arguments: -v debug=0x20000 dart=0 usb-no-rtd3=1.
+
+**Open:** "last started kext" is filesystems.apfs at 4.39 s; in the VM it is AppleFileSystemDriver. This supports the finding that AppleFileSystemDriver never starts on the Blade. The IOResources client list scrolled off the top, so the driver holding up the queue is still unnamed. One physical pass so far; not repeated.
+
+**Not shown:** launchd, any userspace process, login or desktop. The Arch boot with the Micron disconnected was not checked in this run.
+
+First blocker for step 5: the stock 26B131 launchd has no verified Intel slice; the experimental Intel launchd, dyld and cache were only checked offline. Next: test that userspace in the VM with the root mounted read-only, and print the IOResources client list just before the panic so it stays on screen. No code changed since the last test run (139 tests, zero failures, four hardware skips). No physical disk write by this session.
+
+## 19 December 2026, launchd and services in the VM
+**VM only. Nothing here has run on the Blade and no disk was written.** The guest writes to a temporary QEMU layer (`--scratch`); the image stayed unchanged.
+
+`python3 tools/root_mount.py build/system-26B131-group-enmkzpgz/disk.img --vm-disk --launchd` followed by `python3 tools/vm_collection.py --seconds 480 --idle 45 --msi --cpus 8 --scratch --paired <that folder> --system build/system-26B131-group-enmkzpgz/disk.img --args "amfi_get_out_of_my_way=1 serial=1"`. Evidence: build/vm-only-root-mount-_gcoen2y and build/vm-collection-swssbg5b (serial.log). launchd finishes every boot task ("Early boot complete"), then starts about 200 processes. No panic until the idle timer ended the run. One run of this final kernel.
+
+What was needed, in order:
+1. `amfi_get_out_of_my_way=1`: the Intel launchd is ad-hoc signed with restricted entitlements. This switches off Apple's code-signing policy.
+2. registerNVRAMController(nullptr) in rootprobe/probe.inc: releases `hw.osenvironment` and publishes the machine UUID.
+3. patches/0004-cs-16k-hash-cache.patch: 16 KiB code-signing pages. Each block is checked against its signed hash.
+4. setRootMedia in rootprobe/probe.inc: programs could not look up any disk, so fsck failed.
+5. `system-id` from SMBIOS (efi/installed.h, efi/tree.h): without a machine UUID the Data volume is not mounted.
+6. rootprobe/darwin27: Sandbox profile numbering, storage class call, rename-swap lock release, posix_spawn attributes.
+7. DARWIN27_UNITS in tools/root_mount.py: `security.mac.lockdown_mode_state_public`, and kern.hv_vmm_present=1 for watchdogd only.
+
+`bash test.sh`: 139 tests, 1 failure, 4 hardware skips. The failure is test_micron.test_build: the loader source now passes `system-id`, so it no longer reproduces the files staged on the Micron. The next staging must replace those hashes.
+
+First blocker: loginwindow crashes (also coresymbolicationd, suhelperd, searchpartyd, locationd, systemkeychain, corerepaird). xprotectd is refused by AMFI. There is no display driver for WindowServer yet.
+
+
+## Login screen and automatic login (19 December, VM only)
+
+Source: branch `native`, HEAD d340632 plus uncommitted changes. Nothing of this has run on the Blade.
+
+- **Login screen drawn in software**, no Metal: `private/vm/2026-12-19-login-screen.png`, boot-arg `blade-setup-done=1`.
+- The blue screen was a correct black frame written one byte too far. Bit 0 of the console address means "physical";
+  IOFramebuffer sets it and IOBootFramebuffer uses the address as it is. `PE_current_console` now clears the flag bits
+  (`DARWIN27_UNITS`, `core/pe_init.o`).
+- `blade-account=1` writes a throwaway account (`tools/vm_account.py`), `blade-account=2` also logs it in. loginwindow
+  reported "Desktop showing" and the Dock and the Finder checked in (`build/vm-collection-ijwr55dq/guest.log`).
+  No picture of the desktop yet.
+- Language Chooser still ends at "Fail to create texture!" with `blade-skip-hello=1`.
+- Not tested: typing at the login screen (`vm_collection.py --type MARK KEYS`).
+- The kernel without `--launchd` still stops at the read-only mount check (`build/vm-collection-72p5zrxn`).
+- Tests, before the account and `--type` changes: 139 ran, 134 passed, 4 skipped, 1 failed (`test_micron.test_build`:
+  the loader source is newer than the files staged on the Micron). Not rerun since.
+
+**First blocker: the laptop itself.** Both runs that reached the desktop session ended in a fatal machine check of the
+host (`/var/crash/20261219-174421.txt`, `20261219-175820.txt`): uncorrected cache error, bank 14 and 12, status
+be00000000021152, processor context corrupt. `20261213-141053`, `20261214-013735` and `20261214-090350` are the same kind
+(banks 11, 12, 14), from before this VM. Linux logged no fault of its own. Cause not proven; weak processor, voltage
+or a guest trigger are all open. No VM run without the owner's agreement.
+
+Turbo-off run, 20 December 00:09-00:15 (4 CPUs, `build/vm-collection-wh3h19z8`, `private/vm/turbo-off-run.log`): at most
+2304 MHz and 56 C, no machine check. **Inconclusive**: the guest panicked about 20 s after "Desktop showing" (16:14:53
+guest time), while the host's 17:44 crash came 44 s after it. The guest panic is XNU's 125 ms limit on device reads
+(129 ms at 0x2001001040, an emulated device). Next: the same run with
+`phyreadmaxus=2000000 phywritemaxus=2000000`, which earlier debugger runs already used.
+
+Second turbo-off run, 20 December 00:16-00:24 (`build/vm-collection-e5ktazkj`, `private/vm/turbo-off-run2.log`), with
+those limits: no guest panic, no machine check, at most 2310 MHz and 60 C. "Desktop showing" at 00:23:50, the Finder at
+00:24:09; the run's own timer (`blade-threads=440`) ended it at 00:24:32, 42 s after the desktop, so it still does not
+pass the 44 s of the 17:44 crash. With turbo off and 4 CPUs the boot takes about 7 minutes. Last picture: black with the
+pointer, boot logo gone, Finder still starting. Next: the same run with `blade-threads=700` and `SECS=800`.
+
+## Laptop desktop kernel built and staged locally (20 December). Not installed, never booted
+
+The owner asked to start booting macOS on the laptop. Source: HEAD d340632 plus uncommitted changes.
+
+- `python3 tools/root_mount.py build/system-26B131-group-5moi1w0g/disk.img --laptop --launchd --desktop` gives
+  `build/root-mount-lr388upw`: bound to the Micron's partition 150DABFE, no test account, no debug-port output, no NVMe
+  driver. VM twin from the same source: `build/vm-only-root-mount-4b7pj_01`. **Neither has been booted.**
+- `blade_stuck_drivers()` (threads.c) prints the kernel frames of driver-matching threads that wait inside a driver, and
+  pauses 45 s for a photo. This is to name the driver that holds up IOResources on the Blade.
+- The loader compared fixed APFS blocks, which would refuse the Micron after macOS's first write. For this kernel it
+  checks one intact container superblock, its UUID and size (`BLADE_WRITABLE_ROOT`, `tests/writable_probe.c`).
+- Boot arguments added: `amfi_get_out_of_my_way=1 blade-setup-done=1 phyreadmaxus=2000000 phywritemaxus=2000000`.
+- The loader needs low memory up to 0x5219000; the Blade was tested to 0x4756000. It checks, and returns if it is not free.
+- `tools/micron_install.py` now updates partition 2 from the stage 2 image (differing blocks only, full readback), then
+  installs loader a6516a3e and bundle 784af208. The Micron still holds the stage 1 image and the mount-only kernel.
+- `bash test.sh`: 141 ran, 137 passed, 4 skipped, 0 failed. Read-only layout check of the real Micron passed.
+- The state before these edits is in `private/before-desktop/`.
+
+**VM check, 20 December 00:33-00:40** (`build/vm-collection-2rl2nuar`, turbo off, 4 CPUs): the VM twin with the laptop's
+boot arguments reached the **login screen** (`private/vm/2026-12-20-laptop-settings-login.png`), no guest panic, no host
+machine check, at most 2306 MHz and 55 C. The stuck-driver report was not exercised with a really stuck driver.
+
+Next: the owner runs "Install Blade macOS Desktop Test" from the desktop (windows rehearsed on dummy files), then F12,
+Micron, HALT.
+
+## 20 December 00:59: desktop kernel RAN on the Blade, stopped at "external volume timeout". Cause found, fix staged
+
+- Install 00:46-00:57: 7,373,586,432 bytes changed on partition 2, full readback 99cb6664... equal to the image; loader
+  a6516a3e. The bigger low-memory range (to 0x5219000) was accepted.
+- Photo `private/physical/entry7-20261220.jpg`: USB, keyboard and the Micron enumerate; IOMedia "Micron_2" stays at state
+  a, busy 1, with no partitions; IOResources state a, busy 1; AppleBusPowerController state 0. The root was never
+  mounted, so macOS wrote nothing. The UAS stream errors were also there on 19 December, when the volumes appeared.
+- **Cause (from the drivers' code):** on finding an embedded controller (PNP0C09; the Blade's EC0 is present, the VM has
+  none) AppleBusPowerController waits without limit for AppleSMC, IOUSBHostFamily for AppleBusPowerController, and
+  AppleUSBHostResourcesTypeC for AppleSMC. These start on IOResources and hold up what follows, disks included.
+  Probably also why AppleFileSystemDriver never started on 19 December. Not proven until the next boot.
+- **Fix:** `hide_ec()` in tools/collection_probe.py renames the string in those two drivers only. Disabling
+  AppleBusPowerController alone would have moved the wait to IOUSBHostFamily. `tools/driver_waits.py` lists all waits.
+- The timeout report now also prints the stuck drivers' frames.
+- Laptop kernel `build/root-mount-v3_3hkoj`, entry 88fbf2b0. `bash test.sh`: 142 ran, 138 passed, 4 skipped, 0 failed.
+  **Not booted anywhere, including the VM.**
+
+Next: owner runs "Install Blade Kernel Update" (loader and kernel only), then F12, Micron, HALT.
+
+### WindowServer draws, Language Chooser runs (19 December, VM only)
+Not run on the Blade. Kernels built with `--launchd` are VM-only and must never be staged.
+- Image: build/system-26B131-group-5moi1w0g (copy of the owner's stage2.raw, readback verified, source unchanged). It has the 39 libraries loginwindow needs.
+- `python3 tools/root_mount.py build/system-26B131-group-5moi1w0g/disk.img --vm-disk --launchd --desktop`
+- What each step needed:
+  1. AppleEFIRuntime and AppleEFINVRAM are linked but never started (`DORMANT`, tools/collection_probe.py). Started, the first panicked; they also write firmware variables.
+  2. `/model` in the device tree (efi/handoff.h, MacPro7,1): AMFI panics without it.
+  3. rootprobe/display.inc: the firmware's screen as a nub for Apple's IOBootFramebuffer.
+  4. IOHIDFamily's code-less plug-ins: without them no keyboard or pointer driver.
+  5. IOBluetoothFamily: bluetoothd waits for its controller service; Language Chooser and WindowServer wait for bluetoothd.
+- Result: build/vm-collection-60q6msdy (kernel build/vm-only-root-mount-iiehk3lu): the boot text is gone, the macOS pointer is on the screen, Language Chooser is in its event loop.
+- Diagnosis, VM only, written to guest.log through QEMU's debug port: `blade-crash=1`, `blade-exits=1`, `blade-threads=SECONDS` (every program's threads), `blade-trace=NAME,NAME` (files opened, programs started), `blade-stack=NAME`. Do not use `serial=1` with them: the emulated line slows the boot.
+
+## 20 December 01:12: LOGIN SCREEN ON THE BLADE (bare metal, no Linux, no VM)
+
+Source-built XNU started macOS 27.2.1 from the Micron to the login screen: photo `private/physical/login-20261220.jpg`,
+boot text `private/physical/boot-text-20261220.jpg`. Entry 88fbf2b0, the `hide_ec()` kernel. That confirms the cause of
+the stuck drivers. One boot so far. Owner's report: keyboard and pointer do not respond. No account exists, so no login.
+The sandboxd "Data/Stack execution not permitted" lines did not stop the boot. First blocker: input.
+
+**Input, cause and fix (staged, not installed, not booted):** with kernelmanagerd up, DriverKit's AppleUserHIDDrivers
+takes USB keyboards and mice; in the VM it crashes each time with "Library not loaded: .../DriverKit" (`private/vm/l51.log`).
+Seen in the VM only; assumed the same on the Blade. `dk=0` (XNU's own switch) turns DriverKit drivers off, so the kernel's
+IOHIDEventDriver matches. Added IOUSBHostHIDDeviceSafeBoot: without it only boot-protocol keyboards had a driver.
+The built-in trackpad is I2C (ELAN0406 on the Intel LPSS controller 00:15.0) and has no driver here: use a USB mouse.
+Kernel `build/root-mount-q9agknuu`. Test counts: build/tests.log (142 ran). Next: owner installs with "Install Blade Kernel Update".
+
+**USB storage drops out on the Blade (photo `private/physical/uas-errors-20261220.jpg`, guest clock 17:27):** launchd
+runs, but the Micron was enumerated 17 times, with reads and writes failing 0xe00002ca and APFS syncs failing. Cause
+(strong evidence, fix not booted): macOS drives it with UAS; the owner's Arch disables UAS for 152d:f583 in
+`/etc/modprobe.d/usb-ssd.conf`. Fix: `PLAIN_USB` in tools/collection_probe.py, Apple's own "Force BOT Protocol" rule for
+this drive. Kernel `build/root-mount-n49qz75z`, includes the input fix. Because writes failed, reset macOS too.
+Next: owner runs `python3 -I ~/blade-native27/tools/micron_install.py`, then F12.
+
+**Keyboard works on the Blade (owner, 20 December, entry 1813f2be); trackpad kernel staged, not booted.**
+At the owner's request the trackpad uses their own OpenCore kexts (OCUSB stick, copied to `private/opencore-trackpad`,
+pinned in tools/trackpad_kexts.py): VoodooI2C 2.9.1, VoodooI2CHID, VoodooInput 1.1.7, VoodooGPIO, VoodooI2CServices.
+Also needed: Apple's AppleTopCaseHIDEventDriver and AppleTopCaseDriverV2 (VoodooInput poses as model 641);
+`-vi2c-force-polling`; `windows_2015()` in tools/collection_probe.py (_OSI answer, in place of SSDT-XOSI; the owner's
+SSDT-GPI0 and SSDT-ELAN-I2C0 are not applied); in-kext parent classes in the linker copy. Kernel `build/root-mount-9x_mt3jk`,
+entry dfd25d7c. 143 tests ran, 139 passed, 4 skipped. Own fallback driver (compiles, unlinked, untested):
+`private/trackpad-fallback`. Next: owner runs `python3 -I ~/blade-native27/tools/install_survey.py --micron-entry`, then F12.
+
+**Voodoo kernel (entry dfd25d7c) booted on the Blade 20 December: login screen yes, trackpad NO (owner).** No log could be
+read: the Micron's macOS volume needs an administrator password on Arch. All driver tables of the linked kexts were checked and
+are sound, so the stop is at run time. Next kernel `build/root-mount-95cm5pxb`, entry 362cc5a5, staged, NOT booted: same drivers plus
+`rootprobe/trackpad_report.inc` (blade-trackpad-report=1), which shows the Voodoo messages, which of 11 drivers exist, the
+firmware's answers (_STA, _CRS, _DSM) and a direct question to the trackpad, for about 75 s before the login screen.
+143 tests ran, 139 passed, 4 skipped. First blocker: where the trackpad chain stops. Next: owner runs
+`python3 -I ~/blade-native27/tools/install_survey.py --micron-entry`, F12, photographs the report.
+
+**Report kernel (entry 362cc5a5) booted on the Blade 20 December; photo `private/physical/trackpad-report-20261220.jpg`.**
+The trackpad answers at I2C address 0x15, register 1. VoodooI2C's controller driver runs and publishes device nubs, but
+I2C0 has no ACPI children, so no VoodooI2CDeviceNub. On Arch the same TPD0 has _STA 15 and its siblings 0. Suspects, not
+proven: the _OSI patch has no effect, or SSDT-ELAN-I2C0 (sets I2CN, DTPD, TPDT...) is needed. Second blocker: the owner's
+USB mouse (1d57:fa61, port 3-10, mouse on interface 1) does not move the pointer, though the keyboard works; the arrow is
+drawn at the top left. Our personalities should match it; cause unknown, the next kernel must report USB/HID state too.
+Next: owner copies DSDT and SSDTs to `private/acpi` (root-only files; not MSDM), then test the fix against them offline.
+
+**Both pointer causes found, fixes staged, NOT booted (20 December): kernel `build/root-mount-r23lh1we`, entry 8e8dc749.**
+- Trackpad: TPD0._STA needs I2C0.I2CN & 1. The DSDT sets it with a module-level Store, which AppleACPIPlatform's ACPICA
+  does not run (it has the "Unsupported module-level executable opcode" message). `rootprobe/blade_dsdt.h` gives the Name
+  the value 1 in the RAM copy, plus the checksum, before AppleACPIPlatform starts. Same effect as SSDT-ELAN-I2C0.
+  Tested on the Blade's real DSDT (`private/acpi`): two bytes change. _CRS also needs OSYS >= 2012: `windows_2015()`.
+- USB mouse: our own list in `rootprobe/blade_usb.inc` lacked PCH port 10 (HS10, hotplug in the firmware). Added.
+- The report now also lists USB enumeration and every HID device with its report count; it ends early if the trackpad's
+  whole driver chain is up. 144 tests ran, 140 passed, 4 skipped.
+Next: owner runs `python3 -I ~/blade-native27/tools/install_survey.py --micron-entry`, then F12.
+
+**Entry 8e8dc749 booted on the Blade 20 December but stopped before the login screen** (photo
+`private/physical/hid-stall-20261220.jpg`: "kernelmanagerd stall (60s): 'IOHIDInterface' (a,20000001)"). 0x20000000 is
+kIOServiceModuleStallState: a matched rule names a driver that is not loaded. Best explanation: VoodooInput's actuator
+device matched "Actuator Event Driver - TopCase - 641", whose AppleActuatorDriver was not in our collection. It implies
+the trackpad chain now reaches VoodooInput, which is not otherwise shown. 96 rules named missing drivers.
+Fix, staged, NOT booted: AppleActuatorDriver added, the build drops rules that name a missing driver (now 0), and the
+report no longer queries busy devices. Kernel `build/root-mount-996ufu4v`, entry 8a5ef2c3. 144 tests ran, 140 passed, 4 skipped.
+Next: owner runs `python3 -I ~/blade-native27/tools/install_survey.py --micron-entry`, then F12.
+
+**Owner, 20 December: "mouse works now" on the Blade with entry 8a5ef2c3.** That boot confirms the AppleActuatorDriver fix
+(login screen back). Not yet clear whether the built-in trackpad works too, or only the USB mouse.
+
+**Next step, staged, NOT booted: the owner's own account.** Kernel `build/root-mount-wqsrfafj`, entry da866095.
+- `tools/set_account.py` (owner runs it; name and password never reach the chat, logs or this laptop's disk) writes
+  BLADE-ACCOUNT.BIN, a salted PBKDF2 hash plus the account's files, to the root of BLADEEFI, outside the EFI folder so
+  that the installers' backups do not copy it. FAT is not encrypted: delete it after the first login.
+- The loader leaves it in the last 16 KiB of the memory map's buffer; `rootprobe/darwin27/account.inc` checks it and
+  makes the account once, before opendirectoryd starts; an existing account is never changed. It also removes
+  opendirectoryd's old sqlindex, which it makes again.
+- The trackpad report appears only if Apple's trackpad driver is not up within 15 s.
+- 149 tests ran, 145 passed, 4 skipped. Typing a password at the login screen was never tested in the VM.
+Next: owner runs `python3 -I ~/blade-native27/tools/install_survey.py --micron-entry`, then
+`python3 -I ~/blade-native27/tools/set_account.py`, then F12 and logs in.
+
+**Blade result, 20 December about 02:45: entry da866095 stopped at the Apple logo. The owner never saw a login screen.**
+Evidence so far, all from older VM logs; the cause on the Blade is NOT proven:
+- The only VM run with an account and no automatic login (`build/vm-collection-bsel9f40`) also stopped after
+  "StartedAuthCopy". AppSSODaemon crashed 12 times in that wait, and 0 times in the run without an account (2rl2nuar),
+  where the login screen appeared after 95 s (59 s in ze9_oftb).
+- That crash: `+[POBaseSystemSupport getSystemVolumeUuid]` reads `kern.bootuuid`, gets nothing, and passes NULL to
+  `+[NSString stringWithUTF8String:]`. authd, login, LocalAuthenticationCore and CryptoTokenKit contain the same name.
+
+**Next, staged, NOT booted:** kernel `build/root-mount-s6nf3xgu`, entry 37ed7659 (replaces da866095).
+- `kern.bootuuid` = the volume group AF7BBCF8-... when opendirectoryd starts (also a folder name on Preboot; the hosted
+  port passes the group too). Not through /chosen boot-uuid, which would change how IOKit picks the root.
+- Boot log `/private/var/db/blade-boot.log` on the Data volume: crashes, program ends, loginwindow's own log, and the
+  login programs' threads from 60 s on, each minute. `tools/read_log.py` (read-only open) saves it with the owner's names
+  hidden to `private/boot-logs`. Not yet tried on the real Micron.
+Next: owner runs `python3 -I ~/blade-native27/tools/install_survey.py --micron-entry`, F12, waits 5 minutes at most, then
+in Arch `python3 -I ~/blade-native27/tools/read_log.py`.
+
+## 20 December, about 03:00: HOME SCREEN ON THE BLADE (owner's words: "working got to home scrren"), entry 37ed7659
+Bare metal, own account. The kern.bootuuid fix came with that boot. Boot log not read yet. Drawn in software, no Metal.
+
+**Goal now: graphics acceleration.** macOS 27 wants Metal 4 and has no Intel graphics driver; Tahoe's reached Metal 3.
+Found: the system image on the Micron already holds `/Library/GPUBundles/XnuCpuMetal.bundle` (Metal 4 device on Vulkan, from
+the owner's hosted project, through libvulkan_virtio and Linux). Plan, without Linux:
+1. Our kernel makes the Intel graphics run commands (`rootprobe/gpu_test.inc`). STAGED, not booted.
+2. A small kernel driver: memory objects, address spaces, submission, interrupts, with the interface Mesa's `xe` backend uses.
+3. Mesa 26.3.1's Intel Vulkan driver (anv, sources in `~/xnu86-kit/gpu-build/mesa/src`, read only) built for macOS x86_64 in
+   place of libvulkan_virtio. Blocked: building it needs Arch packages libclc and spirv-llvm-translator.
+4. The IOAccelerator service that names the bundle (hosted `XnuCpuMetal.kext`, minus its Linux calls), then WindowServer.
+The 3080 and the native 240 Hz display engine are later work.
+
+**Staged, NOT booted:** kernel `build/root-mount-7711hewz`, entry 9769148d (replaces 37ed7659). 45 s after opendirectoryd starts
+it runs one small list on the copy engine (two stores, a 64x64 fill) and one on the render engine (two stores). No display
+register is written. Results go to the boot log ("gpu RESULT"). 155 tests ran, 151 passed, 4 skipped.
+Next: owner runs `python3 -I ~/blade-native27/tools/install_survey.py --micron-entry`, F12, stays 3 minutes at the desktop, then in
+Arch `python3 -I ~/blade-native27/tools/read_log.py`.
+
+**Boot log read for the first time (03:12), `private/boot-logs/20261220-031256.log`.** It is from entry 37ed7659, the boot
+that reached the desktop: login state goes through to ContinueAfterDesktopReady, AppSSODaemon no longer crashes. The GPU test
+kernel 9769148d was NOT installed or booted yet (newest receipt in private/efi-backups is 37ed7659, 02:59 UTC).
+Reader fixes: macOS had added a fifth volume, and a growing file has space reserved behind its end. Still crashing in that
+boot: xprotectd 23 times, rapportd 14, corespotlightd 7. 155 tests ran, 151 passed, 4 skipped.
+
+## 20 December, 09:00: THE INTEL GPU RAN OUR COMMANDS ON THE BLADE (entry 9769148d, log 20261220-085635.log)
+Render engine PASS: two stores, 41 us. Copy engine: first store done, then stuck at the wait after the fill. Fault data 0x60007 =
+page 0x60007000, the last page of the test square: the copy engine's addresses go through the context's own address space, whose
+table was empty (inferred from the fault, not yet confirmed by a pass). No Metal yet; System Information shows no graphics.
+
+**Settings "About exited": cause proven.** Shared cache shift 0x100d7000 (fits 14 of 16 distinct first frames). Scrolling ->
+AppKit _PerfRegulatorStart -> work_interval_create(0x30000000, CA_CLIENT) -> our kernel's privilege check -> EPERM -> AppKit
+aborts. Any AppKit window could hit it; seen in AboutExtension (5) and GeneralSettings (1). Fixed in DARWIN27_UNITS
+(sys_work_interval.c). `tools/cache_symbols.py --slide HEX ADDRESS...` names crash frames. Spotlight's corespotlightd throws in
+-[SPCoreSpotlightTask _makeSIQueryWithQueryString:queryContext:] (unrecognised selector): not fixed.
+
+**Staged, NOT booted:** `build/root-mount-8c3hakq4`, entry 30f03148 (replaces 9769148d): the scroll fix; GPU test with four-level
+page tables, a command list, a copy of the real screen, and a 96-pixel green square near the lower left corner.
+155 tests ran, 151 passed, 4 skipped. Mesa's Intel build is still blocked: libclc and spirv-llvm-translator are not installed.
+Next: owner runs `python3 -I ~/blade-native27/tools/install_survey.py --micron-entry`, F12, 3 minutes, then `tools/read_log.py`.
+
+## 20 December, 09:30: INTEL GPU PASSES ALL THREE TESTS ON THE BLADE (entry 30f03148, log 20261220-091230.log)
+Render PASS, copy PASS (4096 of 4096 pixels), real screen PASS: 2560x1440 copied through our own page tables, 57408 of 57600
+sampled pixels equal, 17.0 ms at the idle clock (200 MHz). Owner: scrolling works, trackpad works, thinks they saw the square.
+Still no Metal: nothing in macOS uses the GPU yet.
+
+**Shutdown hangs** (owner; same end in every saved boot log): reboot_kernel suspends launchd, which happens only after the first
+unmount pass, and then never switches off. The last pass unmounts Data, where our boot log was still open and being written:
+main suspect, not proven.
+**Staged, NOT booted:** `build/root-mount-44_rtezo`, entry e8b06688 (replaces 30f03148). `rootprobe/darwin27/power_off.inc`: closes
+the log first; text on the screen; after 45 s stuck prints where, syncs and switches off; last resort the chipset's PM1a register
+(_S5 = 7) or 0xcf9 for restart. GPU test repeats the screen copy at 1450 MHz. 156 tests ran, 152 passed, 4 skipped.
+
+**Mesa:** libclc and spirv-llvm-translator are installed. Copy of the sources in `build/mesa`. Still missing on Arch: ninja flex bison
+python-yaml python-packaging (python-mako is in build/mesa/py).
+Next: owner installs those, then `install_survey.py --micron-entry`, boots, uses Shut Down. Then: GPU kernel driver + Mesa build.
+
+## 20 December, 09:40: MESA'S INTEL VULKAN DRIVER BUILDS FOR macOS; the Blade froze once
+**Freeze** (entry e8b06688, new part of log 20261220-092444 in 20261220-092444.new.log; the rest of that file is the older log).
+All GPU tests PASS, also at a higher clock (asked 1450, ran 1200 MHz: whole screen copied in 3.06 ms, 15.2 ms at 200 MHz). Log stops
+about 4-5 minutes in, roughly 2 minutes after the last GPU test, in normal activity. No shutdown had begun, so the shutdown fix is untested.
+No hardware error in Arch's journal or /var/crash. Cause UNKNOWN. Different from the good boot before: the clock test;
+modelmanagerd hit its memory limit 85 times (once before).
+**Staged, NOT booted:** `build/root-mount-gnzabpor`, entry 03899135 (replaces e8b06688): GPU test off (blade-gpu-test=1 to run it, 2 with the
+clock), `blade-beat` line every 10 s with free and wired memory, old log is cleared first. Shutdown fix unchanged. 156 tests ran,
+152 passed, 4 skipped.
+
+**Mesa 26.3.1 anv for x86_64 macOS:** `build/mesa/mbuild/src/intel/vulkan/libvulkan_intel.dylib` (26 MB, sha256 1e638a953c299df7), built by
+`mesa/build-intel.sh` + `mesa/intel-macos.patch` + `mesa/blade` (libdrm stand-in that calls an IOKit service named BladeGPU). Core entry points
+present. NEVER RUN yet: the BladeGPU service does not exist.
+**Next: the kernel driver BladeGPU** with the calls of include/drm-uapi/xe_drm.h that anv's xe backend makes: DEVICE_QUERY, GEM_CREATE,
+GEM_MMAP_OFFSET, VM_CREATE/DESTROY/BIND, EXEC_QUEUE_CREATE/DESTROY, EXEC, SYNCOBJ_*. Then XnuCpuMetal's accelerator service.
+
+## 20 December, 10:15: SHUTDOWN WORKS on the Blade; kernel service BladeGPU written, staged, NOT booted
+**Owner, entry 03899135:** shut down works. Log 20261220-094326: up about 197 s with no GPU test, no freeze, clean shutdown. Too short to
+rule out the earlier freeze (that one came 4-5 minutes in).
+**BladeGPU** (`rootprobe/blade_gpu.inc`, `rootprobe/gpu/`): the calls of Linux' xe driver that Mesa's Intel driver makes. `drm_core.h` holds
+memory, address spaces, queues and sync objects without hardware; `engine.h` the chip's settings (values read from Arch's i915 module:
+page attributes, cache table, known faults, register allow list) and the commands around each list. Only the render engine, one list
+at a time, polled (no interrupt yet), 8 s limit, then engine reset. Nothing is touched before the first program opens it.
+Clock stays the firmware's 200 MHz unless blade-gpu-clock=MHz. blade-gpu=0 leaves the service out.
+**Carried files** (`tools/gpu_payload.py`, `darwin27/gpu_files.inc`): the kernel writes Mesa, gpu-check and
+/Library/LaunchDaemons/local.blade.gpu-check.plist to the Data volume once per version. gpu-check starts 75 s after launchd loads it and reports
+into the boot log ("blade-gpu says"); its own output comes with tools/read_log.py.
+**Found before booting:** lld had turned Mesa's 9180 empty entry points into garbage addresses; cleared by tools/fixnulls.py and checked.
+**Evidence without the Blade:** tests/gpu/run.sh runs Arch's real Mesa 26.3.2 Intel driver on drm_core.h: 64 lists, 10356 commands, every
+address mapped, nothing left over. gpu-check passes on Arch's normal driver (2560x1440 frame 3.3 ms). 159 tests ran, 155 passed, 4 skipped.
+NOT tested anywhere: the IOKit part, the engine part and Mesa on macOS.
+**Staged:** `build/root-mount-lelc9tta`, entry abfc7bff (replaces 03899135). Low memory needed up to 0x5b12000 (before: 0x550b000).
+**Next:** `python3 -I tools/install_survey.py --micron-entry`, boot, wait 3 minutes at the home screen, shut down, `python3 -I tools/read_log.py`.
+Then the accelerator service for XnuCpuMetal.bundle (Metal 4) on top of it.
+
+## 20 December, after the 10:04 boot: BladeGPU starts on the Blade, Mesa crashed in our own code; fixed, staged, NOT booted
+**Log 20261220-101641 (entry abfc7bff):** about 596 s up with no freeze, clean shutdown. Files installed (3, error 0). BladeGPU came up at
+first use: subslices 0x3, clock request 0x6000000 (100 MHz measured), "ready". No list was run: gpu-check died (signal 11) before that.
+Crash loops still there: modelmanagerd 349, xprotectd 57, rapportd 48, corespotlightd 9.
+**Cause:** the build puts bladedrm_compat.h in front of bladedrm.c too, so bladedrm_open() called itself for ever (stack full).
+**Found by testing before another boot:** plain ioctl() in Mesa did not reach our calls; stat() of a missing path; and macOS gives a second
+mapping of an object the first one's address, with one release ending both (IOMemoryDescriptor::makeMapping). Mesa does map twice.
+Now one mapping for each object until it is closed. MAP_FIXED is refused (VK_EXT_map_memory_placed does not work).
+**Evidence:** tests/gpu/run.sh now also runs Arch's real Mesa through bladedrm.c over a stand-in for IOKit that shares mappings as Apple's
+does: 388 calls, 0 mappings left, 0 wrong releases; tests/gpu/shim_check.cpp for the mapping rules. 159 tests ran, 155 passed, 4 skipped.
+NOT tested: GPU lists from Mesa on the chip.
+**Staged:** `build/root-mount-d_wqtbub`, entry 165a4758 (replaces abfc7bff).
+**Next:** `python3 -I tools/install_survey.py --micron-entry`, boot, 5 minutes at the home screen, shut down, `python3 -I tools/read_log.py`.
+
+## 20 December, after the 10:31 boot: MESA'S INTEL VULKAN DRIVER WORKS ON THE BLADE'S GPU under macOS
+**Log 20261220-104342 (entry 165a4758):** gpu-check ALL PASS on real hardware: fill, compute shader, triangle 256x256, triangle 2560x1440 x60
+(every pixel right). 23.07 ms a frame at 200 MHz (Arch, full clock: 3.3 ms). Up 535 s, no freeze, clean shutdown. Crash loops unchanged.
+**Not yet:** the macOS desktop does not use it. **Next:** accelerator service that names XnuCpuMetal.bundle, then WindowServer.
+
+## 20 December, about 11:00: Metal service and plugin written, staged, NOT booted
+**What it is:** `metal/kext` (BladeMetalAccelerator, an IOAccelerator, joined to the collection) names `/Library/GPUBundles/BladeMetal.bundle`.
+The bundle is built by `tools/metal_bundle.py` from the owner's xnulinux plugin source (read only, 3 names changed), with
+the matching libxnu_m2v.dylib (72d2389e, from gpu-build/out-v3), the Vulkan loader and our Mesa. The installed XnuCpuMetal.bundle is not touched.
+**Order at boot:** gpu-check after 75 s (now also: GPU writes into the program's own memory); only if all pass it offers Metal
+(BladeGPU selector 2, root only) and runs `metal/metal_check.mm`: device, shaders from source, compute, triangle 2560x1440, IOSurface, Metal 4 compute.
+**On purpose not there yet:** display pipe and AGDC, so WindowServer keeps drawing in software.
+**Evidence:** gpu-check with the new shared-memory part ALL PASS on Arch's real driver; rig 65 lists, 0 broken. 160 tests ran, 156 passed, 4 skipped.
+NOT tested anywhere: the kext, the plugin with our Mesa, metal-check.
+Collection now 75,333,632 bytes, SURVEY_END 0x691c000; caps of 64 MiB raised to 256 in readback.py and install_survey.py (the loader's own limit).
+**Staged:** `build/root-mount-ap7b3onc`, entry 982ba0ce (replaces 165a4758).
+**Next:** `python3 -I tools/install_survey.py --micron-entry`, boot, 5 minutes at the home screen, shut down, `python3 -I tools/read_log.py`.
+Then: display pipe from XnuCpuMetal.cpp (screen mapped write-combined, no Linux header behind it), WindowServer on Metal.
+
+## 20 December, 11:02 boot (982ba0ce): METAL AND METAL 4 PASS on the Blade's Intel GPU, off screen
+**Evidence:** private/boot-logs/20261220-110347.log. Device "Intel(R) UHD Graphics (TGL GT1)", Metal 3 and Metal 4 yes; shaders from source 1442 ms;
+compute 65536/65536; triangle 2560x1440 every pixel right; window surface (IOSurface) every pixel right, 18.95 ms; Metal 4 compute 4096/4096.
+gpu-check ALL PASS again, shared memory included. Up 566 s, no freeze, clean shutdown. Crash loops unchanged (modelmanagerd 331, xprotectd 54, rapportd 45).
+
+## 20 December: WindowServer on Metal written, staged, NOT booted
+**What it is:** `metal/kext` is now built by `tools/metal_bundle.py` from the hosted XnuCpuMetal (accelerator, AGDC, display pipe), XnuDisplay (the
+framebuffer) and the surface client, with checked edits: scanout mapped write-combined and exactly as large as the screen, 60 Hz, no Linux channel.
+The GPU is started and Metal offered before WindowServer starts (blade_login_ready), then the screen as "blade-panel" instead of IOBootFramebuffer.
+**Way back:** rootprobe/darwin27/metal_try.inc. `/private/var/db/blade-metal-try` holds the kernel's UUID from the try until a shutdown from the menu;
+found at the next start, that start draws in software and leaves the GPU alone. blade-metal=0 switches Metal off for good.
+gpu-check no longer starts by itself (Disabled). WindowServer's own log goes to the boot log; the kext's lines too (xnudisplaypipe, xnuagdc, XnuDisplay).
+**Evidence:** builds and links; 161 tests ran, 157 passed, 4 skipped. The display pipe has drawn macOS 27 on the hosted Mac, never on this hardware.
+**Staged:** `build/root-mount-oekiizfy`, entry 5480d37d (replaces 982ba0ce). New: tools/register_kernel.py.
+**Next:** `python3 -I tools/install_survey.py --micron-entry`, boot, use the desktop, shut down, `python3 -I tools/read_log.py`.
+Then: GPU clock (200 MHz now), interrupts instead of polling, brightness.
+
+## 20 December, 11:13 boot (5480d37d): GPU, panel and display pipe start; WindowServer could not open the GPU
+**Evidence:** private/boot-logs/20261220-111740.log, photo private/physical/20261220_111323.jpg. CoreDisplay opened the pipe, took its capabilities and
+registered for notifications. Then 14 WindowServer crashes, all "Failed to create MetalDevice": vkCreateDevice -3 after Mesa's
+"/tmp/xdg-runtime-mesa-0 exists but has wrong owner". WindowServer's real user is root, its files belong to another user. No frame was drawn.
+**Cause:** anv_state_table_init wants an anonymous file; without memfd Mesa makes one in /tmp. Sandboxed programs would be refused as well.
+metal-check (root) did not show it.
+**Fix:** on macOS the table is one plain 1 GiB reservation, no file (anv_allocator.c, in mesa/intel-macos.patch). tests/gpu/state_table_check.c: 8 threads, 1.6 million entries right.
+161 tests ran, 157 passed, 4 skipped. The rebuilt driver has NOT run on the Blade.
+**Staged:** `build/root-mount-h9qc69o3`, entry 67d65a0c (replaces 5480d37d). Another kernel UUID, so it tries Metal again.
+**Next:** `python3 -I tools/install_survey.py --micron-entry`, boot, shut down, `python3 -I tools/read_log.py`.
+
+## 20 December, 11:20 boot (67d65a0c): THE macOS DESKTOP IS DRAWN BY THE BLADE'S INTEL GPU (Metal, WindowServer)
+**Evidence:** owner: works, but the pointer lags and two pointers show. private/boot-logs/20261220-113156.log: CoreDisplay swaps its frames itself, 855+
+frames, copy to the screen 2.0 ms on average, 2 frames not drawn within 500 ms (login), no hang, WindowServer never crashed, up 413 s, clean shutdown.
+**Slow:** most frames 40 to 250 ms apart, about 45 ms of each spent waiting for the GPU at 200 MHz.
+**Known gap:** 7 draws refused by metal2vulkan (StageSize, entry weight 104953 past the bound 99109): some effect is missing.
+**Second pointer:** not explained. Either IOFramebuffer draws its own into the picture or slow frames leave a trail; now counted.
+**Change:** GPU clock 1000 MHz while there is work, the firmware's 200 MHz after 100 ms without (blade-gpu-clock=N, 0 = off). Log lines: "blade-gpu: N lists",
+"blade-screens" (the screen's registers, read only, for a hardware pointer), "pointer moved", real CPU speed in blade-beat.
+**Risk:** boot e8b06688 froze about 2 minutes after a short test at 1200 MHz; cause still unknown.
+161 tests ran, 157 passed, 4 skipped.
+**Staged:** `build/root-mount-nfbfxyml`, entry f281abbf (replaces 67d65a0c), NOT booted.
+**Next:** install, boot, 5 to 10 minutes, shut down, `python3 -I tools/read_log.py`. Then: pointer on the chip's own cursor plane.
+
+## 20 December, 11:37 boot (f281abbf): 1000 MHz works, the pointer still trails; cause found
+**Evidence:** owner's video private/physical/20261220_114606.mp4 and private/boot-logs/20261220-114901.log. Two arrows only while moving; the kernel drew none
+of its own (0), so they are the old and new place of one pointer. Up about 630 s at 950-1000 MHz under load, no freeze, no hang, clean shutdown.
+**Cause:** the GPU wait fell from about 45 to about 4 ms a frame, but the best gaps stayed at 20-40 ms (about 27 frames a second). Reading of the code: our
+pretend 60 Hz refresh is waited for twice a frame (frame shown, next frame started). The panel itself runs at 240 Hz (48 frames in 200 ms).
+**Change:** pacing 120 Hz (xnulinux_hz=N); pointer on the chip's cursor plane (rootprobe/pointer.inc, gpu/pointer.h; blade-pointer=0 turns it off), through
+IOFramebuffer's hardware pointer. First display registers we write: 0x70080/84/88, 0x70140, 0x7017c. It takes buffer blocks 960-1023, which the firmware left free.
+162 tests ran, 158 passed, 4 skipped. None of them can show the pointer on the real screen.
+**Staged:** `build/root-mount-p32xi3qw`, entry 6eab6975 (replaces f281abbf), NOT booted.
+**Next:** install, boot, 5 minutes, shut down, `python3 -I tools/read_log.py`; look for "blade-pointer", "pointer picture", "pointer placed", frame gaps.
+
+## 20 December: pacing raised to the panel's own 240 Hz (owner asked)
+6eab6975 was never seen booted. Only change: default pacing 120 -> 240 Hz in the display pipe and the panel (xnulinux_hz=120 goes back).
+162 tests ran, 158 passed, 4 skipped.
+**Staged:** `build/root-mount-2vhs6w8g`, entry b6b726ad (replaces 6eab6975 or f281abbf), NOT booted.
+**Next:** as above: install, boot, 5 minutes, shut down, `python3 -I tools/read_log.py`; compare the frame gaps with 20261220-114901.log.
+
+## 20 December, 11:58 boot (b6b726ad): HARDWARE POINTER WORKS, smooth, one arrow (owner). Dragging windows flickers
+**Evidence:** private/boot-logs/20261220-120315.log: pointer placed 3808 times, 46 pictures, 0 refused; up 175 s, no hang, clean shutdown.
+**Dragging:** most frames 20 to 80 ms apart. The GPU is busy about 13 ms a frame (1335 ms for roughly 100 frames), the copy takes 2 ms: the rest is not
+explained, so on the processor's side or waiting. Pictures were copied over the visible one: torn frames, likely the flicker.
+**Change:** rootprobe/flip.inc: three hidden pictures, the chip turns to a finished one (0x7019c; blade-flip=0 turns it off); back to the firmware's
+picture for shutdown and crash text. GPU memory no longer cleared twice. entry/countdown.h: no HALT typing (owner asked), 3 seconds, any key cancels.
+rootprobe/darwin27/watch.inc (blade-watch=1, replaces blade-threads=60): samples WindowServer one second in four from 45 s after start, lines wR/wW;
+also "memories made" and "from one shown to the next handed in".
+163 tests ran, 159 passed, 4 skipped.
+**Staged:** `build/root-mount-hw55p_30`, entry 8212e36d (replaces b6b726ad), NOT booted.
+**Next:** install, boot, drag windows for a minute or two, shut down, `python3 -I tools/read_log.py`; name the wR/wW addresses (tools/cache_symbols.py).
+
+## 20 December, 12:24 log (8212e36d): page flips run, owner: "getting better", dragging still flickers; symbols in System Settings missing
+**Evidence:** private/boot-logs/20261220-122402.log, private/physical/20261220_121532.jpg. Clean shutdown after 296 s.
+Read with `python3 -I tools/watch_profile.py LOG BUILD_FOLDER FIRST LAST` (new: names the wR/wW samples).
+**WindowServer's main thread, sample by sample:** (1) each picture gets an extra full-screen colour pass on the GPU (CoreDisplay
+RunFullDisplayPipe) and waits for it; (2) that pass makes a colour table anew, all threads fighting for one lock (CurrentHeadroom);
+(3) the copy of a finished picture to its surface (_writeTwinsBack) waits for the translator's lowering thread, up to ~0.3 s;
+(4) new shaders are translated while the screen waits (~0.9 s once).
+**Cause of 1 and 2, from CoreDisplay's code, not yet proven on the Blade:** our display description (AGDC 0x711, linearization) lacked
+flag 4, "can change between pictures"; one picture then falls back to the GPU and that state keeps itself.
+**Change:** flag set (blade-color=0: as before); the colour tables that then come to our driver are logged (blade-color:), NOT applied,
+so colours may look slightly different. blade-log now WindowServer, System*, iconservices* (for the missing symbols).
+163 tests ran, 159 passed, 4 skipped.
+**Staged:** `build/root-mount-emkpwfwj`, entry 4c45f5bf (replaces 8212e36d), NOT booted.
+**Next:** install, boot, open Settings, drag, shut down, `python3 -I tools/read_log.py`; is RunFullDisplayPipe gone from the profile?
+Then apply the tables in the pipe's colour hardware; then 3 and 4; the symbols.
+
+## 20 December, 15:02 log (4c45f5bf): owner: "still not fixed"; the extra colour pass still runs
+**Evidence:** private/boot-logs/20261220-150218.log (up at least 205 s). RunFullDisplayPipe is in the main thread's samples as before.
+The colour tables (selector 7) and the matrix CoreDisplay sends are the identity (sampled places): not applying them is harmless.
+**From CoreDisplay's code:** after one picture that fell back, each colour step is marked "by the GPU" (1) in the pipe's wanted state
+and stays so; only a change of the surface's colour space sets it to "by the display" (2) again. The display mode is 2 (from the
+samples), so that gate is open. What made the first picture fall back is NOT known.
+**Change:** BladeMetal.bundle logs the pipe's state (blade-pipe:, with CoreDisplay's reasons at +0x914) and sets the stuck steps to 2,
+marked changed, between pictures, at most 12 times. CoreDisplay's own check decides again. blade-pass=0: only log.
+**Settings symbols:** Settings' own messages name no cause. Open lead, unproven: WindowServer draws refused by metal2vulkan as too
+large (entry weight 104953, bound 99109).
+163 tests ran, 159 passed, 4 skipped.
+**Staged:** `build/root-mount-hsnhb5ps`, entry 0fde732f (replaces 4c45f5bf), NOT booted.
+**Next:** install, boot, drag, shut down, `python3 -I tools/read_log.py`, then `grep -a blade-pipe` in the log. Reading tools: build/analysis.
+**Checked before installing (owner asked):** tests/test_pipe_state.py runs CoreDisplay's own AreOperationsSupportedInHW natively on a
+made-up pipe: stuck steps force the pass, after bladePipeLook it answers "no pass needed"; nothing else is changed. Not covered: what
+keeps the pass on in the real WindowServer, and the screen without it. Rebuilt with two more logged values: `build/root-mount-aul7rmw1`, entry 86aa3b5c
+(replaces 0fde732f, which was never installed), NOT booted.
+
+## 20 December 2026, 86aa3b5c booted: the "stuck mark" cause above was WRONG; the real one found
+**Boot (private/boot-logs/20261220-152136.log, up at least 302 s, no hang or panic lines):** the pass still ran in nearly every picture. Every
+blade-pipe line: mode 2, reasons 0x200, steps 3 3 0 3 2, shown the same. No step was 1, so nothing was ever given back.
+**Cause:** our answer to AGDC 0x711 for linearization (kind 4) had no plane mask at entry+4 (matrix and gamma have 1). IOPresentment
+(IOPresentmentCreateLinearizationDictionary) drops an entry that names no plane, so CoreDisplay knew no linearization at all, and
+SupportsLinearization(plane, true) said no: reason 0x200, a GPU pass per picture. The flag 4 added in 4c45f5bf sat on a dropped entry.
+**Fixed:** plane mask 1 (blade-color=0: as before). The give-back code is removed. The plugin now logs the entries CoreDisplay kept, and
+every 500 command lists how many passes ran.
+**Test (tests/test_pipe_state.py):** our real answer through IOPresentment's own pack and unpack code, then CoreDisplay's own check, in the state
+of the log: the old answer gives 0 entries and exactly 0x200; the new one gives 1 entry and no reason. Not covered: the real
+WindowServer, and how the screen looks without the pass.
+164 tests ran, 160 passed, 4 skipped, 0 failed.
+**Staged:** `build/root-mount-s4r_g58x`, entry 6b7d9a2c (replaces 86aa3b5c), NOT booted.
+**Next:** install, boot, drag windows, shut down, `python3 -I tools/read_log.py`, then `grep -a blade-pipe` in the log (passes should stay near 0).
+After that: the twin copy wait (up to about 0.3 s), shader translation hitches on the main thread, Settings symbols.
+
+## 20 December 2026, 6b7d9a2c booted: DRAGGING FIXED (owner: "way better no glitch when dragging windows")
+**Boot (private/boot-logs/20261220-155035.log, up at least 211 s):** "2500 command lists, 0 passes". The extra GPU pass is gone.
+**Refused draws:** 3 times in WindowServer, fixed_frag_lph_cph/cpf with a video (YCbCr) picture read in place, weight 104951/104953, bound 99109.
+Measured on Arch on the same GPU: one such picture 1.2-1.7 s, two 1.6-2.1 s to build; all fit a 128 KB stack.
+**Change (build/m2v, our own copy of metal2vulkan; the hosted trees are untouched):** bound 190000 for fragment functions only; the threads
+that build pipelines get a 16 MB stack (a heavy compute test overflowed the default 2 MB, which ends the process).
+Library d5504781 (was 72d2389e, kept in private/metal-old). Built with build/m2v/build-mac.sh, same exports.
+**Start arguments:** blade-watch, blade-trackpad-report and "System" in blade-log are off (they cost speed). To measure again, put them back.
+**metal2vulkan's own GPU tests on Arch (runtime crate):** icon, fetch and lone_fetch groups all pass. In the full set 13 tests failed: 3 pass
+when run alone, 10 repeat (device row alignment/placement, a source text check, a compute shader past the old bound). Not run on the
+original source, so "they failed before too" is an inference from their messages. The stack overflow test no longer overflows; whether it passes was not seen.
+**Settings symbols: cause NOT proven.** They were already missing at 03:19 (photo), before any Metal, so WindowServer's refused draws are
+not the cause. The symbol files are in the system image; the hosted Mac showed the symbols on 13 December. The log has no "Failed to find symbol".
+Idea to test: iconservicesd keeps finished icons (/Library/Caches/com.apple.iconservices.store); the ones drawn without Metal may be kept without
+their symbols. Test: in macOS `notifyutil -p com.apple.iconservicesd.clearCache.immediately` (name from the program's strings, effect not verified).
+164 tests ran, 160 passed, 4 skipped, 0 failed.
+**Staged:** `build/root-mount-2f9yll0z`, entry fc3c5f06 (replaces 6b7d9a2c), NOT booted.
+**Next:** install, boot, clear the icons, look at Settings, shut down, `python3 -I tools/read_log.py`; grep "XCM .* FAILED" (should be 0).
+After that: time in m2v per draw, waits for the GPU, the crash loops (modelmanagerd 60, xprotectd 18, rapportd 8, corespotlightd 7).
+
+## Wi-Fi and Bluetooth (2026-12-20)
+**fc3c5f06 result on the Blade:** booted 16:35-16:43 (log private/boot-logs/20261220-164417.log): 0 refused draws, 0 extra passes in 3000 command
+lists. Settings symbols and speed: the user has not said. Crash loops: modelmanagerd 206, xprotectd 38, rapportd 29, corespotlightd 8.
+**Card:** Intel BE200: Wi-Fi 8086:272b at 5b:00.0 (port 00:1b.3), Bluetooth USB 8087:0036 on PCH port 5 (already in the port list).
+**Drivers:** the owner's own from the OCUSB stick, copied with their OK to private/opencore-wireless (SHA256SUMS): AirportItlwm-Tahoe-BE200 2.4.0 and
+IntelBluetoothFirmware 2.5.3, pinned in tools/wireless_kexts.py; plus Apple's IO80211Family (1566.6) and corecapture. No missing symbols.
+Lilu, BlueToolFixup and IntelBTPatcher are not used. If low-energy devices fail, look at what IntelBTPatcher does (random address, LE scan commands).
+**bluetoothd:** three code changes in memory after the signature check, rootprobe/darwin27/bluetooth.inc (Intel as dongle maker, no Apple chip
+needed, USB instead of PCIe); gate blade-bt=0. The bytes were compared with the program in the system image.
+**Wi-Fi safety:** entry/isolate.h is unchanged; the card must be idle at handoff, its driver turns DMA on later. The NVMe port stays off.
+**Open risk:** macOS 27's airportd against the Tahoe-era IO80211Family and driver: never run together here. airportd may need a network service
+(networksetup -createnetworkservice).
+blade-log now names WindowServer, bluetoothd, airportd: the log may hold network names and addresses, never print those.
+164 tests ran, 160 passed, 4 skipped, 0 failed.
+**Staged:** `build/root-mount-cfziw9vu`, entry ab4e1d6d (replaces fc3c5f06; old prefix CHECKED_), NOT booted.
+**Next:** install, boot, look at Wi-Fi and Bluetooth in System Settings, shut down, `python3 -I tools/read_log.py`; grep "bluetoothd .* changed".
+
+**ab4e1d6d result on the Blade (log 20261220-170302.log):** home screen reached. Wi-Fi: the driver attached, en0 exists and airportd uses it; both scans
+ended with err 22, which the driver's setSCAN_REQ returns while the radio is not running (or a scan result is being given), so the firmware start is the suspect: NOT proven,
+its messages went to kprintf (no serial line here). Bluetooth: USB chosen, but BlueTool's "boot" script (Apple firmware) failed after 9 s with result 3 and
+bluetoothd then never made its dongle search (that happens at the next step, OI_HCI transport init with edx=1).
+**Changes:** 4th change in bluetooth.inc (the script call answers 0); kprintf/printf/IOLog of the two wireless drivers go to blade_say
+(collection_probe.wireless_log); rootprobe/wireless_report.inc (USB ids, FirmwareLoaded, AirportItlwm-Diagnostic*) at bluetoothd's start and at 60/120/180 s;
+read_log.py hides hardware addresses and SSIDs. build/analysis/chain.sh does build, stage, register, test.
+164 tests ran, 160 passed, 4 skipped, 0 failed.
+**Staged:** `build/root-mount-h2bs2e8w`, entry 7d36db6e (replaces ab4e1d6d; old prefix WIRELESS_), NOT booted.
+**Next:** install, boot, wait 3 minutes, try Bluetooth and Wi-Fi, shut down, read_log.py; grep "blade-wireless", "itlwm", "IntelFirmware", "blade-bt".
+
+**7d36db6e result on the Blade (log 20261220-171347.log):** the earlier radio suspicion was WRONG. The BE200 firmware starts, scans run and finish
+(77 passive scans), and the region went from 00 to GB, which a card normally learns from nearby routers. The scan RESULTS were refused: macOS 27's Apple80211Scan asks for request 11
+with 0x8e8 bytes, IO80211Family 25G342's getSCAN_RESULT answers EINVAL (22) unless it is 0x8e0. The new 8 bytes are at the end (0x8e0..0x8e7).
+Bluetooth: bluetoothd now gets past BlueTool and reports power On, then restarts itself in a loop: "Reset scan in LE_Scan: STATUS 718". Next Bluetooth item
+(first place to look: what IntelBTPatcher does to the LE scan commands). Not worked on, the user wants Wi-Fi first.
+**Change:** collection_probe.wifi_results: getSCAN_RESULT and getCURRENT_NETWORK take 0x8e8 (tests/test_micron.py checks both).
+Join (request 20): 27 sends 0x290 bytes; key 0x3c and RSN 0xd0/0xd2 are at the same places, the kernel reads found end at 0x278. NOT proven by a join.
+164 tests ran, 160 passed, 4 skipped, 0 failed.
+**Staged:** `build/root-mount-smnph6o_`, entry ddbd051d (replaces 7d36db6e; old prefix HEARD_), NOT booted.
+**Next:** install, boot, look for networks, try to join one, shut down, read_log.py; grep "Apple80211Scan", "itlwm".
+
+**ddbd051d result on the Blade (log 20261220-195149.log):** NETWORKS ARE LISTED (user confirmed; 0 scan failures). Joining: password box, then endless "connecting".
+airportd's [ASSOC] requests time out after 120 s; the radio never started a join (no AUTH state, only scans). Whether it waits in airportd or in the kernel's Wi-Fi
+family is NOT known: the family's messages did not reach our log. bluetoothd exited 14 times while the join waited; on the hosted setup the same symptom was a wait for
+bluetoothd (hosted-tahoe-status, 13 Dec), so it is a suspect, unproven. __waitForJoinResult gives up after ~10 s, so it alone is not the 120 s.
+**Change (diagnosis, not a fix):** IO80211Family's IOLog and CCLogStream messages -> "blade-wcl" lines (rootprobe/darwin27/wifi_log.inc, collection_probe.WIFI_LOG); formats
+naming an SSID or key are written without values, CCLogStream::log (prints keys) goes nowhere. airportd's waiting threads every 15 s, 20 rounds ("blade-airportd", aU = program
+side, aK = kernel side). read_log.py also hides bluetoothd's IRK/DHK/... values.
+164 tests ran, 160 passed, 4 skipped, 0 failed; 1104 shouldLog and 986 message calls checked in the collection.
+**Staged:** `build/root-mount-04e15sx8`, entry 7e7843a4 (replaces ddbd051d; old prefix JOIN_), NOT booted.
+**Next:** install, boot, join within ~3 minutes of the home screen, wait 1 minute, shut down, read_log.py; name the aU/aK addresses (cache_symbols, llvm-nm).
+
+**7e7843a4 result on the Blade (log 20261220-200409.log, 312 s):** CAUSE OF THE JOIN HANG SEEN. airportd's join (and stopEAPOL) sits in mach_msg inside
+EAP8021X _eapolcontroller_copy_loginwindow_config / _eapolcontroller_copy_status: a question to com.apple.network.EAPOLController, a configd plug-in that 26B131 ships for
+arm64e only (no Intel slice). launchd holds the service name for configd, nobody reads it. The kernel's join manager never got a request. Names: build/analysis/wifi/waits.py.
+**Change:** rootprobe/darwin27/bluetooth.inc `blade_absent`: the service names EAPOLController and captivenetworksupport (same problem, used by WiFiSettingsKit) are changed
+in memory in the shared cache's client libraries (.02, .03, by cdhash, after the page's signature check), so the lookup fails and the libraries answer at once. blade-absent=0 = off.
+Company (802.1X) Wi-Fi and captive login pages stay unavailable. 164 tests ran, 160 passed, 4 skipped, 0 failed. No VM run; the lookup failing quickly is read from the code, not seen.
+**Staged:** `build/root-mount-o3dmrmp8`, entry f9958bff (replaces 7e7843a4; old prefix ABSENT_), NOT booted. The Wi-Fi messages and airportd samples are still in.
+**Next:** install, boot, join, shut down, read_log.py; look for "blade-absent ... changed", JOIN_MANAGER transitions, itlwm AUTH.
+
+**f9958bff result on the Blade (log 20261220-201551.log, 276 s):** user: still does not join. But the EAPOLController wait is gone: the join now reaches the kernel's join manager,
+which refuses it 12 times ("unable to create join request", line 822 = the length at 0x244 is over 0x25; the message names the wrong field). Cause, read from both sides' code:
+27's join record (0x290) has no 4-byte "allowed auths" at 0x1fc, so later fields are 4 bytes earlier than 25G342's (0x38c) expects, and the family read 0xfc bytes past the request.
+**Change:** rootprobe/darwin27/wifi_join.inc: setASSOCIATE's call to IO80211Glue::sendIOUCToWcl goes through blade_join_send (collection_probe.wifi_join), which builds the old layout
+in a zeroed buffer, logs login type numbers only ("blade-join"), and wipes the copy. 164 tests ran, 160 passed, 4 skipped, 0 failed; one call changed, checked. Not run in a VM.
+**Staged:** `build/root-mount-qnetxbph`, entry 90d20d32 (replaces f9958bff; old prefix LAYOUT_), NOT booted.
+**Next:** install, boot, join, shut down, read_log.py; look for "blade-join answer", JOIN_MANAGER states, itlwm AUTH/ASSOC/RUN. The driver takes WPA/WPA2 personal only (no SAE in classifyLegacyAuth of the older source).
+
+**Note 2026-12-20:** the owner's network is WPA3. The AirportItlwm-Tahoe-BE200 binary in use (not the older source in ~/xnu86-kit) has SAE: startWCLJoin accepts upper auth bits 0x1c0f
+(0x1000 = SAE), ieee80211_sae_*, iwx_sae_join. So 90d20d32 is to be tried on WPA3 as it is; fall back to WPA2/WPA3 mixed mode or a WPA2 hotspot only if the log shows SAE failing.
+
+**Wi-Fi driver changed (owner asked, OK to download given 20 December):** AirportItlwm Fix31 Debug (2.4.0_FIX31_20261109) from github.com/Ersiter/Eric-AirportItlwm release FIX31-20261109,
+zip sha256 bd84262355d1947b0e3577aa86e59ddbd4d77831c1c6b2c55f0d012c98114f17 (matched GitHub), in private/eric-airportitlwm (zip/, x/); program sha256 04d64499...; Info.plist identical
+to the stick's copy (06f86dbf, still in private/opencore-wireless, pinned back in tools/wireless_kexts.py to undo). The collector script in the zip was read, not run.
+164 tests ran, 160 passed, 4 skipped, 0 failed; the collection holds the new driver's code and not the old one's. Join conversion (wifi_join.inc) still in.
+**Staged:** `build/root-mount-y1w42gay`, entry 4e885259 (replaces 90d20d32; old prefix ERIC_), NOT booted. Owner's network: WPA3.
+
+**4e885259 result on the Blade (log 20261220-210409.log, 581 s):** the join record is ACCEPTED now (WCLJoinRequest: lowerAuth OPEN, upperAuth WPA3_SAE, key CIPHER_PWD). Next refusal:
+"WCLJoinCandidateSelector No candidate matching request found", allow_auth=0x0. IO80211BSSBeacon::isOnRSNNetwork with SAE and no allow list (bit 30) wants a WPA3-only network
+(security & 0x48080 == 0x40000); 27 sends no allow list (it picks one auth). The owner's router is "WPA3", likely WPA2/WPA3 mixed.
+**Change:** wifi_join.inc sets allowed auths 0x40000100 (list valid + SAE) for SAE requests. 164 tests ran, 160 passed, 4 skipped, 0 failed.
+**Staged:** `build/root-mount-_jhh88o_`, entry e6f32b2d (replaces 4e885259; old prefix ALLOW_), NOT booted.
+
+**MILESTONE 2026-12-20: WI-FI WORKS in native macOS 27 on the Blade (owner confirmed), e6f32b2d (`build/root-mount-_jhh88o_`), WPA3 network, Eric-AirportItlwm Fix31 Debug.**
+The chain of fixes: scan result size 0x8e8 (collection_probe.wifi_results), EAPOLController/CaptiveNetworkSupport names made unfindable (bluetooth.inc blade_absent),
+join record converted to the 25G342 layout with the allowed-auth list set for WPA3 (wifi_join.inc). Not yet checked: captive login pages (off by design), company 802.1X (off).
+**Next:** Bluetooth (bluetoothd restart loop, LE scan status 718), then System Settings symbols, then speed. Diagnostics still on (Wi-Fi messages, airportd sampler, Debug driver).
+
+## 20 December: speed (owner: pointer feels 240 Hz, dragging a window feels 30 fps; Bluetooth and company Wi-Fi skipped)
+**From log 20261220-210409.log:** GPU busy 5-9% (e.g. 929 ms in 10 s, 1000 MHz). The pipe's 5 s reports: at most ~180 pictures handed in (~36 a
+second), while dragging 25-75 (5-15 a second), "from one shown to the next handed in" avg 21-30 ms: WindowServer's own time per picture, not the GPU,
+not the copy (0.8 ms). Background all session: modelmanagerd killed for memory (jetsam, reason 1/7) every ~1.3 s, each with a ReportCrashService,
+331 times; xprotectd and rapportd killed by code signing (reason 3/1) every ~10 s; bluetoothd's loop wrote 68,530 log lines (about 120 a second).
+An earlier boot without our Bluetooth changes (170302): bluetoothd exited once, 1284 lines.
+**Change:** blade-skip=modelmanagerd,xprotectd,rapportd (log_env.inc blade_skip_wanted, exec answers EPERM; launchd retries later);
+blade-bt=0 (Bluetooth left alone, it was skipped by the owner); blade-log=WindowServer only; airportd sampler only with blade-airportd=1;
+blade-watch=1 (WindowServer sampled one second in four, costs a little).
+164 tests ran, 160 passed, 4 skipped, 0 failed.
+**Staged:** `build/root-mount-izkusv8e`, entry a986a24b (replaces e6f32b2d; old prefix LIGHT_), NOT booted.
+**Next:** install, boot, drag windows for a minute, shut down, read_log.py; `python3 -I tools/watch_profile.py LOG BUILD FIRST LAST` for WindowServer's time.

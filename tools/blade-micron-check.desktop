@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Blade Partition Check (30 seconds)
+Comment=Back up the Micron EFI and install the partition check that keeps its result on screen
+Exec=/usr/bin/python3 -I /home/razer/blade-native27/tools/install_survey.py --micron-check
+Icon=drive-removable-media
+Terminal=false
+Categories=System;

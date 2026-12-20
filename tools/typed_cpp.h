@@ -24,6 +24,8 @@ template<class T> constexpr Layout describe(const char *name) {
     SITE(IOInterruptSource,"11");
     SITE(IOInterruptSourcePrivate,"1");
     SITE(IOInterruptAccountingReporter,"11");
+    SITE(BladeGPU,"12111112122212121");
+    SITE(AGXDeviceUserClient,"1211111212221212111211222211");
 #undef SITE
     __builtin_trap();
 }

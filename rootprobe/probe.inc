@@ -1,6 +1,22 @@
 #include "guard.h"
+#ifdef BLADE_LAUNCHD
+extern "C" unsigned blade_stuck_drivers(boolean_t print);
+#endif
+#include "usb_report.inc"
+#ifdef BLADE_DESKTOP
+#include "trackpad_report.inc"
+#include "wireless_report.inc"
+#include "gpu_test.inc"
+#include "blade_gpu.inc"
+#include "pointer.inc"
+#include "flip.inc"
+#include "power_port.inc"
+#endif
 #ifdef BLADE_ROOT_MOUNT
 #include "bsd_device.h"
+#endif
+#ifdef BLADE_DESKTOP
+#include "display.inc"
 #endif
 static bool blade_read_id(IORegistryEntry *chosen, const char *key, char *out)
 {
@@ -22,6 +38,25 @@ static unsigned blade_usb_id(IORegistryEntry *entry, const char *key)
     OSSafeReleaseNULL(obj);
     return val;
 }
+#ifdef BLADE_LAUNCHD
+// On the Blade one driver never finished starting (19 December), and everything behind it on IOResources waits too.
+// Name it while the text screen is still there, then go on.
+static void blade_report_stuck_drivers(void)
+{
+    unsigned waited = 0;
+    while (blade_stuck_drivers(false) && waited < 20) {
+        IOSleep(1000);
+        waited++;
+    }
+    if (!blade_stuck_drivers(true)) {
+        IOLog("Blade Native 27: all drivers finished starting (%u s)\n", waited);
+        return;
+    }
+    blade_boot_volume();
+    IOLog("Blade Native 27: a driver is still starting. PHOTOGRAPH THIS SCREEN. Going on in 45 seconds.\n");
+    IOSleep(45000);
+}
+#endif
 kern_return_t
 #ifdef BLADE_ROOT_MOUNT
 IOFindBSDRoot(char *name, unsigned int capacity, dev_t *device, u_int32_t *flags)
@@ -30,6 +65,11 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
 #endif
 {
     BladeRoot guard;
+    // AppleEFIRuntime normally does this when NVRAM is ready. It can write firmware
+    // variables and is left out, so finish the same steps for the RAM-only copy:
+    // platform UUID, and hw.osenvironment, which launchd reads first.
+    if (IOPlatformExpert *platform = IOService::getPlatform()) platform->registerNVRAMController(nullptr);
+    else panic("Blade Native 27: no platform expert");
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     if (!chosen || !blade_read_id(chosen,"blade-volume-uuid",guard.volume)
         || !blade_read_id(chosen,"blade-partition-uuid",guard.partition) || !guard.ready())
@@ -41,17 +81,33 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
         panic("Blade Native 27: external root identity differs from the bound image");
 #endif
     OSString *uuid = OSString::withCString(guard.volume);
-    OSDictionary *match = IOUUIDMatching();
-    if (!match || !uuid) panic("Blade Native 27: no UUID matcher");
+    // Wait for the volume itself. AppleFileSystemDriver would announce it as
+    // boot-uuid-media, but on the Blade it never starts: something ahead of it
+    // holds up matching on IOResources.
+    OSDictionary *match = IOService::serviceMatching("IOMedia");
+    const OSSymbol *key = OSSymbol::withCString("UUID");
+    if (!match || !uuid || !key || !IOService::propertyMatching(key,uuid,match))
+        panic("Blade Native 27: no UUID matcher");
+    key->release();
+#ifdef BLADE_VM_DISK
+    // Test kernels only: let the volumes appear before anyone asks for them.
+    uint32_t wait = 0;
+    if (PE_parse_boot_argn("blade-wait", &wait, sizeof(wait))) {
+        IOSleep(wait);
+        IOLog("Blade Native 27: boot volume request held back %u ms\n", wait);
+    }
+#endif
     IOService::publishResource("boot-uuid",uuid);
     uuid->release();
-    IOService *resource = IOService::waitForMatchingService(match,60ULL*kSecondScale);
+    IOService *media = IOService::waitForMatchingService(match,60ULL*kSecondScale);
     match->release();
-    if (!resource) panic("Blade Native 27: external volume timeout");
-    OSObject *obj = resource->copyProperty("boot-uuid-media");
-    resource->release();
-    IOService *media = OSDynamicCast(IOService,obj);
-    if (!media || !media->metaCast("IOMedia")) panic("Blade Native 27: no media");
+    if (!media) blade_usb_report();
+    if (!media->metaCast("IOMedia")) panic("Blade Native 27: no media");
+    IOSleep(3000);   // let the late drivers settle, then show which ones started
+    blade_boot_volume();
+#ifdef BLADE_LAUNCHD
+    blade_report_stuck_drivers();
+#endif
 #ifdef BLADE_ROOT_MOUNT
     media->retain();
 #endif
@@ -65,8 +121,13 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
             if (!guard.matchesVolume(id,len)) panic("Blade Native 27: wrong volume");
         } else {
             bool usb = node->metaCast("IOUSBHostDevice") != nullptr;
-            guard.ancestor(node->metaCast("IOMedia") ? id : nullptr,len,usb,
-                usb ? blade_usb_id(node,"idVendor") : 0,usb ? blade_usb_id(node,"idProduct") : 0);
+            unsigned vendor = usb ? blade_usb_id(node,"idVendor") : 0;
+            unsigned product = usb ? blade_usb_id(node,"idProduct") : 0;
+#ifdef BLADE_VM_DISK
+            // Test kernels only: let QEMU's USB disk stand in for the Micron bridge.
+            if (vendor==0x46f4 && product==1) { vendor = 0x152d; product = 0xf583; }
+#endif
+            guard.ancestor(node->metaCast("IOMedia") ? id : nullptr,len,usb,vendor,product);
         }
         OSSafeReleaseNULL(prop);
         IORegistryEntry *next = node->copyParentEntry(gIOServicePlane);
@@ -93,6 +154,13 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
     name_property->release();
     major_property->release();
     minor_property->release();
+#ifdef BLADE_DESKTOP
+#ifdef BLADE_VM_DISK
+    blade_publish_display(false);
+#endif
+#endif
+    // As Apple's IOFindBSDRoot ends: until this, programs cannot look up any disk.
+    IOService::setRootMedia(media);
     media->release();
     return KERN_SUCCESS;
 #else

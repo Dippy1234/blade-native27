@@ -24,8 +24,9 @@ def regular(path):
     require(stat.S_ISREG(os.fstat(f.fileno()).st_mode))
     return f
 
-def system(f,offset,size):
-    require(offset>=0 and offset%BLOCK==0 and size%BLOCK==0 and offset+size<=os.fstat(f.fileno()).st_size)
+def system(f,offset,size,used=False):
+    """used: macOS has run from it, and may have added volumes of its own (Update, Recovery)."""
+    require(offset>=0 and offset%BLOCK==0 and size%BLOCK==0 and offset+size<=f.seek(0,os.SEEK_END))   # works for a partition too
     count=size//BLOCK
     def read(i,kind):
         require(0<=i<count)
@@ -57,7 +58,7 @@ def system(f,offset,size):
     limit=field(sb,180,'I')
     require(0<limit<=100)
     volumes=[x for x in struct.unpack_from(f'<{limit}Q',sb,184) if x]
-    require(len(volumes) in (1,4) and len(set(volumes))==len(volumes))
+    require((len(volumes) in (1,4) or used and 4<len(volumes)<=16) and len(set(volumes))==len(volumes))
     def physical(i,kind):
         b=read(i,kind)
         require(field(b,8)==i and 0<field(b,16)<=xid)
@@ -80,14 +81,14 @@ def system(f,offset,size):
         require(role not in by_role and any(vol[240:256]) and any(sb[72:88]))
         by_role[role]=dict(block=block,uuid=str(uuid.UUID(bytes=vol[240:256])).upper(),
                            group=str(uuid.UUID(bytes=vol[1008:1024])).upper(),tx=tx)
-    require(set(by_role) in ({1},{1,64,16,8}))
+    require(set(by_role) in ({1},{1,64,16,8}) or used and set(by_role)>{1,64,16,8})
     root=by_role[1]
     result=dict(role='System',volume=root['uuid'],container=str(uuid.UUID(bytes=sb[72:88])).upper(),
                 grouped=bool(uuid.UUID(root['group']).int),xid=xid,volume_block=root['block'],
                 checkpoint=max(checkpoint)[1],size=size)
     if len(volumes)>1:
         require(result['grouped'] and root['group']==by_role[64]['group']==by_role[64]['uuid'])
-        require(len({r['uuid'] for r in by_role.values()})==4)
+        require(len({r['uuid'] for r in by_role.values()})==len(volumes))
         require(not any(uuid.UUID(by_role[r]['group']).int for r in (8,16)))
         result['members']={name:by_role[r] for name,r in [('Data',64),('Preboot',16),('VM',8)]}
     return result

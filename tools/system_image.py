@@ -91,13 +91,14 @@ def binding(f,meta):
         'static const unsigned long long root_blocks[][2]={'+','.join(
             '{%dULL,%dULL}'%(n,field(block(n),0)) for n in indices)+'};',''])
 
-def compile_bound_efi(work,config,ranges,extra=(),*,name='BOOTX64',objects=()):
+def compile_bound_efi(work,config,ranges,extra=(),*,name='BOOTX64',objects=(),image_base=None):
     binary=work/(name+'.EFI')
     obj=work/(name+'.obj')
     sp.run(['clang','-Isrc/xnu/pexpert','-include',ranges,'-include',config,'--target=x86_64-pc-windows-msvc',
         '-DBLADE_PREFLIGHT',*extra,'-Wall','-Wextra','-Werror','-O2','-ffreestanding','-fshort-wchar','-fno-stack-protector',
         '-mno-red-zone','-c','efi/main.c','-o',obj],check=True)
-    sp.run(['lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application','/entry:efi_main',
+    base=[] if image_base is None else [f'/base:{image_base:#x}']
+    sp.run(['lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application','/entry:efi_main',*base,
             '/out:'+str(binary),obj,*objects],check=True)
     return binary
 
