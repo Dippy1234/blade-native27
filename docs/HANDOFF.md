@@ -73,8 +73,9 @@ multi-finger touch gestures; **the start-up picker**; Use the Whole Drive (2 TB)
 ## 6. Build and update loop (on the Blade, from `~/blade-native27`)
 
 ```
-python3 tools/root_mount.py ... --surface --internal build/surface-install/result.txt   # internal macOS kernel build
-python3 tools/root_mount.py ... --surface --recovery                                    # Recovery kernel build
+# kernel builds (the full option list is in STATUS.md, e.g. its line with "--laptop --launchd --desktop --surface"):
+python3 tools/root_mount.py SYSTEM_IMAGE --laptop --launchd --desktop --surface --internal build/surface-install/result.txt
+python3 tools/root_mount.py SYSTEM_IMAGE --laptop --launchd --desktop --surface --recovery
 python3 tools/surface_write.py                    # stage: picker + both loaders + startup/ files (no writing)
 bash test.sh                                      # 165 tests, 4 skipped is normal
 python3 tools/surface_install.py extras           # installer app, script, startup/ files onto BLADE-DATA
