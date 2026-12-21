@@ -104,6 +104,11 @@ blade_trace(struct proc *p, unsigned int code, const syscall_arg_t *args, int er
 		path = 0;
 		break;
 	default:
+		/* Any other call that fails: its number, error and first three arguments. */
+		if (error != 0) {
+			blade_say("blade-trace %s[%d] call %d error %d args %#llx %#llx %#llx\n", proc_best_name(p), proc_getpid(p),
+			    (int)code, error, (unsigned long long)args[0], (unsigned long long)args[1], (unsigned long long)args[2]);
+		}
 		return;
 	}
 	if (path != 0 && copyinstr(path, text, sizeof(text), &length) != 0) {

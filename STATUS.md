@@ -998,3 +998,340 @@ blade-watch=1 (WindowServer sampled one second in four, costs a little).
 164 tests ran, 160 passed, 4 skipped, 0 failed.
 **Staged:** `build/root-mount-izkusv8e`, entry a986a24b (replaces e6f32b2d; old prefix LIGHT_), NOT booted.
 **Next:** install, boot, drag windows for a minute, shut down, read_log.py; `python3 -I tools/watch_profile.py LOG BUILD FIRST LAST` for WindowServer's time.
+
+## 20 December: Surface Laptop Studio (2021) port requested
+Owner wants macOS 27 on a Surface Laptop Studio (2021, i7-11370H class, Iris Xe): installer as a macOS app on the Blade that downloads
+UniversalMac_27.2.1_26B131_Restore.ipsw from Apple (owner approved) and makes a bootable USB stick; the stick installs to the Surface's internal disk
+beside Windows (owner's choice; plan: stick-only boot first, internal disk after it works). Apple's Intel Recovery has no macOS 27.
+Known differences: keyboard/trackpad through the Surface Aggregator (no VoodooI2C), Iris Xe instead of UHD, Wi-Fi card unknown, BitLocker likely.
+**Step 1:** tools/surface_survey.ps1 (read only, Windows) -> surface-survey.txt. Not run yet.
+**Stick:** at the owner's request the 64 GB Samsung FIT (was "TAHOE", their OpenCore Tahoe recovery stick) was erased on 20 December 22:03
+after a verified backup (93 files, 1.1 GB: private/tahoe-stick-backup-20261220, checksums in private/tahoe-stick-backup-20261220.sha256). Now GPT + one
+FAT32 partition "BLADE" with blade-surface/surface_survey.ps1 and README.txt. To restore the old stick: format FAT32, copy the backup folder back.
+**Correction (owner, 22:05):** the Surface runs macOS 26 (not Windows). New read-only checker for it: tools/surface_survey_mac.sh (OpenCore version,
+boot-args, non-Apple kexts, PCI ids, input devices, disks). The Mac app can then run on the Surface's own macOS 26 and reuse its working kexts.
+
+## 21 December: Surface Laptop Studio survey read (private/surface/surface-survey.txt; kexts in private/surface/EFI, settings files NOT copied)
+macOS 26.7.4 (25G429) on OpenCore 1.0.8, SMBIOS MacBookPro16,2, i7-11370H, 16 GB, Iris Xe 8086:9A49 (Blade: 9A60), panel 2400x1600 at 120 Hz (Blade
+flip code assumes 2560x1440), Wi-Fi Intel 8086:2723 (AX200 family) on ForbiddenItlwm 0.8.0 (AirportItlwm 2.4.0 also in EFI), Bluetooth off.
+Keyboard + touchpad: Surface Aggregator over UART (UA00) via BigSurface 1.1.1 + VoodooSerial + VoodooInput (no Lilu needed); touch screen:
+owner's own SurfaceTHC 0.5.0 (THC0 8086:A0D0). Also WhateverXe/AppleALC/VirtualSMC/NVMeFix (Lilu). NVMe: WD 15b7:5015, 2 TB: EFI, APFS container
+disk1 "Storage" 1 TB EMPTY (745 KB), APFS container disk2 macOS 26 (32 GB used). No FileVault.
+Plan proposed: 1) Surface kernel build, booted from the Micron carried to the Surface (no write to the Surface); 2) Mac app on the Surface's
+macOS 26 + install into the empty Storage container (needs owner OK for that container).
+**21 December, Surface step 1 (no Surface write, no Micron change):** efi/surface_check.c -> build/surface/SURFACE-CHECK.EFI (28 KB, builds -Werror;
+NOT rehearsed in OVMF: no VM without the owner's OK). Read only: CPU signature and clock leaves 0x15/0x16 (the kernel's 0003 patch accepts only model
+0x8D with ratio 120/2; the Surface's i7-11370H is model 0x8C), the low range [1 MiB, 0x8e03000) the loader needs, every PCI device with address
+(for a Surface isolation table: its WD NVMe must be detached like the Blade's Arch disk), screen, ACPI tables, start-up USB controller. Writes only
+\SURFACE-CHECK.TXT on the stick. Put on the BLADE stick as \EFI\BOOT\BOOTX64.EFI; the owner's OpenCore copy on the stick moved to
+/surface-opencore-copy (unchanged). Owner wants, later, the Surface's 2 TB disk wiped for macOS 27 (ask again before: it removes macOS 26 + OpenCore).
+**21 December 00:47, photo private? (owner's Downloads/20261221_004736.jpg):** the owner started the MICRON (ESP 3DCBF6D9) on the Surface, not the
+stick. The Blade entry ran and refused safely: "Staged, Blade CPU or ART profile mismatch", XNU not started. Learned: screen 2400x1600 GOP format 1;
+195 map descriptors, 15917 MiB free; range [0x100000, 0x8E03000) FREE at snapshot (same as the Blade); ACPI present; started from
+PciRoot/Pci(0xD,0x0)/USB(0x1,0x0) = Thunderbolt xHCI 0:d.0 (address 0x68, the Blade's start-up controller is at 0x68 too); 8 processors.
+Still needed from the stick's SURFACE-CHECK: CPU leaves, the PCI list with addresses.
+**21 December, owner's choice for the Surface:** NOT on the Micron (leave it untouched). A Recovery-style USB on the 64 GB BLADE stick (owner chose it over a
+128 GB drive: needs the macOS 27 system, 29 GB used, rebuilt in a container under 64 GB). Owner wants Recovery to download macOS like a real Mac.
+Facts given: Apple's servers do not offer macOS 27 to Intel Macs; turning Apple's UniversalMac IPSW into the Intel system needs this whole Linux
+pipeline (hao runtime, group image, kernel collection). Proposed instead: the stick carries the ready system and "Install macOS 27" copies it to the
+internal disk (download later, if ever). Surface facts so far: CPU 0x806c1 ART 2/172 @38.4 MHz; isolation targets NVMe 0x100 15b7:5015, port 0x30
+8086:9a09, PCH xHCI 0xa0 a0ed, THC 0x86 a0d0; boot xHCI 0x68 9a13; Eric AirportItlwm matches 0x2723; BigSurface-SLS1 + VoodooSerial (a0a8) + SurfaceTHC 0.5.0
+(a0d0); VoodooI2C would also match a0e8 (drop that personality for the Surface); OpenCore adds SSDT-SLS/RHUB/RTC0 (fake EC/USBX/PNLF, RHUB off, RTC0).
+
+## 21 December: FIRST SURFACE KERNEL BUILT (not booted; not staged anywhere; Micron untouched)
+`python3 tools/root_mount.py build/system-26B131-group-5moi1w0g/disk.img --laptop --launchd --desktop --surface` -> `build/surface-mount-iukvziri`
+(collection c97d31f5…, APFS-ENTRY 7c90368f…). Surface-only pieces, all behind BLADE_SURFACE or --surface so every Blade build is byte-identical:
+patches/0005-surface-tigerlake-up3.patch (0003 + model 0x8C with ART 2/172, via blade_cpu.archive(surface=True) -> build/surface-cpu);
+efi/art.h Surface profile; entry/isolate.h Surface table (NVMe 0x100, root port 0x30, PCH xHCI 0xa0, touch 0x86; GPU 0x10);
+efi/collection_entry.h boot xHCI 8086:9A13; rootprobe/blade_usb.inc Surface port lists (9A13 1-5, A0ED 1-10 + 13-16, guessed: not verified);
+tools/surface_kexts.py (BigSurface 1.1.1 + VoodooSerial + BigSurfaceHIDDriver + its VoodooInput 1.1.4, SurfaceTHC 0.5.0; no VoodooI2C);
+tools/surface_stage.py (stick layout: ESP 512 MiB, root 57 GiB, partition 7AEC3B2B…). Graphics: no BladeGPU match (9A49), so software drawing.
+Not done: OpenCore's SSDT-SLS/RTC0/RHUB are not injected (fake EC, USBX, PNLF, RTC0); the container is still 100 GB (must shrink to 57 GiB);
+the Recovery-style installer; Wi-Fi download (owner requires it).
+164 tests ran, 160 passed, 4 skipped (earlier runs had one known timing race in test_copy_readback: O_DIRECT read after a buffered write).
+**21 December, owner's final Surface design:** the USB stick holds the kernel, loader and installer and works as the boot menu (like OpenCore);
+Recovery = Apple's genuine macOS 26 Recovery started by the owner's OpenCore from the stick; "Install macOS 27" downloads Apple's macOS 27 over
+Wi-Fi and installs to the 2 TB drive (erases it: ask first); after the first macOS 27 start from the stick, the loader files are copied onto the
+internal drive's EFI so it starts without the stick. Needed: NVMe driver in the Surface collection and NO NVMe isolation once the root is internal;
+a macOS-native port of the image pipeline (IPSW + hao runtime -> Intel macOS 27) runnable in Recovery (no Python there).
+Proposed first proof (before the long installer work): copy the ready macOS 27 container into the empty 1 TB "Storage" partition (owner allowed
+its use 21 Dec) and start it from the stick.
+
+## 21 December 01:30: SURFACE RECOVERY STICK WRITTEN (not booted yet)
+`tools/root_mount.py ... --laptop --launchd --desktop --surface --recovery` -> build/surface-mount-9gc344vl (collection f8b5e244…), then
+`tools/surface_write.py --write` (stage in build/surface-stage, entry b9ab613b…, ESP 4549ff68…): the 64 GB Samsung FIT (090c:1000) now has
+GPT 1 BLADE-EFI FAT32 1 GiB (EFI/BOOT/BOOTX64.EFI + EFI/BLADE27/FLAT.BIN), 2 Recovery HFS+ = Apple BaseSystem 25G83 (from the TAHOE stick's
+BaseSystem.dmg, qemu-img convert), 3 BLADE-DATA FAT32. Readback of GPT, ESP and Recovery matched.
+Recovery build: BLADE_RECOVERY (guard accepts USB 090c:1000 and the HFS+ partition as root media; vfs_mountroot tries hfs; loader checks the HFS+
+header; boot log to /blade-boot.log on the Recovery partition if writable; 27-only Wi-Fi rewrites left out of the collection), loader may start
+from the Thunderbolt xHCI (0x68, 9A13) or the PCH xHCI (0xa0, A0ED, then not isolated but stopped as the boot controller). Args include -v.
+164 tests ran, 160 passed, 4 skipped. Not done: SSDTs from OpenCore, USB port numbers unverified, the installer itself.
+**Next:** owner boots the Surface from the stick (Volume Down + Power), photographs where it stops.
+**01:30 boot (photo Downloads/20261221_012958.jpg):** "Verified collection and boot arguments ready" (Surface clock profile and HFS+ Recovery
+check pass), then "blocked by an unknown bus master, storage or boot USB": the stick was on the PCH xHCI (Pci 0x14, port 4), so the Thunderbolt
+xHCI 0:d.0 stayed an unlisted bus master. Fixed: it is now a Surface isolation target too; whichever controller the drive is on is skipped
+(iso_skip) and stopped as the boot controller. Stick rewritten (loader only changed), readback matched. 164 tests ran, 160 passed, 4 skipped.
+**01:40 boot (photo 20261221_014016.jpg):** countdown passed, "Preparing hardware and XNU handoff", then "isolation refused by touch controller
+0:10.6" (its firmware driver stays bound after DisconnectController); everything was restored. Fixed: new ISO_QUIESCE action for it (try to detach,
+bus mastering off regardless). Stick rewritten, readback matched; 164 tests ran, 160 passed, 4 skipped.
+**01:54 boot (photo 20261221_015426.jpg):** froze silently after "Preparing hardware and XNU handoff" (no cancel line). Unknown which step:
+isolation (touch controller with bus mastering off under a live firmware driver is a suspect), boot USB stop, ExitBootServices, or early kernel
+(XNU's early marker goes to serial only). Stick rewritten with Surface-only progress lines (each isolation target, boot USB controller, leaving
+firmware) and a green bar painted on the framebuffer after ExitBootServices, just before the jump into the kernel. 164 tests ran, 160 passed, 4 skipped.
+**02:0x boot (owner):** GREEN BAR SEEN: the loader isolated everything, left the firmware and jumped into the kernel; the kernel then stops before
+its first console text. Clock data (ARTFrequency 38.4 MHz, patch 0005 for model 0x8C 2/172), screen address (0x4000000000, same as the Blade)
+and the reserved range all check out. New Surface-only diagnostic kernel surface-mount-vvpf02eb: rootprobe/surface_marks.c wraps
+kernel_debug_string_early (each early step's name written on the screen, 8x16 console font at 2x, numbered) and panic (red bar + message),
+through PML4 slot 492 of IdlePML4 with uncached 2 MiB pages; the originals are renamed in copies of kdebug.o/debug.o (llvm-objcopy), Blade
+builds unchanged. Stick rewritten, readback matched; 164 tests ran, 160 passed, 4 skipped.
+**02:04 boot (photo 20261221_020446.jpg):** all isolation steps listed, boot USB stopped, green bar, then NO kernel step text: the stop is before
+i386_init's first kernel_debug_string_early (inside vstart, pal_i386_init, tsc_init or rtclock_early_init). New diagnostic kernel
+surface-mount-344lkedd also wraps PE_init_platform (captures the boot args), serial_init, pal_i386_init, tsc_init, rtclock_early_init,
+cpu_data_alloc, cpu_desc_init/load, cpu_syscall_init (yellow line before, green "done" after; renamed in copies of their objects and inside
+intel-acpi.a); drawing also works on the boot page tables when they lie inside the kernel image. Stick rewritten; 164 tests ran, 160 passed, 4 skipped.
+**02:1x boot:** still only the green bar. Found: (1) my marks refused to draw on XNU's BootPML4 (it is in __HIB below kaddr) and before
+PE_init_platform (no boot args yet): fixed (any root below 4 GiB; Surface GOP constants as fallback). (2) XNU's early exception handler
+vstart_trap_handler is a bare hlt, so any fault before the master IDT freezes silently. Surface builds now replace it (renamed in locore.o):
+red bar + RAX/RCX/RDX, trap frame, CR2, bytes at the faulting RIP. Owner's Surface OpenCore config (TAHOE backup, PlatformInfo not read):
+Cpuid1Data 0x000A0655 (Comet Lake spoof), ProvideCurrentCpuInfo, AppleXcpmCfgLock + AppleXcpmExtraMsrs (locked MSRs), DisableIoMapper,
+boot-args -v keepsyms=1 debug=0x100, csr 0x803. Kernel surface-mount-sz9zpuam on the stick; 164 tests ran, 160 passed, 4 skipped.
+**02:3x boot:** screen marks work: "1 serial_init" (yellow) and nothing after. XNU probes fixed UART MMIO addresses (0xFE036000, 0xFE034000,
+0xFE410000) in vstart before PE_init_platform, so boot-args (mmio_uart=0) cannot reach it (PE_state.bootArgs is still NULL then). The Surface
+build's serial_init now returns 0 without probing (no serial console). Kernel surface-mount-qo_qc9yy on the stick; 164 tests ran, 160 passed, 4 skipped.
+**Desk checks while waiting for the next Surface boot (no device touched):** Blade GPU code matches only 8086:9A60, so it stays off the Surface's
+9A49 (plain firmware framebuffer). The 27-only changes are harmless for Apple's 26 Recovery: the sandbox rewrite only touches profiles with
+27's operation count, the policy hook only one call, BLADE_VOLUME_GROUP only feeds kern.bootuuid, the boot log quietly does nothing when its
+file cannot be opened on the read-only HFS+ root. BaseSystem 25G83 sets up its own writable area: launchd's built-in BaseSystem boot tasks run
+mount -P 1, /usr/libexec/rc.temporaryDataVolume ("restore-datapartition", the Data volume that /private points into) and /etc/rc.cdrom.
+**02:5x boot:** "1 serial_init skipped (no serial port)" and nothing more: the stop moved past the UART probe, to before the PE_init_platform
+wrapper's first line. The collection is MH_FILESET without LC_DYLD_CHAINED_FIXUPS, so kernel_collection_slide returns at once. New kernel
+surface-mount-xowqxkzt: a Surface-only copy of i386_init.c (10 blade_mark() calls, light blue) around vstart's steps (slide check, PE_set_kc_header,
+kernel_collection_slide, adjust_mh_addrs, PE_init_platform, Idle_PTs_init, cpu_data_alloc), replacing i386_init.o in intel-acpi.a. Stick rewritten;
+164 tests ran, 160 passed, 4 skipped. Owner asked for the debug text on the stick: not possible this early (no USB driver, controllers stopped);
+later stages will log to BLADE-DATA.
+**03:0x boot:** "1 vstart: serial" only; the serial_init wrapper's line right after it never appeared. In every run only ONE line has ever
+shown, so the second draw may be what fails (or the kernel stops right after the first line, wherever it is). Kernel surface-mount-vf2jstke:
+blade_mark draws twice ("(again)"), and a refusal in blade_screen is shown as [code] on the next drawn line (2 bad video data, 3 unknown CR3
+root, 4 slot 492 taken by someone else, 5 window too big). Stick (now /dev/sda, found by model and USB ID) rewritten; 164 tests ran, 160 passed, 4 skipped.
+**03:1x boot:** only "1 vstart: serial", no "(again)": the second draw never shows, so the drawing code is at fault (the kernel may be further).
+Suspects: uncached (PCD|PWT) 2 MiB window on the GOP aperture far too slow, or the stack protector epilogue. Kernel surface-mount-4jfzjg65:
+write-back window + wbinvd after each line and each red bar, -fno-stack-protector for surface_marks.c, a 10x10 square per blade_write call at
+the right of the top bar (drawn first). Stick rewritten; 164 tests ran, 160 passed, 4 skipped.
+**03:2x boot:** same single line with the write-back window. Kernel surface-mount-xl2rfygz prints the TSC time of each line's ~27,000
+background writes ("clear ms N") on that line, to tell a very slow framebuffer from a dead machine. Stick rewritten; 164 tests ran, 160 passed, 4 skipped.
+**03:4x boot:** "1 vstart: serial clear ms 3", one square, frozen: the framebuffer is fast (27,000 writes in 3 ms), so either the CPU stops
+right after the first draw or the panel freezes (panel self refresh suspected). Kernel surface-mount-0kwfqxub: the first line also shows
+SRD_CTL A (0x60800), PSR2_CTL A (0x60900) and DC_STATE_EN (0x45504) read from 00:02.0 BAR0 (found by port-I/O config reads, mapped
+uncached read-only use), then animates 100 yellow squares at 20 ms each inside the same call. Stick rewritten; 164 tests ran, 160 passed, 4 skipped.
+**10:2x boot:** all 100 animation squares drew (CPU + screen fine for 2 s inside the first call); SRD_CTL 00100001, PSR2_CTL 00004811
+(both enable bits clear: no PSR), DC_STATE_EN 0. CAUSE FOUND: after the first use the CPU sets Accessed in our PML4 slot entry, so every later
+blade_screen saw root[SLOT] != mine and refused (code 4) silently: only the first line could ever draw; the kernel may have run far past it.
+Kernel surface-mount-plkytb2w compares with A/D masked; animation removed. Stick rewritten; 164 tests ran, 160 passed, 4 skipped.
+**10:35 boot (plkytb2w): BIG STEP.** 23 lines: serial skip, the whole slide, PE_init_platform(FALSE) done, Idle_PTs_init, then
+PANIC "Unsupported CPU" (cpuid.c:964, cpuid_set_cpufamily gave UNKNOWN) even though build/surface-cpu has patch 0005 (0x8C needs ART 2/172).
+Kernel surface-mount-tuhpqh5t: the panic screen adds raw CPUID 0 eax, 1 eax, 0x15 a/b/c, MSR 0x1a0 (limit-CPUID bit 22) and XNU's
+cpuid_info() max_basic/family/model/denominator/numerator/cpufamily. 164 tests ran, 160 passed, 4 skipped. Stick written on the third try (the first two timed out at the disk permission prompt).
+**11:13 boot (tuhpqh5t):** the panic screen looped (PANIC / Unsupported CPU over and over): the diagnostic's cpuid_info() reruns
+cpuid_set_info on first use, which panics again. Kernel surface-mount-iosvdg62: raw CPUID only (leaf 0 max + vendor, leaf 1 signature,
+leaf 0x15, leaf 0x16, MSR 0x1a0), and a second panic halts instead of recursing. 164 tests ran, 160 passed, 4 skipped. Stick written and read back (slow, ~25 min).
+**11:43 boot (iosvdg62):** raw CPU values: max leaf 0x1b, signature 806c1 (model 0x8C), leaf 0x15 = 2/0xac(172)/38.4 MHz, MSR 0x1a0 =
+0x850089 (no CPUID limit), GenuineIntel, leaf 0x16 3300/4800/100 MHz: exactly what patch 0005 expects. REAL CAUSE: acpi_archive() put
+kernel_flags' rebuilt cpuid.o (compiled from build/blade-cpu/cpuid.c = Blade-only patch 0003) over the Surface one, so the Surface kernel
+never had the 0x8C case. Fixed in tools/root_mount.py: Surface builds compile build/surface-cpu/cpuid.c with the same kernel_flags command
+(+APPLE +NO_SSE), check the same symbols/allocator records and the 172 compare, and link that. Kernel surface-mount-h21x2tgq.
+tools/surface_write.py --write --boot-only: checks the GPT, restores any changed Recovery 4 KiB blocks, writes only changed 1 MiB ESP blocks,
+reads back; ~50 s instead of ~25 min. Found the stick's HFS+ Recovery modified 2026-12-21 11:41:04 (78 files, 15 folders: a running macOS
+indexed it); restored 66 blocks, Recovery sha256 4467ac83... again. 164 tests ran, 160 passed, 4 skipped.
+**11:58 boot (h21x2tgq): RECOVERY ROOT MOUNTED ON THE SURFACE.** Past the CPU check: all CPUs started, USB up (stick at 5 Gbps, camera,
+Intel Bluetooth enumerated), boot-uuid-media disk0s2 (Recovery), "hfs: mounted macOS Base System on device root_device", then our own
+checkpoint panicked "root is not read-only APFS" (mount_checkpoint.inc only knew APFS). Fixed: root_mount.py declares blade_root_type
+("hfs" for --recovery, else "apfs"); the panic names the type found. Kernel surface-mount-q75xaltm; 164 tests ran, 160 passed, 4 skipped;
+stick updated with --boot-only (69 MiB changed; Recovery untouched by that boot).
+**12:04 boot (q75xaltm): LAUNCHD RUNS APPLE'S RECOVERY ON THE SURFACE.** Root check passed (hfs); launchd (Mac OS version 25G83) ran its boot
+tasks (mount-phase-1, data-protection, detect-installed-roots, select-boot-mode, commit-boot-mode, auto-pivot-root, allow-non-platform-code)
+then "restore-datapartition" (/usr/libexec/rc.temporaryDataVolume, RequireSuccess) exited 71 -> launchd panic. The script (read from the
+image) mounts tmpfs at /System/Volumes/Data (bs_data_size, default 2560 MB) and /Volumes; our collection had no tmpfs.kext (only names in
+BOOT_PROVIDERS/DESKTOP_PROVIDERS are taken). Fixed: --recovery adds 'tmpfs' to the providers. Kernel surface-mount-v1h4yk2b (tmpfs in the
+collection); 164 tests ran, 160 passed, 4 skipped; stick updated with --boot-only.
+**12:11 boot (v1h4yk2b): restore-datapartition PASSED (tmpfs).** launchd now starts services; com.apple.notifyd exits with exit(1) after
+30-70 ms, respawned every 10 s (throttle), nothing else visible. blade_say lines on the laptop only go to a buffer for boot_log.inc, which
+cannot write on the read-only Recovery root. New boot-arg blade-console=1 (threads.c) also printf()s them; Recovery args add
+blade-console=1 blade-trace=notifyd blade-log=notifyd. Kernel surface-mount-pv705sxh; 164 tests ran, 160 passed, 4 skipped; stick updated (--boot-only).
+**12:15 boot (pv705sxh), video:** blade-console works. notifyd reads its profile (com.apple.notifyd.sb, system.sb, dyld-support.sb) then
+"sandbox initialization failed: Invalid argument", exit 1. Cause: the 25G342 Sandbox kext's profile_init refuses any operation count but
+200 (byte 4) with EINVAL; Apple's 25G83 Recovery compiles 198. Name tables compared (25G342 kext 206 names, Recovery's kext 204): 25G342
+added qtn-exec, qtn-exec-no-quarantine as operations 150, 151; nothing else. Recovery's own profile_init (found in the image) puts nodes at
+roundup8(ops+396); ours at roundup8(ops)+400: same place or 8 bytes later. New: sandbox_layout_recovery (198->200, insert at 150) and
+sandbox_profile_grow_plan/grow (rootprobe/darwin27/sandbox_profile.h); x27_profile_init grows in place or into a new 'sbox' smalloc-format
+buffer (IOMallocData, tag 0x73626f78 + size header) and frees the old one (the profile owns its buffer from profile_init on; uninit frees
+it by its header). New entries 150/151 take the profile's default entry; message-filter numbers >= 150 move up by 2; MIG bitmaps unchanged.
+Host test tests/sandbox_grow.c (all 8 alignments, refusal, pass-through) in tests/test_sandbox.py. Kernel surface-mount-gg6b20fv;
+165 tests ran, 161 passed, 4 skipped; stick updated (--boot-only).
+**12:28 boot (gg6b20fv), video: SANDBOX FIX WORKS.** notifyd stays up; dozens of Recovery services start (diskarbitrationd, syslogd,
+opendirectoryd, securityd, coreservicesd, recoveryosd, WindowServer...). Then: securityd aborts (SIGABRT, no reason text) 4 times in a row;
+recoveryosd "Failed to establish login.keychain with OSStatus -50", then runs /sbin/reboot itself ("System shutdown initiated by:
+reboot<-recoveryosd"): an orderly restart. Also seen, not fatal: mount_recursive (CDIS) "Failed to mount enclosing file system ... logarc
+device, no device info" (no parent Recovery volume: we boot BaseSystem from a partition), pmset autorestart -1, logd never registered
+("failed lookup com.apple.logd: No such process"), several mach-lookups denied "Sandbox restriction" (coreservicesd -> diskarbitrationd,
+osanalyticshelper -> opendirectoryd): to check whether 25G83 vs 25G342 filter numbering also differs (the kext has no filter names).
+Stick args now trace securityd (blade-trace=securityd blade-log=securityd,recoveryosd); stick updated (--boot-only, 2 MiB).
+**12:36 boot, video (14 s):** only the shutdown itself was filmed; the securityd trace had scrolled away. recoveryosd honours
+ROS_SLEEP_ON_FAILURE (RecoveryOS.framework, source unknown). Instead, kernel surface-mount-gzmmgmhr: with blade-console=1 the shutdown hook
+(power_off.inc) skips the forced-power-off timers, prints the last ~6000 bytes of blade_say lines (threads.c blade_log_tail) after all
+programs ended, and stays on instead of restarting (hold the power button). Blade builds unchanged (no blade-console). 165 tests ran,
+161 passed, 4 skipped; stick updated (--boot-only).
+**12:44 boot (gzmmgmhr): HOLD WORKS** (screen kept, no restart), but the tail was all shutdown kills (signal 9/15). Seen: locationd and
+wifiFirmwareLoader exit status 1. Kernel surface-mount-i8fh5hky: blade_say also keeps a 16 KB "notable" ring (trace, log, crash, why,
+and exits other than clean or killed by 9/15); the held screen prints its last 6000 bytes. 165 tests ran, 161 passed, 4 skipped; stick updated.
+**12:52 boot (i8fh5hky): securityd's own reason is visible.** It enters its sandbox (converted rules accepted), logs "starting in
+installmode", then aborts: "terminating due to uncaught exception of type Security::UnixError: UNIX error exception: 22" (a system call
+answered EINVAL). Then recoveryosd: login.keychain -50, reboot. The file-call trace does not show the failing call. Kernel
+surface-mount-xzlumn8m: trace.inc also reports every other failing unix call of a traced program (number, error, three args).
+165 tests ran, 161 passed, 4 skipped. Stick updated 12:5x (--boot-only, 67 MiB).
+**12:59 boot (xzlumn8m):** every failing unix call of securityd shown: none returns 22 (only csrctl 483 EPERM, ioctl 54 EACCES on
+dtracehelper, 286 ESRCH, __mac_syscall 381 ENOENT, misc ENOENT). So EINVAL comes from a call finishing through unix_syscall_return
+(waiting calls: psynch etc.) or from securityd itself. Kernel surface-mount-45ymdvof: blade_trace also on the 64-bit
+unix_syscall_return path; crash frames print as "blade-crash-frames ... region <start of the region holding the first non-cache
+frame>" and are kept in the notable ring. 165 tests ran, 161 passed, 4 skipped; stick updated.
+**13:08 boot (45ymdvof), video: CAUSE LOCATED.** blade-crash-frames region 0x1061b5000; securityd x86_64 slice (Recovery 25G83, copied
+to build/analysis only) at file 0x1000162d4 does `UnixError::throwMe(22)` when IORegisterForSystemPower (stub 0x100069818) returns 0,
+right after mach_port_move_member: securityd's PowerWatcher cannot open the power manager. IORegisterForSystemPower = registry path
+IOPower:/IOPowerConnection/IOPMrootDomain, IOServiceOpen (RootDomainUserClient), interest notification (no unix calls, so the trace saw
+nothing). securityd.sb allows iokit-open of RootDomainUserClient, so suspects: the 25G83 -> 25G342 filter numbering (never compared;
+the error-159 denials fit too) or the open itself. Kernel surface-mount-wq4r1sdw: security/mac_iokit.c reports every refused
+iokit-open / iokit-open-service as "blade-deny <proc> <check> type <n> error <e>" (notable ring). 165 tests ran, 161 passed, 4
+skipped; stick updated.
+**13:14 boot (wq4r1sdw): CONFIRMED "blade-deny securityd iokit-open-service type 0 error 1".** The 25G342 kext checks
+iokit-open-service as operation 66 (hook_iokit_check_open_service: cred_sb_evaluate 0x42; user-client open 0x41), and the
+Recovery's tables have it at 67. The earlier note "nothing else differs" was WRONG: 25G342 also moved qtn-user from 60 to 152 (next
+to the new qtn-exec pair), so Recovery ops 61-152 are one lower in 25G342 (138 names move). sandbox_table.h now holds both
+directions by name (sandbox_recovery_to_donor, 204 names; sandbox_recovery_from_donor, 200 ops, qtn-exec pair = default entry);
+sandbox_profile.h uses op_map/op_source when set (entries copied aside first, message-filter numbers by name). tests/sandbox_grow.c
+checks the named moves. tests/test_micron.py test_copy_readback flaked once (wrote 'x' over a random byte that could already be 'x');
+now flips the byte. Kernel surface-mount-n44jubvm; 165 tests ran, 161 passed, 4 skipped; stick updated (second try, UDisks timeout).
+**13:3x boot (n44jubvm): APPLE LOGO on the Surface** (owner report): the text console gave way to graphics, so securityd no longer
+stops Recovery and recoveryosd went on to the WindowServer step. Waiting to hear whether it moves on (language chooser) or stays.
+**Same boot: APPLE'S RECOVERY RUNS ON THE SURFACE with our kernel** (owner 2026-12-21): keyboard, mouse AND built-in trackpad
+work in it. Next: owner looks (no changes) at Disk Utility (is the 2 TB WD drive listed?) and the Wi-Fi menu.
+Same boot: Wi-Fi CONNECTED in Recovery on the Surface (owner). Disk Utility answer pending.
+Owner: Surface trackpad moves but its force (haptic, no physical button) click does not register in Recovery. Our stick uses
+BigSurface-SLS1 1.1.1 (from private/surface/EFI; that copy also holds BigSurface 1.1.0 with VoodooGPIO); both default to tap-to-click
+(Clicking 1, FirstClickThreshold 1, ForceSuppressed). The copy has no config.plist (owner's config on the BLADE stick: not opened),
+so which BigSurface macOS 26 loads, and its boot-args, are unknown. Asked owner whether pressing clicks in their macOS 26 and whether
+tapping clicks in Recovery.
+Owner asked to look at the config: read private/tahoe-stick-backup-20261220/EFI/OC/config.plist (old TAHOE stick, 12-20 16:17;
+PlatformInfo NOT read). Enabled: Lilu, AMFIAnchor(+Injector), VirtualSMC, NVMeFix, BigSurface-SLS1 (+VoodooGPIO, VoodooSerial,
+VoodooInput, BigSurfaceHIDDriver), AirportItlwm, XHCI-unsupported; off: WhateverXe, AppleALC, Bluetooth kexts, USBToolBox. boot-args
+"-v keepsyms=1 debug=0x100"; no kernel patches; no trackpad settings. iGPU framebuffer-patch-enable + stolenmem; dGPU (1D.0) disabled.
+So macOS 26 uses the same trackpad driver as our stick (VoodooGPIO is listed but not inside our copy of BigSurface-SLS1).
+Same boot: Disk Utility in Recovery lists the Surface's internal 2 TB drive (owner). Recovery on the Surface: input, Wi-Fi, disk all OK. Next: choose install target (ask owner).
+**Surface install of macOS 27 (owner chose 2026-12-21: ERASE THE WHOLE 2 TB DRIVE; transfer over Wi-Fi from this laptop).**
+Recovery 26's "Reinstall macOS Tahoe" would install 26: not used. New: tools/surface_install.py prepare (packs the Micron's 26B131
+container, disk.img at sector 133120, 107162370048 bytes padded to 25550 x 4 MiB, into build/surface-install/system.tar.gz with
+gzip -1, sha256 in manifest.json) and serve (HTTP on the LAN address port 8027, only /install27.sh and /system.tar.gz, stops when the
+Surface reports /done). tools/surface_install27.sh runs in Recovery's Terminal: one internal PCI-Express SSD > 1.5 TB, server
+reachable, shows diskutil list, needs "ERASE"; then partitionDisk 1 GPT "Free Space" (EFI s1) + addPartition s1 %Apple_APFS%
+%noformat% 100 GiB (forms from Recovery diskutil's own help), curl | tar -xOzf | dd bs=4m, read back + sha256 (Recovery has curl,
+tar/bsdtar, dd, diskutil, sha256; no gzip/python), reports partition offset and UUID. Rehearsed on Linux with stub tools (good
+copy, refusal, bad copy). Container grows into the free space later. Next: Surface 27 boot build for the internal partition, account.
+**Changed the same day (owner): no second laptop at install time; everything on the stick** (owner: the project is meant to be shared).
+tools/surface_install.py is now prepare + stick: BLADE-DATA (FAT32) gets blade27/system.tar.gz.NNN pieces of 3900 MiB, manifest.json
+and install27.sh, read back after a fresh mount. install27.sh (run `sh /Volumes/BLADE-DATA/blade27/install27.sh` in Recovery's
+Terminal) checks all pieces are there before touching any disk, then the same disk checks, ERASE, layout, cat | tar -xOzf | dd,
+read-back sha256, and writes blade27/result.txt (partition offset, UUID). Network serving removed. Rehearsed again with stubs (good
+copy, missing piece stops before any diskutil call). For sharing, the pack must later come from the user's own Apple download
+(stick maker + IPSW -> Intel 27 pipeline): not done; today it is made from the private image.
+**Owner: "what is the point of Recovery if I must type in Terminal?"** So, like a real Mac: Recovery's main window gets an "Install
+macOS 27" button. Its button list is one plist in the BaseSystem, stored once and uncompressed; surface_write.recovery_button()
+swaps its first entry (Restore from Time Machine, 439 bytes) for Install macOS 27 (BundlePath /Volumes/BLADE-DATA/blade27/Install
+macOS 27.app, same length, space-padded), so no file or volume structure changes; stage() writes build/surface-stage/recovery.raw
+(Apple's partition + that change) and the writer now checks/repairs the stick against it. The button opens tools/surface_installer/
+main.m (AppKit, built with mac-clang against MacOSX26.1.sdk, -Werror, ad-hoc signed; surface_install.py app): shows the drive
+(install27.sh --check), ERASE field, Erase and Install button, progress bar (install27.sh --install ERASE prints @@STEP/@@PROGRESS/
+@@DONE/@@STOPPED), cannot be closed while running. Terminal command kept as fallback. surface_install.py extras puts app + installer
+beside existing pieces. Not yet on the stick or tried: whether Recovery shows a button for an app outside the BaseSystem and runs an
+ad-hoc signed app from BLADE-DATA.
+**14:2x STICK READY for the Surface install:** BLADE-DATA/blade27 has 5 pieces (17546 MiB, pack sha 0f... see manifest), install27.sh
+(three modes), Install macOS 27.app; all read back after a fresh mount and matching (surface_install.py extras; the first `stick`
+run stopped at a placeholder check that mistook @@STEP for an unfilled field: fixed, regex). Recovery block 69406 (button entry at
+partition byte 284287176) written by surface_write --boot-only and read back; kernel still n44jubvm. 165 tests ran, 161 passed, 4 skipped.
+**14:19 boot: the Recovery button and the installer window WORK** (photo): Install macOS 27 opened from BLADE-DATA, --check ran and
+stopped safely: "expected exactly one internal drive, found:" (none). Cause: no NVMe driver in any of our collections (by design
+until the owner chose to install). root_mount: providers get IONVMeFamily for --surface builds only (Blade never); firmware isolation
+of the NVMe stays (parks it before the handoff; the driver resets it). Kernel surface-mount-_941hifh (IONVMeController linked);
+165 tests ran, 161 passed, 4 skipped; stick updated (--boot-only, 75 MiB; Recovery with the button unchanged).
+Touch screen (owner wants it "the same as Apple's OLED MacBook with touch"): the stick has the owner's SurfaceTHC 0.5.0 (THC a0d0,
+IOHIDDevice subclass; mentions VoodooInput). macOS 27 has AppleMultitouchDriver 1010.4 with personality AppleMultitouchHIDService
+(0x0D,0x04) = HID Touch Screen, MultitouchSupport, BackBoardHIDTouchEventProcessor, PencilKit; the 25G342 Intel AppleMultitouchDriver
+9461.1 already has the same (0x0D,0x04) personality. Apple's service expects Apple's own multitouch reports, so "like Apple's" means
+presenting the Surface panel in that form (as VoodooInput does for trackpads). Not started; untested whether touch works in Recovery.
+Owner: touch screen does NOT work in Recovery (SurfaceTHC 0.5.0 loaded in the collection; isolation quiesces THC 0:10.6 before the handoff; OpenCore's SSDTs have nothing for touch). Asked whether touch works in their macOS 26 and which SurfaceTHC; deferred until after the install.
+14:32 owner: Install macOS 27 found the internal drive (NVMe driver fix works) and is ERASING the 2 TB drive (owner's choice); macOS 26 + OpenCore on it are being removed.
+**Owner goal (2026-12-21): native Software Update** (e.g. 27.2.1 -> 27.3 from System Settings, like a real Mac). Facts: Apple's
+servers offer macOS 27 only to Apple-silicon Macs, and every 27 version needs the IPSW -> Intel conversion (hao runtime, Intel cache,
+our kernel/collection checks). So it needs our own update step that fetches Apple's file, converts on the Mac, and stages it; making
+it appear in Software Update is a further step. After the Surface runs 27 well. Not started.
+**14:41 first install run (owner, photo): found WD PC SN740 2.0 TB, erased, wrote all pieces, then STOPPED "the copy does not match"
+(got 40cc6b27...).** Disk now: new GPT, EFI + 100 GiB APFS partition with an unverified copy; macOS 26 gone (owner's choice).
+Likely causes, both fixed in install27.sh: (1) Recovery recognises the new APFS container as soon as dd closes the raw partition
+and mounts it, which changes it before the read-back; now block 0 (the container signature) is written as zeros, checked with the
+saved copy, then put in place, checked, and the disk unmounted; (2) dd from a pipe can do short reads; now perl writes whole 4 MiB
+blocks and the count must equal BLOCKS. On a failed check: per-GiB sha256 + mount table go to blade27/check.txt. Rehearsed (good,
+bad sha -> block 0 stays zero, short copy). 165 tests ran, 161 passed, 4 skipped. Stick not yet updated.
+14:46 owner photo after the failed run: diskutil list disk0 = EFI 209.7 MB, Apple_APFS Container disk1 107.4 GB, 1.9 TB free: Recovery attached the copied container as disk1 (confirms it was picked up after the copy; matches cause 1). Waiting for the stick to update install27.sh (surface_install.py extras).
+14:50 stick updated (surface_install.py extras): fixed install27.sh (block 0 held back, perl whole blocks), app, 5 pieces all read back and matching; unmounted. Owner to run Install macOS 27 again.
+**14:59 second run STOPPED "writing to /dev/rdisk0s2 failed"** (perl's own message was not shown). Cause, most likely: the first
+run's container sits exactly where addPartition puts the new APFS partition, so Recovery attached it again at once (as disk1 in
+the 14:46 photo) and held the partition. Fix: s2 first made %Apple_HFS% (nothing claims it), its first 4 MiB zeroed, freed
+(eraseVolume free none), then added as %Apple_APFS% at the same offset (checked); writer errors now shown in the message.
+Rehearsed (good run, unwritable disk, writer error). 165 tests ran, 161 passed, 4 skipped.
+15:03 stick updated with the HFS-first erase fix (extras: all read back and matching).
+**15:32 third run STOPPED: "Can't locate Fcntl.pm in @INC (@INC: /Library/Perl/5.34/... only)"**: Recovery's perl has NO modules.
+So the 14:59 stop was this too (its message was not shown then), not the old container; the HFS-first erase steps did run cleanly
+this time (step 1 passed) and stay. Fix: open "+<" instead of sysopen/Fcntl, no `use` at all; rehearsal perl stub now hides every
+module (BEGIN{@INC=()}). 165 tests ran, 161 passed, 4 skipped.
+15:36 stick updated with the no-module perl writer (extras: all read back and matching).
+15:55 owner: INSTALL DONE on the Surface (fourth run, no-module perl writer): macOS 27 copied to the internal WD SN740 and checked. result.txt on the stick has the partition offset/UUID. Next: Surface 27 boot build from the internal partition.
+**First macOS 27 boot from the Surface's INTERNAL drive, staged:** result.txt (copied to build/surface-install/result.txt): partition
+2 of the WD at byte 209735680, 107374182400 bytes, ID 93FFE3A2-.... root_mount --internal RESULT: binding = writable root
+(container superblock + ID, as the Blade's Micron desktop builds), ROOT_START 409640, PART_SECTORS 209715200 (bigger than the
+container, 209301504), BLADE_INTERNAL_ROOT; efi/system_probe.h: nvme_partition() = exactly one block device whose path has an
+NVMe namespace node, no USB node, and GPT partition 2 with that start, size and ID; kernel matches the volume UUID as before,
+partition UUID = the internal one. Kernel surface-mount-78x3l3l4. surface_write --system internal: INTERNAL_ARGS (desktop args
++ -v + blade-console=1, no blade-watch), written --boot-only. The stick now starts 27, NOT Recovery (switch back: surface_write
+--system recovery --write --boot-only). No account yet. 165 tests ran, 161 passed, 4 skipped.
+**16:04 FIRST 27 BOOT FROM THE INTERNAL DRIVE (video 20261221_160423):** loader found the internal partition, countdown, kernel ran;
+IONVMeController "Successfully initialized NVMe drive", disk0s2 container mounted (checkpoint xid 792), "AppleFileSystemDriver:
+publishing boot-uuid-media=disk1s1 (Macintosh HD)" = ROOT FOUND ON THE INTERNAL NVMe; root-hash check "Invalid argument (22)" (as
+with our unsealed copies), AirportItlwm found the AX200 (cc-a0-68). Then the screen went dark (~25 s into the video, video ends at 30 s).
+Unknown yet: whether the dark screen is WindowServer taking the panel (iGPU 9A49 ≠ Blade 9A60) or a stop. Asked owner what it shows now.
+16:2x owner: after the dark screen the Surface RESTARTED by itself (no hold screen). Stick switched back to Recovery (_941hifh) to copy private/var/db/blade-boot.log from the 27 Data volume to BLADE-DATA.
+16:28 Recovery check: /Volumes/Macintosh HD - Data/private/var/db exists but NO blade-boot.log: 27 stopped before the Data volume was mounted (early userspace or kernel). Stick: 27 internal again with --text-only (blade-skip adds WindowServer,loginwindow) so the text stays to the end.
+16:3x second internal boot (--text-only, video 20261221_162933): dark again ~31 s in WITHOUT WindowServer, then the Surface
+restarted; last visible lines: AirportItlwm loading AX200 firmware (same driver ran fine in Recovery). Hypothesis: system sleep
+(lid read as closed, or idle) -> no working sleep/wake -> firmware restart. kernel-cpp/IOPMrootDomain.cpp patched (Surface only):
+checkSystemSleepAllowed refuses and prints "Blade Native 27: system sleep refused (reason N)" unless blade-sleep=1. Kernel
+surface-mount-9b_pov9z, 165 tests ran, 161 passed, 4 skipped; stick written (--system internal --text-only).
+Owner: Recovery "Shut Down" never powers off = the blade-console=1 hold screen (by design for now; later only after a problem).
+**16:37 photo: the real stop = OUR OWN PANIC "Blade Native 27: unverified external ancestry" (probe.inc:141)** (the red mark 166
+in every earlier video; the sleep idea was wrong, the sleep refusal stays as harmless). The root guard required the root to be
+behind the USB drive (Micron / FIT). Fix: BLADE_INTERNAL_ROOT (root_identity.h, internal builds only): partition, then
+IONVMeController once, any USB on the way refuses; other builds unchanged (an NVMe alone is refused there). tests/root_guard.cpp
+now compiled both ways. Kernel surface-mount-epdvy5t0, 165 tests ran, 161 passed, 4 skipped; stick written with graphics on (not
+--text-only).
+16:44 owner: "it booted": macOS 27 STARTS FROM THE SURFACE'S INTERNAL DRIVE (kernel surface-mount-epdvy5t0). Asked what is on screen (login screen? pointer/trackpad/keyboard?).
+owner: at the 27 login screen on the Surface, keyboard and trackpad WORK.
+Owner: no iGPU acceleration (expected: BladeGPU matches only the Blade's 8086:9A60; the Surface has 9A49, Tiger Lake UP3 96 EU,
+same Xe-LP generation; its panel is different). Planned after the account.
+set_account.py --surface: same window, saves BLADE-ACCOUNT.BIN to the stick's BLADE-EFI (found by its partition ID on the FIT
+stick); the internal loader reads it (BLADE_WRITABLE_ROOT). Not run yet (stick in the Surface). 165 tests ran, 161 passed, 4 skipped.
+16:47 owner ran set_account.py --surface (account file on the stick's BLADE-EFI). Waiting for the first login.
+16:52 **OWNER LOGGED IN: macOS 27 DESKTOP on the Surface, from its internal drive** (software drawing, no iGPU acceleration). Next: iGPU 9A49 (BladeGPU + Mesa + panel), normal start (no hold, 27/Recovery choice), touch, grow the container to the 2 TB.
+16:53 owner: Wi-Fi WORKS on macOS 27 on the Surface (AX200, AirportItlwm, 27 join record).
+17:00 owner: shutdown hold on 27 is annoying -> INTERNAL_ARGS without blade-console=1 (staged; write when the stick is back). Diagnose script + COMMANDS.txt put on BLADE-DATA/blade27.
+17:01 stick: 27 internal without blade-console (written). diag.txt was NOT on the stick (diagnose.sh not run or could not write).
+17:03 stick write: macOS 27 had mounted and changed the stick's Recovery partition (5143 blocks); boot-only repair limit raised to 1 GiB (blocks restored, whole partition re-checked); restored; ESP written without blade-console. TODO: stop 27 mounting the stick's Recovery.
+17:23 Surface click pressure: owner's numbers ForceThreshold 400, touch peak 138, click peak 436 -> BigSurfaceHIDDriver copy in build/surface-kexts with levels 170/210/260 (5 bytes; tools/surface_kexts.py lighter_click). Internal kernel rebuilt. Touch: gestures work, one finger does not (SurfacePointer IOHIDDevice). Owner asks iGPU (9A49) next, Blade BladeGPU as reference.
+17:30 Surface iGPU: BladeGPU matches 8086:9A49 in --surface builds (BLADE_GPU_ID/MATCH/MODEL in gpu_test.inc), Metal name 'Intel Iris Xe Graphics', 120 Hz; flip.inc + pointer.inc read the screen size from PIPESRC (were 2560x1440 only), display flip side checks rowBytes==width*4. Built surface-mount-3n3kpfs5 (+ click 170/210/260). 165 ran, 161 passed, 4 skipped. NOT booted. XeGfx (rodgod-rr) read only: RPL-tested, macOS 26, PolyForm NC parts; not used.
+17:31 stick written: surface-mount-3n3kpfs5 (iGPU + click). Recovery again changed by 27 (1645 blocks), restored.
+17:46 Start Without USB: install27.sh --startup + app button copy EFI/BOOT/BOOTX64.EFI + EFI/BLADE27/FLAT.BIN to disk0s1 (only if s2 = result.txt partition); rehearsed on Linux with fake diskutil (match + wrong-drive stop). Click 150/180/230. docs/SURFACE-GUIDE.md. README now Surface-first. Owner asked to update GitHub.

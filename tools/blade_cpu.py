@@ -4,15 +4,15 @@ from pathlib import Path
 from inspect_macho import require,inspect
 from verify_types import records
 
-def archive(build):
-    out=build/'blade-cpu'
+def archive(build,surface=False):
+    out=build/('surface-cpu' if surface else 'blade-cpu')
     out.mkdir(exist_ok=True)
     src=Path('src/xnu/osfmk/i386/cpuid.c')
-    patch=Path('patches/0003-blade-tigerlake-h.patch')
+    patch=Path('patches/0005-surface-tigerlake-up3.patch' if surface else 'patches/0003-blade-tigerlake-h.patch')
     local=out/'cpuid.c'
     require(hashlib.sha256(src.read_bytes()).hexdigest()=='bbc0182e3c0ad0c7a1d3af410863c360aebc84dd75c80a1c4aba17375e7232e4')
     shutil.copyfile(src,local)
-    sp.run(['git','apply','--unidiff-zero','-p3','--directory=build/blade-cpu'],input=patch.read_bytes(),check=True)
+    sp.run(['git','apply','--unidiff-zero','-p3','--directory='+str(out.relative_to(Path.cwd()))],input=patch.read_bytes(),check=True)
     flags=json.loads((build/'entry/flags.json').read_text())
     require(flags[0]=='clang' and flags[1:3]==['-target','x86_64-apple-macos26'])
     obj=out/'cpuid.o'

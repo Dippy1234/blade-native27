@@ -10,6 +10,12 @@
 #include "../entry/countdown.h"
 #include "../entry/boot_exit.h"
 
+// The Thunderbolt xHCI at 0:d.0 that the USB drive is on: Tiger Lake H on the Blade, UP3 on the Surface.
+#ifdef BLADE_SURFACE
+#define BLADE_BOOT_USB 0x9a138086U
+#else
+#define BLADE_BOOT_USB 0x9a178086U
+#endif
 extern void blade_transition(D args,D entry,U stack);
 _Static_assert(BLADE_ENTRY>=0x100000 && BLADE_ENTRY<0x200000,"Intel pstart");
 _Static_assert(BLADE_MAP_CAP==BLADE_MAP_CAPACITY,"collection memory map size");
@@ -63,12 +69,26 @@ static void start_collection(System *st,void *image){
     // Nothing is changed until the countdown ends. Unknown bus masters or an
     // uncovered storage controller stop the entry here.
     iso_inventory(s,&inventory);
+#ifdef BLADE_SURFACE
+    // Whichever of the two USB controllers the drive is on is stopped as the boot controller; the other is detached.
+    int usb=boot_usb_find(s,image,BLADE_BOOT_USB,&boot)&&boot.address==0x68;
+    if(!usb)usb=boot_usb_find(s,image,0xa0ed8086U,&boot)&&boot.address==0xa0;
+    if(usb)iso_skip=boot.address;
+    if(!usb||!iso_preflight_ok(&inventory,boot.address)){
+#else
     if(!iso_preflight_ok(&inventory,0x68)||
-       !boot_usb_find(s,image,0x9a178086,&boot)||boot.address!=0x68){
+       !boot_usb_find(s,image,BLADE_BOOT_USB,&boot)||boot.address!=0x68){
+#endif
         puts16(L"\r\nCollection entry blocked by an unknown bus master, storage or boot USB");
         goto cancel;
     }
-#ifdef BLADE_WRITABLE_ROOT
+#if defined(BLADE_RECOVERY)
+    puts16(L"\r\nApple Recovery on the Surface, started by Blade Native 27. Its internal drive is switched off first.");
+#elif defined(BLADE_INTERNAL_ROOT)
+    puts16(L"\r\nmacOS 27 from the Surface's internal drive, started by Blade Native 27.");
+#elif defined(BLADE_SURFACE)
+    puts16(L"\r\nmacOS 27 on the Surface. Its internal drive is switched off first. macOS writes to the USB drive.");
+#elif defined(BLADE_WRITABLE_ROOT)
     puts16(L"\r\nmacOS 27 desktop test. The Arch NVMe will be detached first. macOS writes to the Micron.");
 #else
     puts16(L"\r\nRead-only APFS mount probe. The Arch NVMe will be detached first.");
@@ -100,6 +120,9 @@ static void start_collection(System *st,void *image){
         puts16(iso_targets[failed].name);
         goto cancel;
     }
+#ifdef BLADE_SURFACE
+    puts16(L"  boot USB controller\r\n");
+#endif
     if(boot_usb_stop(s,&boot)!=USB_IDLE){
         puts16(L"\r\nCollection entry cancelled by boot USB shutdown");
         goto cancel;
@@ -109,8 +132,25 @@ static void start_collection(System *st,void *image){
         puts16(L"\r\nCollection entry cancelled: a bus master outside the allowlist remains");
         goto cancel;
     }
+#ifdef BLADE_SURFACE
+    // Linear screen, for a mark once the firmware's own text output is gone.
+    U fb=0,fb_stride=0;
+    {
+        Gop *g=0;
+        U (*locate)(Guid*,void*,void**)=s->slot[37];
+        Guid gop={0x9042a9de,0x23dc,0x4a38,{0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a}};
+        if(!locate(&gop,0,(void**)&g)&&g&&g->mode&&g->mode->info&&g->mode->info->format==1){
+            fb=g->mode->base;fb_stride=g->mode->info->stride;
+        }
+    }
+    puts16(L"  leaving firmware: a green bar across the top means the kernel is being started\r\n");
+#endif
     enum Result result=leave_firmware(s,image,(boot_args*)stack,0x100000,
         BLADE_SURVEY_END,code,stack,1);
+#ifdef BLADE_SURFACE
+    if(result==EXITED&&fb)
+        for(U y=0;y<24;y++)for(U x=0;x<fb_stride;x++)((volatile D*)fb)[y*fb_stride+x]=0x0000c040U;
+#endif
     if(result==EXITED)blade_transition((D)stack,BLADE_ENTRY,stack);
     if(result==STOP || result==EXITED){
         // Firmware may have partially shut down. Its APIs are unavailable here.

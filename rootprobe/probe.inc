@@ -119,6 +119,9 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
         unsigned len = s ? s->getLength() : 0;
         if (!depth) {
             if (!guard.matchesVolume(id,len)) panic("Blade Native 27: wrong volume");
+#ifdef BLADE_RECOVERY
+            guard.rootIsPartition();
+#endif
         } else {
             bool usb = node->metaCast("IOUSBHostDevice") != nullptr;
             unsigned vendor = usb ? blade_usb_id(node,"idVendor") : 0;
@@ -127,7 +130,7 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
             // Test kernels only: let QEMU's USB disk stand in for the Micron bridge.
             if (vendor==0x46f4 && product==1) { vendor = 0x152d; product = 0xf583; }
 #endif
-            guard.ancestor(node->metaCast("IOMedia") ? id : nullptr,len,usb,vendor,product);
+            guard.ancestor(node->metaCast("IOMedia") ? id : nullptr,len,usb,vendor,product,node->metaCast("IONVMeController") != nullptr);
         }
         OSSafeReleaseNULL(prop);
         IORegistryEntry *next = node->copyParentEntry(gIOServicePlane);

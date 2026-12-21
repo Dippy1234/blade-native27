@@ -1,0 +1,21 @@
+# Surface build only (root_mount.py --surface): patch 0003 plus the Surface Laptop Studio (model 0x8C).
+--- a/osfmk/i386/cpuid.c
++++ b/osfmk/i386/cpuid.c
+@@ -927,0 +928,17 @@ cpuid_set_cpufamily
++		case 0x8D: /* Blade Tiger Lake-H, research kernel only */
++			/* Keep the actual model and feature bits. Reuse the Ice Lake
++			 * family paths only with the ART ratio observed on this Blade.
++			 * The EFI loader supplies the crystal frequency separately. */
++			if (info_p->cpuid_tsc_leaf.denominator == 2 &&
++			    info_p->cpuid_tsc_leaf.numerator == 120) {
++				cpufamily = CPUFAMILY_INTEL_ICELAKE;
++			}
++			break;
++		case 0x8C: /* Surface Laptop Studio, Tiger Lake UP3 (i7-11370H) */
++			/* Same rule with the ratio its own check screen showed on
++			 * 21 December 2026: leaf 0x15 = 2/172 at 38.4 MHz. */
++			if (info_p->cpuid_tsc_leaf.denominator == 2 &&
++			    info_p->cpuid_tsc_leaf.numerator == 172) {
++				cpufamily = CPUFAMILY_INTEL_ICELAKE;
++			}
++			break;

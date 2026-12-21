@@ -1,6 +1,11 @@
 // Match only the native Blade clock profile admitted by the research kernel.
 static inline uint64_t blade_art(uint32_t signature,uint32_t divisor,uint32_t multiplier,uint32_t hz){
+#ifdef BLADE_SURFACE
+ // Surface Laptop Studio, i7-11370H: its own check screen on 21 December 2026.
+ if((signature&0x0fff0ff0U)!=0x000806c0U||divisor!=2||multiplier!=172||hz!=38400000)return 0;
+#else
  if((signature&0x0fff0ff0U)!=0x000806d0U||divisor!=2||multiplier!=120||hz!=38400000)return 0;
+#endif
  return hz;
 }
 static inline uint64_t native_art(void){

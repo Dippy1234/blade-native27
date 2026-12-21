@@ -14,7 +14,21 @@ extern void blade_thread_chain(thread_t thread, char *chain, size_t size);
 extern uint32_t blade_power_port(void);
 extern void initialize_screen(PE_Video *info, unsigned int op);
 
+extern size_t blade_log_tail(char *part, size_t size);
 static thread_t blade_down_thread;
+
+/* Boot-arg blade-console=1 (Apple's Recovery on the stick): no log file, so at the end the screen keeps the last lines and
+ * the computer stays on instead of restarting. Hold the power button to switch off. */
+static bool
+blade_down_hold(void)
+{
+	static int hold = -1;
+	if (hold < 0) {
+		int value = 0;
+		hold = PE_parse_boot_argn("blade-console", &value, sizeof(value)) && value;
+	}
+	return hold;
+}
 static uint32_t blade_down_port;
 static bool blade_down_halt;
 static volatile UInt32 blade_down_power;        /* set by the one thread that goes on to switch off */
@@ -75,6 +89,9 @@ blade_down_begin(int howto)
 	blade_down_port = blade_power_port();
 	blade_metal_good();
 	blade_say("blade-shutdown begins: %s, port %#x\n", blade_down_halt ? "off" : "restart", blade_down_port);
+	if (blade_down_hold()) {
+		return;
+	}
 	if (kernel_thread_start(blade_down_stuck, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}
@@ -93,12 +110,28 @@ blade_down_unmount(void)
 	initialize_screen(NULL, kPETextMode);
 	initialize_screen(NULL, kPEAcquireScreen);
 	printf("Blade Native 27: closing the disks\n");
+	if (blade_down_hold()) {
+		static char tail[6000];
+		size_t n = blade_log_tail(tail, sizeof(tail) - 1), start = 0;
+		tail[n] = 0;
+		while (start < n && tail[start] != '\n') {
+			start++;     /* from the first whole line */
+		}
+		printf("Blade Native 27: the last diagnostic lines before the %s:\n%s\n", blade_down_halt ? "power off" : "restart",
+		    tail + (start < n ? start + 1 : n));
+	}
 }
 
 static void
 blade_down_off(void)
 {
 	printf("Blade Native 27: disks closed, power %s\n", blade_down_halt ? "off" : "restart");
+	if (blade_down_hold()) {
+		printf("Blade Native 27: staying on so the lines above can be read (blade-console=1). Hold the power button to switch off.\n");
+		for (;;) {
+			blade_down_wait(3600, false);
+		}
+	}
 	while (!OSCompareAndSwap(0, 1, &blade_down_power)) {
 		blade_down_wait(60, false);             /* the other thread is already doing it */
 	}

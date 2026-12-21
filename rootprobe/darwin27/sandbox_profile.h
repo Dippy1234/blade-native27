@@ -32,6 +32,9 @@ struct sandbox_op_layout {
     const unsigned short *drop; /* ascending target indices without a donor entry, all < target_ops */
     unsigned mig_filter, mig_count; /* 0: no MIG remap */
     const unsigned short *mig_map;  /* target kernel-mig-routine index -> donor index, 0xffff none */
+    unsigned insert_at, insert_count; /* donor operations the target lacks: target ops >= insert_at move up */
+    const unsigned short *op_map;     /* if set: target operation/name index -> donor index (target_names long), */
+    const unsigned short *op_source;  /* and donor operation -> target operation (donor_ops long, 0xffff: default) */
 };
 
 enum { SANDBOX_MIG_BYTES = 64, SANDBOX_MIG_NONE = 0xffff };
@@ -53,7 +56,8 @@ static inline unsigned sandbox_donor_op(const struct sandbox_op_layout *L, unsig
         if (L->drop[i] == op) return ~0u;
         if (L->drop[i] < op) below++;
     }
-    return op - below;
+    if (L->op_map) return L->op_map[op];
+    return op - below + (L->insert_count && op >= L->insert_at ? L->insert_count : 0);
 }
 
 /* Only discard unsupported filter nodes that are isolated roots of removed operations.
@@ -258,6 +262,74 @@ static inline int sandbox_profile_adapt(unsigned char *p, size_t size, const str
     p[4] = (unsigned char)L->donor_ops;
     *new_size = size - (nodes - donor_nodes) - 8 * (size_t)removed_count;
     return SANDBOX_ADAPTED;
+}
+
+/*
+ * A profile with FEWER operations than the donor (Apple's 26 Recovery, 25G83: 198 against 25G342's 200): the donor's
+ * extra operations (insert_count at insert_at) get the profile's default entry (operation 0), later operations and
+ * message-filter numbers move up. The donor's nodes start at roundup8(ops + 2 * donor_ops), which is the same place
+ * or 8 bytes later. sandbox_profile_grow_plan checks everything and says how many bytes the result needs; with
+ * out == p (same place) or a buffer of that size, sandbox_profile_grow writes it. Nothing is written by the plan.
+ */
+static inline int sandbox_profile_grow_plan(unsigned char *p, size_t size, const struct sandbox_op_layout *L,
+                                            size_t *new_size, unsigned *reason) {
+    *new_size = size;
+    *reason = 0;
+    if (size < 16 || (p[1] & 0x80) || p[4] != L->target_ops || L->donor_ops != L->target_ops + L->insert_count ||
+        L->drop_count || L->insert_at > L->target_ops || L->target_ops > 256)
+        return SANDBOX_PASS;
+    size_t ops = 0x10 + 2 * ((size_t)sandbox_u16(p + 0xc) + p[5] + p[6] + p[7] + p[8] + sandbox_u16(p + 0xe));
+    size_t nodes = (ops + 2 * (size_t)L->target_ops + 7) & ~(size_t)7;
+    size_t donor_nodes = (ops + 2 * (size_t)L->donor_ops + 7) & ~(size_t)7;
+    unsigned count = sandbox_u16(p + 2);
+    size_t data = nodes + 8 * (size_t)count;
+    if (data > size) { *reason = SANDBOX_REASON_TRUNCATED; return SANDBOX_REFUSED; }
+    for (unsigned i = 0; i < L->target_ops; i++)
+        if (sandbox_u16(p + ops + 2 * i) >= count) { *reason = SANDBOX_REASON_ENTRY; return SANDBOX_REFUSED; }
+    *reason = sandbox_modifiers(p, size, nodes, count, data, L, 0, 0, 0);
+    if (*reason) return SANDBOX_REFUSED;
+    *new_size = size - nodes + donor_nodes;
+    return SANDBOX_ADAPTED;
+}
+
+/* After a successful plan: out is p itself (when *new_size == size) or a fresh buffer of *new_size bytes. */
+static inline void sandbox_profile_grow(unsigned char *p, size_t size, const struct sandbox_op_layout *L,
+                                        unsigned char *out) {
+    size_t ops = 0x10 + 2 * ((size_t)sandbox_u16(p + 0xc) + p[5] + p[6] + p[7] + p[8] + sandbox_u16(p + 0xe));
+    size_t nodes = (ops + 2 * (size_t)L->target_ops + 7) & ~(size_t)7;
+    size_t donor_nodes = (ops + 2 * (size_t)L->donor_ops + 7) & ~(size_t)7;
+    unsigned count = sandbox_u16(p + 2);
+    sandbox_modifiers(p, size, nodes, count, nodes + 8 * (size_t)count, L, 1, 0, 0);
+    if (out != p) {
+        memcpy(out, p, ops);
+        memcpy(out + donor_nodes, p + nodes, size - nodes);
+    }
+    unsigned short fill = (unsigned short)sandbox_u16(p + ops);
+    if (L->op_map) {
+        /* Reordered: keep the old entries aside first (an in-place write would overwrite ones still needed). */
+        unsigned short old[256];
+        for (unsigned i = 0; i < L->target_ops && i < 256; i++) old[i] = (unsigned short)sandbox_u16(p + ops + 2 * i);
+        for (unsigned i = 0; i < L->donor_ops; i++) {
+            unsigned from = L->op_source[i];
+            unsigned short entry = from < L->target_ops ? old[from] : fill;
+            out[ops + 2 * i] = (unsigned char)entry;
+            out[ops + 2 * i + 1] = (unsigned char)(entry >> 8);
+        }
+        memset(out + ops + 2 * (size_t)L->donor_ops, 0, donor_nodes - ops - 2 * (size_t)L->donor_ops);
+        out[4] = (unsigned char)L->donor_ops;
+        return;
+    }
+    /* From the end, so an in-place move never overwrites an entry it still needs. */
+    for (unsigned i = L->donor_ops; i-- > 0;) {
+        unsigned short entry;
+        if (i < L->insert_at) entry = (unsigned short)sandbox_u16(p + ops + 2 * i);
+        else if (i < L->insert_at + L->insert_count) entry = fill;
+        else entry = (unsigned short)sandbox_u16(p + ops + 2 * (i - L->insert_count));
+        out[ops + 2 * i] = (unsigned char)entry;
+        out[ops + 2 * i + 1] = (unsigned char)(entry >> 8);
+    }
+    memset(out + ops + 2 * (size_t)L->donor_ops, 0, donor_nodes - ops - 2 * (size_t)L->donor_ops);
+    out[4] = (unsigned char)L->donor_ops;
 }
 
 #endif

@@ -11,8 +11,9 @@ static void blade_check_mounted_system(mount_t mounted)
     int error;
 
     if (!mounted || !(vfs_flags(mounted) & MNT_RDONLY) ||
-        strcmp(vfs_statfs(mounted)->f_fstypename, "apfs") != 0) {
-        panic("Blade Native 27: root is not read-only APFS");
+        strcmp(vfs_statfs(mounted)->f_fstypename, blade_root_type) != 0) {
+        panic("Blade Native 27: root is not read-only %s (%s)", blade_root_type,
+            mounted ? vfs_statfs(mounted)->f_fstypename : "none");
     }
 
     error = vnode_lookup("/System/Library/CoreServices/SystemVersion.plist",
@@ -33,7 +34,7 @@ static void blade_check_mounted_system(mount_t mounted)
     }
 #ifdef BLADE_LAUNCHD
     // VM-only kernels: go on to the first process.
-    printf("Blade Native 27: verified read-only APFS root, macOS 26B131, continuing to launchd\n");
+    printf("Blade Native 27: verified read-only %s root, continuing to launchd\n", blade_root_type);
 #else
     panic("Blade Native 27: verified read-only APFS root, macOS 26B131");
 #endif

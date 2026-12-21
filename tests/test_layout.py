@@ -40,6 +40,8 @@ class Layout(unittest.TestCase):
         import subprocess as sp
         sp.run(['clang++','-std=c++20','-Wall','-Werror','tests/root_guard.cpp','-o','build/root_guard'],check=True)
         sp.run(['build/root_guard'],check=True)
+        sp.run(['clang++','-std=c++20','-Wall','-Werror','-DBLADE_INTERNAL_ROOT','tests/root_guard.cpp','-o','build/root_guard_internal'],check=True)
+        sp.run(['build/root_guard_internal'],check=True)
     def test_root_probe(self):
         from pathlib import Path
         import subprocess as sp

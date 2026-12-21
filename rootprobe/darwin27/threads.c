@@ -29,6 +29,42 @@ static volatile uint32_t busy;
 /* The laptop: kept here until boot_log.inc writes it to the disk. What does not fit is dropped. */
 static char kept[1024 * 1024];
 static uint32_t kept_in, kept_out;
+/* Only what explains a failure: traces, programs' own messages, crashes, and ends other than status 0 or the shutdown's kills. */
+static char notable[16 * 1024];
+static uint32_t notable_in;
+
+static const char *
+blade_find(const char *text, const char *word)
+{
+	size_t length = strlen(word);
+	for (; *text; text++) {
+		if (!strncmp(text, word, length)) {
+			return text;
+		}
+	}
+	return NULL;
+}
+
+static bool
+blade_notable(const char *line)
+{
+	if (!strncmp(line, "blade-trace ", 12) || !strncmp(line, "blade-log ", 10) || !strncmp(line, "blade-crash ", 12) ||
+	    !strncmp(line, "blade-why ", 10) || !strncmp(line, "blade-crash-frames ", 19) || !strncmp(line, "blade-deny ", 11)) {
+		return true;
+	}
+	if (strncmp(line, "blade-exit ", 11)) {
+		return false;
+	}
+	const char *status = blade_find(line, " status ");
+	const char *signal = blade_find(line, " signal ");
+	if (!status || !signal) {
+		return true;
+	}
+	bool clean = status[8] == '0' && status[9] == ' ';
+	bool killed = !strncmp(signal + 8, "9 ", 2) || !strncmp(signal + 8, "15 ", 3);
+	bool quiet = signal[8] == '0' && signal[9] == ' ';
+	return !killed && !(clean && quiet);
+}
 
 size_t
 blade_log_take(char *part, size_t size)
@@ -40,6 +76,27 @@ blade_log_take(char *part, size_t size)
 	}
 	while (n < size && kept_out != kept_in) {
 		part[n++] = kept[kept_out++ % sizeof(kept)];
+	}
+	__sync_lock_release(&busy);
+	ml_set_interrupts_enabled(enabled);
+	return n;
+}
+
+/* The last notable lines (see blade_notable), without taking them (for the screen at shutdown when nothing could write the log). */
+size_t
+blade_log_tail(char *part, size_t size)
+{
+	size_t n = 0;
+	boolean_t enabled = ml_set_interrupts_enabled(FALSE);
+	while (__sync_lock_test_and_set(&busy, 1)) {
+		__builtin_ia32_pause();
+	}
+	uint32_t from = notable_in > size ? notable_in - (uint32_t)size : 0;
+	if (notable_in - from > sizeof(notable)) {
+		from = notable_in - (uint32_t)sizeof(notable);
+	}
+	while (from != notable_in) {
+		part[n++] = notable[from++ % sizeof(notable)];
 	}
 	__sync_lock_release(&busy);
 	ml_set_interrupts_enabled(enabled);
@@ -69,9 +126,25 @@ blade_say(const char *format, ...)
 	for (const char *c = line; *c && kept_in - kept_out < sizeof(kept); c++) {
 		kept[kept_in++ % sizeof(kept)] = *c;
 	}
+	if (blade_notable(line)) {
+		for (const char *c = line; *c; c++) {
+			notable[notable_in++ % sizeof(notable)] = *c;
+		}
+	}
 #endif
 	__sync_lock_release(&busy);
 	ml_set_interrupts_enabled(enabled);
+#ifndef BLADE_VM_DISK
+	/* Boot-arg blade-console=1: also on the screen, for a system with no writable disk for the log (Apple's Recovery). */
+	static int console = -1;
+	if (console < 0) {
+		int value = 0;
+		console = PE_parse_boot_argn("blade-console", &value, sizeof(value)) && value;
+	}
+	if (console) {
+		printf("%s", line);
+	}
+#endif
 }
 
 /*

@@ -176,7 +176,7 @@ IOReturn XnuDisplayPipeUserClient::doTransactionEnd(""",1),
 """,1))
 # Pictures are drawn out of sight (rootprobe/flip.inc), and the log says how long WindowServer itself takes for one.
 ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); } bladeFlip;\n',1),
-    ('	uint8_t *dstBase = fFbHdr ? (fScanout + (size_t)nextSlot * fFbSlotStride) : fScanout;\n',"""	uint8_t *const hidden = bladeFlip.next && fVideo.v_width == 2560 && fVideo.v_height == 1440 && fVideo.v_rowBytes == 10240 ? bladeFlip.next() : nullptr;
+    ('	uint8_t *dstBase = fFbHdr ? (fScanout + (size_t)nextSlot * fFbSlotStride) : fScanout;\n',"""	uint8_t *const hidden = bladeFlip.next && fVideo.v_rowBytes == fVideo.v_width * 4 ? bladeFlip.next() : nullptr;   // the kernel checked the chip's screen is this one
 	uint8_t *dstBase = hidden ? hidden : fScanout;
 """,1),
     ('	if (fFbHdr) {\n		__atomic_store_n(&fFbHdr->activeW',"""	if (hidden) bladeFlip.show();
@@ -303,12 +303,21 @@ def info():
     require(plistlib.loads(text.encode())['CFBundleExecutable']=='BladeMetal')
     return text.encode()
 
-def kext(folder):
+# The Surface Laptop Studio (root_mount --surface): its Iris Xe by name, and its 120 Hz panel (2400x1600) instead of the
+# Blade's 240 Hz one.
+def for_surface(patches):
+    swap={'"Intel UHD Graphics"':'"Intel Iris Xe Graphics"','kDefaultRefreshHz = 240':'kDefaultRefreshHz = 120'}
+    out=tuple((old,swap.get(new,new),n) for old,new,n in patches)
+    require(sum(a!=b for a,b in zip(patches,out))==(2 if patches is ACCELERATOR else 1))
+    return out
+
+def kext(folder,surface=False):
     """Builds the kernel service; returns its row for collection_probe.build(own=...)."""
     source=folder/'BladeMetal.source'
     shutil.copytree('metal/kext',source)
-    (source/'BladeMetal.cpp').write_text(changed(KEXTS/'XnuCpuMetal/XnuCpuMetal.cpp',ACCELERATOR))
-    (source/'BladePanel.cpp').write_text(changed(KEXTS/'XnuDisplay/XnuDisplay.cpp',PANEL))
+    accelerator,panel=(for_surface(ACCELERATOR),for_surface(PANEL)) if surface else (ACCELERATOR,PANEL)
+    (source/'BladeMetal.cpp').write_text(changed(KEXTS/'XnuCpuMetal/XnuCpuMetal.cpp',accelerator))
+    (source/'BladePanel.cpp').write_text(changed(KEXTS/'XnuDisplay/XnuDisplay.cpp',panel))
     (source/'BladeSurfaces.cpp').write_text(changed(KEXTS/'XnuCpuMetal/XnuIntelSurfaceClient.cpp',SURFACES))
     shutil.copyfile(KEXTS/'XnuCpuMetal/XnuIntelSurfaceClient.h',source/'XnuIntelSurfaceClient.h')
     env=dict(os.environ,LLVM21_BIN='/usr/bin',DVM=str(Path.home()/'w/dvm'))

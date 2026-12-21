@@ -61,8 +61,21 @@ blade_usb_ports(void)
 	static const BladePort pch[] = {{1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 255}, {7, 255}, // HS01-05, HS07 (keyboard)
 		                        {10, 3},                                   // HS10: a socket; the owner's mouse
 		                        {17, 3}, {19, 3}, {20, 3}};                // SS01 SS03 SS04
+#ifdef BLADE_SURFACE
+	// Surface Laptop Studio: two USB-C sockets. Their USB 3 lines are on the Thunderbolt xHCI (8086:9A13, HS01 then SS01-SS04:
+	// ports 1-5, as on the Blade's 9A17); USB 2 devices, the camera and the rest on the PCH xHCI (8086:A0ED, Tiger Lake LP:
+	// HS01-HS10 are 1-10, SS01-SS04 13-16). All shown as plain sockets; the keyboard and touchpad are not on USB here.
+	static const BladePort surface_usbc[] = {{1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 3}};
+	static const BladePort surface_pch[] = {{1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 3}, {6, 3}, {7, 3}, {8, 3}, {9, 3}, {10, 3},
+		                                {13, 3}, {14, 3}, {15, 3}, {16, 3}};
+	blade_add_ports("0x9a138086", surface_usbc, sizeof(surface_usbc) / sizeof(surface_usbc[0]));
+	blade_add_ports("0xa0ed8086", surface_pch, sizeof(surface_pch) / sizeof(surface_pch[0]));
+	(void)usbc;
+	(void)pch;
+#else
 	blade_add_ports("0x9a178086", usbc, sizeof(usbc) / sizeof(usbc[0]));
 	blade_add_ports("0x43ed8086", pch, sizeof(pch) / sizeof(pch[0]));
+#endif
 #ifdef BLADE_VM_DISK
 	static const BladePort vm[] = {{1, 3}, {2, 3}, {3, 3}, {5, 3}, {6, 3}, {7, 3}, {8, 3}};
 	blade_add_ports("0x000d1b36", vm, sizeof(vm) / sizeof(vm[0]));

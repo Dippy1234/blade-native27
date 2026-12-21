@@ -82,6 +82,28 @@ def save(root,blob,recheck):
     finally:os.close(folder)
     survey.require(target.read_bytes()==blob,'The file was not written correctly.')
 
+SURFACE='--surface' in sys.argv[1:]   # the BLADE stick's boot partition instead of the Micron's
+
+def surface_identify(*,require_system=True):
+    """Like install_survey.identify for the Surface stick: (partition link, mount point or None)."""
+    import json,subprocess,surface_stage,surface_write
+    disk=surface_write.find_stick()
+    link=Path('/dev/disk/by-partuuid',surface_stage.ESP_UUID.lower())
+    node=link.resolve(strict=True)
+    survey.require(node.name.startswith(disk) and node==Path('/dev',disk+'1'),"The stick's boot partition is not where expected.")
+    rows=json.loads(subprocess.check_output(['lsblk','-J','-o','MOUNTPOINTS,FSTYPE',str(node)]))['blockdevices'][0]
+    survey.require(rows['fstype']=='vfat',"The stick's boot partition is not FAT.")
+    mounts=[m for m in rows['mountpoints'] if m]
+    return link,(Path(mounts[0]) if mounts else None)
+
+def surface_fingerprint(link):
+    node=link.resolve(strict=True)
+    parent=Path('/sys/class/block',node.name).resolve(strict=True).parent
+    return node,node.stat().st_rdev,(parent/'diskseq').read_text().strip()
+
+if SURFACE:
+    survey.identify,survey.fingerprint=surface_identify,surface_fingerprint
+
 def main():
     import gi
     gi.require_version('Gtk','3.0')
@@ -95,12 +117,13 @@ def main():
         survey.identify(require_system=True)
         window=Gtk.Dialog(title='Blade Native 27 — macOS account')
         window.add_button('Cancel',Gtk.ResponseType.CANCEL)
-        window.add_button('Save to the Micron',Gtk.ResponseType.OK)
+        window.add_button('Save to the stick' if SURFACE else 'Save to the Micron',Gtk.ResponseType.OK)
         window.set_default_response(Gtk.ResponseType.OK)
         grid=Gtk.Grid(column_spacing=12,row_spacing=8,margin=18)
-        note=Gtk.Label(label='Choose the account for macOS on the Micron. It will be an administrator.\n'
+        note=Gtk.Label(label=('Choose the account for macOS 27 on the Surface. It will be an administrator.\n' if SURFACE else
+                              'Choose the account for macOS on the Micron. It will be an administrator.\n')+
                        'Use letters and digits in the password, no signs for now. You can change it later in macOS.\n'
-                       'The password is not stored anywhere, only a salted hash of it on the Micron.',xalign=0)
+                       'The password is not stored anywhere, only a salted hash of it on the '+('stick.' if SURFACE else 'Micron.'),xalign=0)
         grid.attach(note,0,0,2,1)
         fields=[]
         for i,text in enumerate(('Your name','Account name','Password','Password again')):
@@ -128,7 +151,7 @@ def main():
         survey.require(root is not None and not os.statvfs(root).f_flag&os.ST_RDONLY,'BLADEEFI cannot be written.')
         def recheck():
             survey.require(survey.identify(require_system=True)==(link,root) and survey.fingerprint(link)==original,
-                           'The Micron changed. Stopped.')
+                           'The drive changed. Stopped.')
         save(root,blob,recheck)
         survey.command('/usr/bin/udisksctl','unmount','-b',str(link))
         message('Saved and checked. macOS makes the account at its next start.')

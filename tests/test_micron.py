@@ -163,7 +163,7 @@ class Micron(unittest.TestCase):
                 fd=os.open(target,os.O_RDONLY|os.O_DIRECT)
                 try:self.assertEqual(install.read_root(fd,lambda n:None),expected)
                 finally:os.close(fd)
-                with target.open('r+b') as f:f.seek(5<<20);f.write(b'x')
+                with target.open('r+b') as f:f.seek(5<<20);old=f.read(1);f.seek(5<<20);f.write(bytes([old[0]^1]))   # always a change
                 fd=os.open(target,os.O_RDONLY|os.O_DIRECT)
                 try:self.assertNotEqual(install.read_root(fd,lambda n:None),expected)
                 finally:os.close(fd)

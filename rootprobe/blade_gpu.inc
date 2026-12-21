@@ -335,7 +335,7 @@ blade_gpu_start(void)
 	uint32_t fuse = g.read(0x9134) & 0xff, config = g.read(0xd00);
 	static const uint32_t crystal[] = {24000000, 19200000, 38400000, 25000000};
 	blade_gpu_about.memory = max_mem / 2;
-	blade_gpu_about.device = 0x9a60;
+	blade_gpu_about.device = BLADE_GPU_ID;
 	blade_gpu_about.revision = 1;
 	blade_gpu_about.subslices = g.read(0x913c) & 0x3f;
 	for (int i = 0; i < 8; i++) {                   // one bit of the fuse is two units, set when they are off
@@ -654,7 +654,7 @@ blade_metal_publish(void)
 		return kIOReturnNoMemory;
 	}
 	nub->setName("blade-metal");
-	static const char model[] = "Intel UHD Graphics";
+	static const char model[] = BLADE_GPU_MODEL;
 	void (*const say)(const char *, ...) = blade_say;
 	nub->setProperty("model", (void *)(uintptr_t)model, sizeof(model));
 	nub->setProperty("BladeSay", (void *)(uintptr_t)&say, sizeof(say));     // metal/kext takes it away again
@@ -741,7 +741,7 @@ blade_gpu_publish(bool metal)
 		PE_parse_boot_argn("blade-gpu", &wanted, sizeof(wanted));
 	}
 	OSDictionary *match = wanted ? IOService::serviceMatching("IOPCIDevice") : nullptr;
-	OSString *number = OSString::withCString("0x9a608086");
+	OSString *number = OSString::withCString(BLADE_GPU_MATCH);
 	if (match) {
 		match->setObject("IOPCIMatch", number);
 	}
@@ -772,7 +772,7 @@ blade_gpu_publish(bool metal)
 			offered = offered && blade_metal_publish() == kIOReturnSuccess;
 		}
 	} else if (wanted) {
-		blade_say("blade-gpu: no 8086:9a60 here\n");
+		blade_say("blade-gpu: no " BLADE_GPU_NAME " here\n");
 	}
 	OSSafeReleaseNULL(service);
 	OSSafeReleaseNULL(found);

@@ -5,7 +5,9 @@
 // address, vendor:device and class before anything is touched.
 #include "pci_io.h"
 
-enum { ISO_MAX=128, ISO_DETACH=1, ISO_BRIDGE=2 };
+// ISO_QUIESCE: detach the firmware driver if it lets go; bus mastering is turned off either way (the firmware stops at
+// ExitBootServices moments later). For the Surface touch controller, whose firmware driver refuses to detach.
+enum { ISO_MAX=128, ISO_DETACH=1, ISO_BRIDGE=2, ISO_QUIESCE=3 };
 enum { PCI_ATTRIBUTE_ENABLE_OP=2, PCI_ATTRIBUTE_DISABLE_OP=3 };
 #define ISO_BM_ATTRIBUTE 0x0400ULL
 #define ISO_UNSUPPORTED 0x8000000000000003ULL
@@ -22,6 +24,18 @@ static const IsoTarget iso_targets[]={
 };
 #define ISO_GPU_ADDRESS 0xffffffffU
 #define ISO_PROTECTED_PORT 0x008U
+#elif defined(BLADE_SURFACE)
+// Surface Laptop Studio (2021), from its own UEFI check screen on 21 December 2026 (efi/surface_check.c).
+// The internal 2 TB NVMe holds the owner's macOS 26; the touch controller and the PCH xHCI were bus masters.
+static const IsoTarget iso_targets[]={
+    {0x100,0x501515b7,0x010802,ISO_DETACH,L"internal NVMe 1:0.0"},
+    {0x030,0x9a098086,0x060400,ISO_BRIDGE,L"NVMe root port 0:6.0"},
+    {0x0a0,0xa0ed8086,0x0c0330,ISO_DETACH,L"PCH xHCI 0:14.0"},
+    {0x068,0x9a138086,0x0c0330,ISO_DETACH,L"Thunderbolt xHCI 0:d.0"},   // the boot controller instead, when the drive is on it
+    {0x086,0xa0d08086,0x090100,ISO_QUIESCE,L"touch controller 0:10.6"},
+};
+#define ISO_GPU_ADDRESS 0x010U
+#define ISO_PROTECTED_PORT 0x030U
 #else
 // Blade RZ09-0409, checked against Linux lspci -n on 17 December 2026.
 static const IsoTarget iso_targets[]={
@@ -190,10 +204,19 @@ static int iso_driver_bound(Services *s,void *h){
 
 // Apply in list order. Returns ISO_TARGETS on success, else the failing index.
 // The caller must call iso_restore() in every case.
+#ifdef BLADE_SURFACE
+// The Surface's USB-C sockets reach two controllers; a USB 2 stick lands on the PCH xHCI, which then is the boot
+// controller: stopped by boot_usb_stop(), not detached here.
+static D iso_skip=~0U;
+#endif
 static D iso_apply(Services *s,IsoState *st){
     U (*disconnect)(void*,void*,void*)=s->slot[31];
     for(D i=0;i<ISO_TARGETS;i++){
         const IsoTarget *t=&iso_targets[i];
+#ifdef BLADE_SURFACE
+        if(t->address==iso_skip)continue;
+        puts16(L"  ");puts16(t->name);puts16(L"\r\n");   // on screen: the last name shown is the step that stopped
+#endif
         D command;
         BladePci *p=iso_find(s,t,&st->handle[i],&command);
         if(!p)return i;
@@ -202,6 +225,10 @@ static D iso_apply(Services *s,IsoState *st){
             st->had_driver[i]=(B)iso_driver_bound(s,st->handle[i]);
             st->detached[i]=1;   // A driver may detach partially even on failure.
             if(disconnect(st->handle[i],0,0)||iso_driver_bound(s,st->handle[i]))return i;
+        }else if(t->action==ISO_QUIESCE){
+            st->had_driver[i]=(B)iso_driver_bound(s,st->handle[i]);
+            st->detached[i]=1;
+            (void)disconnect(st->handle[i],0,0);
         }
         st->cleared[i]=1;
         if(!iso_bm_off(p,&st->by_config[i]))return i;

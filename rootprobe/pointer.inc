@@ -1,6 +1,6 @@
 /*
  * The pointer on the chip's own cursor plane, so that it moves without a new picture of the desktop. Only next to the firmware's
- * one 2560x1440 screen, left as found; it takes part of the screen buffer that the firmware left free. These are the only
+ * one screen (2560x1440 on the Blade, 2400x1600 on the Surface), left as found; it takes part of the screen buffer that the firmware left free. These are the only
  * display registers we write. boot-arg: blade-pointer=0 leaves the pointer to WindowServer's pictures.
  */
 #include "gpu/pointer.h"
@@ -11,7 +11,7 @@ struct blade_pointer_calls {
 };
 enum : uint32_t { POINTER_AT = 0x70000000, POINTER_SLOTS = 4, POINTER_BUFFER = 0x3c0 };
 static gpu_pages *blade_pointer_pages;
-static uint32_t blade_pointer_slot, blade_pointer_side, blade_pointer_control;
+static uint32_t blade_pointer_slot, blade_pointer_side, blade_pointer_control, blade_pointer_width, blade_pointer_height;
 
 // Both are called one at a time, under IOFramebuffer's pointer lock: they must not sleep.
 static bool
@@ -35,7 +35,7 @@ static void
 blade_pointer_place(int32_t x, int32_t y, bool visible)
 {
 	blade_gpu &g = blade_gpu_chip;
-	const bool seen = visible && blade_pointer_side && pointer_seen(x, y, (int32_t)blade_pointer_side, 2560, 1440);
+	const bool seen = visible && blade_pointer_side && pointer_seen(x, y, (int32_t)blade_pointer_side, (int32_t)blade_pointer_width, (int32_t)blade_pointer_height);
 	const uint32_t control = seen ? pointer_mode(blade_pointer_side) : 0;
 
 	if (control != blade_pointer_control) {
@@ -59,13 +59,16 @@ blade_pointer_start(blade_pointer_calls *calls)
 	if (!wanted) {
 		return false;
 	}
-	bool fits = (g.read(0x70180) >> 31) && g.read(0x6001c) == 0x9ff059f && !g.read(0x70080) &&
+	const uint32_t size = g.read(0x6001c);
+	blade_pointer_width = (size >> 16 & 0x1fff) + 1;
+	blade_pointer_height = (size & 0x1fff) + 1;
+	bool fits = (g.read(0x70180) >> 31) && blade_pointer_width >= 640 && blade_pointer_height >= 480 && !g.read(0x70080) &&
 	    (g.read(0x7027c) >> 16 & 0x7ff) < POINTER_BUFFER && !g.read(0x7037c) && !g.read(0x7047c) && (g.read(0x45008) >> 30 & 1);
 	for (uint32_t pipe = 1; pipe < 4; pipe++) {
 		fits = fits && !(g.read(0x70008 + pipe * 0x1000) >> 31);
 	}
 	if (!fits) {
-		blade_say("blade-pointer: not the screen it knows, left alone\n");
+		blade_say("blade-pointer: not the screen it knows (%#x %#x %#x), left alone\n", size, g.read(0x7027c), g.read(0x45008));
 		return false;
 	}
 	blade_pointer_pages = gpu_pages_make(POINTER_SLOTS * POINTER_SLOT);     // kept

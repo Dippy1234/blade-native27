@@ -1,13 +1,35 @@
-# Blade Native 27
+# Blade Native 27: macOS 27 on the Surface Laptop Studio and the Razer Blade 15
 
-A source-built Apple XNU kernel (xnu-12377, Intel) that starts macOS 27.2.1 (26B131) directly on a Razer Blade 15 Advanced
-(RZ09-0409, i7-11800H): no Linux and no virtual machine underneath. It starts from an external USB SSD through the laptop's
-own boot menu (F12); the internal disk and its Arch Linux are left alone.
+A source-built Apple XNU kernel (xnu-12377, Intel) that starts macOS 27.2.1 (26B131) directly on the hardware: no
+OpenCore, no Linux and no virtual machine underneath.
+
+## Surface Laptop Studio (2021): macOS 27
+
+Microsoft Surface Laptop Studio, i7-11370H, Intel Iris Xe (8086:9A49), 2 TB NVMe, Intel AX200.
+
+- **One USB stick** holds everything: our loader and kernel, Apple's own macOS 26 Recovery, and macOS 27. Recovery gets
+  an extra button, **Install macOS 27**, which opens a window: type ERASE and macOS 27 is copied onto the internal drive
+  and every byte is checked. No Terminal needed.
+- **Start Without USB** (in the same window) copies the loader and kernel onto the Surface's own EFI partition, so it
+  starts macOS 27 by itself.
+
+What works on the Surface (tested 21 December 2026): Apple's Recovery from the stick, install to the internal drive,
+login and desktop, keyboard and trackpad (BigSurface), Wi-Fi, **graphics acceleration** (our own kernel driver for the
+Iris Xe with Mesa: Metal), multi-finger touch-screen gestures, shut down and restart.
+Not yet: one-finger touch, screen brightness, Bluetooth, full speed (the desktop still feels slow), Software Update.
+
+Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**.
+
+## Razer Blade 15 Advanced (2021)
+
+The project began on a Razer Blade 15 Advanced (RZ09-0409, i7-11800H), which is also the build machine. There it starts
+from an external USB SSD through the laptop's own boot menu (F12); the internal disk and its Arch Linux are left alone.
 
 What works on the Blade: desktop and login, keyboard, trackpad and USB mouse, Intel graphics through our own kernel driver
 and Mesa (Metal and Metal 4 tests pass, desktop drawn by the GPU, hardware pointer at 240 Hz), Wi-Fi (WPA3), shut down.
-Not yet: Bluetooth, enterprise (802.1X) Wi-Fi, full-speed window dragging. `STATUS.md` is the day-by-day record with the
-evidence for each step; `DEVELOPMENT.md` explains how it is built.
+Not yet: Bluetooth, enterprise (802.1X) Wi-Fi, full-speed window dragging.
+
+`STATUS.md` is the day-by-day record with the evidence for each step; `DEVELOPMENT.md` explains how it is built.
 
 ## What is in this repository and what is not
 
@@ -36,6 +58,11 @@ This work stands on other people's projects and documentation. Thank you to all 
 - UniXNU: https://github.com/UniXNU/UniXNU , https://github.com/UniXNU/AdrenoMetal and https://unixnu.com
 - onepluspad-2pro-macos by yzddmr6 (ARM64 platform reference): https://github.com/yzddmr6/onepluspad-2pro-macos
 
+**Drivers loaded on the Surface (not included here; the owner's own copies)**
+- BigSurface by Xiashangning (keyboard, trackpad, Surface Aggregator; with VoodooSerial and VoodooInput):
+  https://github.com/Xiashangning/BigSurface . The build lowers its click-pressure levels in a copy; the original is untouched.
+- SurfaceTHC 0.5.0 (touch screen)
+
 **Drivers loaded on the Blade (not included here; the owner's own copies)**
 - Eric-AirportItlwm by Ersiter (Intel Wi-Fi for macOS 26/27, the Fix31 build): https://github.com/Ersiter/Eric-AirportItlwm
 - OpenIntelWireless itlwm / AirportItlwm and IntelBluetoothFirmware: https://github.com/OpenIntelWireless
@@ -48,5 +75,5 @@ This work stands on other people's projects and documentation. Thank you to all 
 - Intel 64 and IA-32 Software Developer's Manuals: https://www.intel.com/sdm
 - QEMU documentation: https://www.qemu.org/docs/master
 
-Apple, macOS, Metal and XNU are trademarks of Apple Inc. Razer and Blade are trademarks of Razer Inc. This is an
-independent research project, not affiliated with or endorsed by either.
+Apple, macOS, Metal and XNU are trademarks of Apple Inc. Razer and Blade are trademarks of Razer Inc. Microsoft and Surface are trademarks of Microsoft Corporation. This is an
+independent research project, not affiliated with or endorsed by any of them.

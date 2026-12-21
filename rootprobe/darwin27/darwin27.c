@@ -39,11 +39,72 @@ x27_first(UInt32 bit)
 	return !(OSBitOrAtomic(bit, &x27_logged) & bit);
 }
 
+extern void *IOMallocData(vm_size_t size);
+extern void IOFreeData(void *address, vm_size_t size);
+
+/* The kext's own data allocations (smalloc_data): 16 bytes before the data, the tag 'sbox' and the whole size. */
+#define X27_SBOX_TAG 0x73626f78u
+
+/*
+ * Apple's 26 Recovery (25G83) numbers 198 operations; the 25G342 kext wants 200. The kext owns the buffer from
+ * profile_init on and frees it by its header, so a grown profile goes in a new buffer of the same kind and the old
+ * one is freed here. Returns -1 when this is not such a profile (the caller goes on as before).
+ */
+static int
+x27_profile_init_recovery(void *profile, unsigned char *data, size_t size)
+{
+	size_t length;
+	unsigned reason;
+	int status = sandbox_profile_grow_plan(data, size, &sandbox_layout_recovery, &length, &reason);
+
+	if (status == SANDBOX_PASS) {
+		return -1;
+	}
+	if (status == SANDBOX_REFUSED) {
+		if (x27_first(1u << 30)) {
+			printf("Blade Native 27: a Recovery Sandbox profile could not be translated (reason %#x)\n", reason);
+		}
+		return -1;
+	}
+	if (x27_first(1u << 29)) {
+		printf("Blade Native 27: Recovery Sandbox profiles go from %u to %u operations\n",
+		    sandbox_layout_recovery.target_ops, sandbox_layout_recovery.donor_ops);
+	}
+	if (length == size) {
+		sandbox_profile_grow(data, size, &sandbox_layout_recovery, data);
+		return x27_profile_init_original(profile, data, size);
+	}
+	uint32_t *header = (uint32_t *)(void *)(data - 16);
+	if (header[0] != X27_SBOX_TAG || header[1] < size + 16 || length > 0xffffff00u) {
+		printf("Blade Native 27: a Recovery Sandbox profile is not in a kext buffer\n");
+		return -1;
+	}
+	uint32_t *grown = IOMallocData(length + 16);
+	if (!grown) {
+		return ENOMEM;
+	}
+	grown[0] = X27_SBOX_TAG;
+	grown[1] = (uint32_t)(length + 16);
+	grown[2] = grown[3] = 0;
+	sandbox_profile_grow(data, size, &sandbox_layout_recovery, (unsigned char *)(grown + 4));
+	int error = x27_profile_init_original(profile, (unsigned char *)(grown + 4), length);
+	/* The profile owns the new buffer now (freed with it, also on error): the old one is no one's. */
+	uint32_t whole = header[1];
+	header[0] = 0;
+	IOFreeData(header, whole);
+	return error;
+}
+
 int
 x27_profile_init(void *profile, unsigned char *data, size_t size)
 {
 	size_t length;
 	unsigned reason;
+	int recovery = x27_profile_init_recovery(profile, data, size);
+
+	if (recovery >= 0) {
+		return recovery;
+	}
 	int status = sandbox_profile_adapt(data, size, &sandbox_layout, &length, &reason);
 
 	if (status == SANDBOX_ADAPTED && x27_first(1u << 31)) {

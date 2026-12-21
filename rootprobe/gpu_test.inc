@@ -7,6 +7,19 @@
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include "gpu_context.h"
+// The chip: the Blade's Tiger Lake-H UHD (8086:9A60) or the Surface Laptop Studio's Tiger Lake Iris Xe (8086:9A49), the same
+// generation (gfx 12) with the same registers; Mesa is told which, and reads the units from the fuses as before.
+#ifdef BLADE_SURFACE
+#define BLADE_GPU_ID 0x9a49
+#define BLADE_GPU_MATCH "0x9a498086"
+#define BLADE_GPU_NAME "8086:9a49"
+#define BLADE_GPU_MODEL "Intel Iris Xe Graphics"
+#else
+#define BLADE_GPU_ID 0x9a60
+#define BLADE_GPU_MATCH "0x9a608086"
+#define BLADE_GPU_NAME "8086:9a60"
+#define BLADE_GPU_MODEL "Intel UHD Graphics"
+#endif
 extern "C" void blade_say(const char *format, ...);
 
 #define GPU_STEP(...) do { blade_say("gpu " __VA_ARGS__); IOSleep(3500); } while (0)
@@ -182,7 +195,7 @@ blade_gpu_thread(void *, wait_result_t)
 {
 	IOSleep(45000);
 	OSDictionary *match = IOService::serviceMatching("IOPCIDevice");
-	OSString *number = OSString::withCString("0x9a608086");
+	OSString *number = OSString::withCString(BLADE_GPU_MATCH);
 	match->setObject("IOPCIMatch", number);
 	number->release();
 	OSIterator *found = IOService::getMatchingServices(match);
@@ -191,7 +204,7 @@ blade_gpu_thread(void *, wait_result_t)
 	blade_gpu gpu = {};
 	do {
 		if (!map || map->getLength() != 16u << 20) {
-			blade_say("gpu: %s\n", !pci ? "8086:9a60 NOT FOUND" : "its registers cannot be mapped");
+			blade_say("gpu: %s\n", !pci ? BLADE_GPU_NAME " NOT FOUND" : "its registers cannot be mapped");
 			break;
 		}
 		gpu.regs = (volatile uint8_t *)map->getVirtualAddress();
@@ -201,7 +214,7 @@ blade_gpu_thread(void *, wait_result_t)
 		uint32_t translating = remap ? *(volatile uint32_t *)(remap->getVirtualAddress() + 0x1c) : ~0u;
 		OSSafeReleaseNULL(remap);
 		OSSafeReleaseNULL(unit);
-		GPU_STEP("8086:9a60 registers at %#llx, IOMMU status %#x; next, wake it\n", map->getPhysicalAddress(), translating);
+		GPU_STEP(BLADE_GPU_NAME " registers at %#llx, IOMMU status %#x; next, wake it\n", map->getPhysicalAddress(), translating);
 		bool render = blade_gpu_wake(gpu, 0xa278, 0xd84), other = blade_gpu_wake(gpu, 0xa188, 0x130044);
 		blade_say("gpu awake: render %d, copy %d\n", render, other);
 		if (!render || !other || (translating >> 31)) {

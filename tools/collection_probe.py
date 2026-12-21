@@ -192,7 +192,7 @@ import json, hashlib
                        relocations=len(rebases),uuid=kc_uuid.hex()),f)
 '''+section(445,523 if detours else 486)+''.join(lines[524:]))
 
-def build(kernel=KERNEL,out=OUT,detours=(),extra=(),own=()):
+def build(kernel=KERNEL,out=OUT,detours=(),extra=(),own=(),wifi27=True):
     out.mkdir(exist_ok=True)
     graph=scan(ROOT,extra=extra)
     bundles=[]
@@ -214,8 +214,10 @@ def build(kernel=KERNEL,out=OUT,detours=(),extra=(),own=()):
         subprocess.run([sys.executable,'-I',script,'-k',kernel,'-s',ROOT/'System.kext','-o',image,*(f'--detour={d}' for d in detours),*bundles],check=True)
         meta=json.loads(Path(str(image)+'.json').read_text())
         if extra:
-            data=wifi_results(windows_2015(hide_ec(image.read_bytes(),meta['header']),meta['header']),meta['header'])
-            image.write_bytes(wifi_join(data,meta['header'],symbol(kernel,'_blade_join_send')))
+            data=windows_2015(hide_ec(image.read_bytes(),meta['header']),meta['header'])
+            if wifi27:      # macOS 27's airportd only; Apple's 26 Recovery speaks the family's own layout
+                data=wifi_join(wifi_results(data,meta['header']),meta['header'],symbol(kernel,'_blade_join_send'))
+            image.write_bytes(data)
         meta.update(verify(image.read_bytes(),meta,graph,info["rip"]))
         meta.update(kernel=info['sha256'],sha256=hashlib.sha256(image.read_bytes()).hexdigest(),transfer=False)
         image.replace(out/image.name)

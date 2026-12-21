@@ -10,8 +10,9 @@ static BladeRoot fresh() {
     memcpy(g.partition,part,37);
     return g;
 }
-static void partition(BladeRoot &g) {g.ancestor(part,36,false,0,0);}
-static void usb(BladeRoot &g) {g.ancestor(nullptr,0,true,0x152d,0xf583);}
+static void partition(BladeRoot &g) {g.ancestor(part,36,false,0,0,false);}
+static void nvme(BladeRoot &g) {g.ancestor(nullptr,0,false,0,0,true);}
+static void usb(BladeRoot &g) {g.ancestor(nullptr,0,true,0x152d,0xf583,false);}
 int main() {
     auto g=fresh();
     assert(!BladeRoot{}.ready());
@@ -24,12 +25,23 @@ int main() {
         auto bad=fresh(); bad.volume[i]='x';assert(!bad.ready());
     }
     memcpy(g.partition,vol,37); assert(!g.ready());
+#ifdef BLADE_INTERNAL_ROOT
+    // The Surface's internal drive: partition, then the NVMe controller, once; any USB on the way refuses.
+    g=fresh();partition(g);assert(!g.allowed());nvme(g);assert(g.allowed());
+    nvme(g);assert(!g.allowed());
+    g=fresh();nvme(g);partition(g);assert(!g.allowed());
+    g=fresh();partition(g);nvme(g);usb(g);assert(!g.allowed());
+    g=fresh();partition(g);usb(g);assert(!g.allowed());
+    g=fresh();partition(g);partition(g);nvme(g);assert(!g.allowed());
+#else
+    g=fresh();partition(g);nvme(g);assert(!g.allowed());   // an NVMe drive alone is not the USB drive
     g=fresh();partition(g);assert(!g.allowed());usb(g);assert(g.allowed());
     usb(g);assert(!g.allowed());
     g=fresh();usb(g);partition(g);assert(!g.allowed());
     g=fresh();partition(g);partition(g);usb(g);assert(!g.allowed());
-    g=fresh();partition(g);g.ancestor(nullptr,0,true,0x152d,0x1234);assert(!g.allowed());
-    g=fresh();g.ancestor(vol,36,false,0,0);usb(g);assert(!g.allowed());
+    g=fresh();partition(g);g.ancestor(nullptr,0,true,0x152d,0x1234,false);assert(!g.allowed());
+    g=fresh();g.ancestor(vol,36,false,0,0,false);usb(g);assert(!g.allowed());
+#endif
     assert(blade_bsd_device("disk3s5",7,14,5));
     assert(blade_bsd_device("disk12s2s1",10,14,5));
     assert(!blade_bsd_device("disk333",7,14,5));

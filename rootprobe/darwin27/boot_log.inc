@@ -33,7 +33,12 @@ blade_log_thread(__unused void *parameter, __unused wait_result_t result)
 	vnode_t file = NULLVP;
 	off_t at = 0;
 	size_t size;
+#ifdef BLADE_RECOVERY
+	/* Apple's Recovery has no Data volume: on its own HFS+ partition of the stick, if it is writable by then. */
+	int error = vnode_open("/blade-boot.log", O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, 0600,
+#else
 	int error = vnode_open("/System/Volumes/Data/private/var/db/blade-boot.log", O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, 0600,
+#endif
 	    0, &file, ctx);
 
 	/* O_TRUNC is not honoured here: the end of a longer, older log stayed behind the new one. */
