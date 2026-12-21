@@ -1,6 +1,7 @@
 # Hand-over: Blade Native 27 on the Surface Laptop Studio (for the next AI assistant)
 
-Written 21 December 2026. Read this first, then `docs/SURFACE-GUIDE.md` (detail, commands) and `STATUS.md` (full history,
+Written 21 December 2026, last updated the same evening (latest state: macOS 27 starts on the Surface without the
+stick; the owner now works from macOS on the Surface). Read this first, then `docs/SURFACE-GUIDE.md` (detail, commands) and `STATUS.md` (full history,
 newest at the bottom).
 
 ## 1. The project in short
@@ -91,7 +92,12 @@ Rehearse installer-script changes with fake `diskutil` before the owner runs the
 Run heavy builds with `nice`. `~/xnulinux`, `~/xnu86-kit`, `~/macos27`, `~/w` are read-only. Never touch the Blade's
 Arch EFI, boot order, NVRAM or firmware settings.
 
-## 7. Key files
+## 7. Not yet on the stick
+
+The last installer change (`tools/surface_install27.sh`: runs `fsck_msdos` when disk0s1 looks short of room) is in the repo
+but not yet on the BLADE stick. Put it there from the Blade with `python3 tools/surface_install.py extras`.
+
+## 8. Key files
 
 | File | What |
 |---|---|

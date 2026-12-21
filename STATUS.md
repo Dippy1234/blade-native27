@@ -1342,3 +1342,4 @@ stick); the internal loader reads it (BLADE_WRITABLE_ROOT). Not run yet (stick i
 18:47 Surface: Use the Whole Drive DONE (picker on internal ESP), but MAC.EFI from NVMe stopped: 'blocked by unknown bus master, storage or boot USB' (loader required a boot USB). Fix: BLADE_INTERNAL_ROOT with no boot USB isolates every target (ISO_NO_BOOT_USB), policy tests added. Stick rewritten (MAC.EFI b49d3780...).
 18:55 Surface: Start Without USB stopped 'no room' (105643 KiB free, 0.5 MiB files): FAT free count wrong after the earlier full copy; owner ran fsck_msdos -y in Recovery -> 196 MiB free. Script now runs fsck_msdos when short of room (not yet on the stick).
 18:57 MILESTONE: macOS 27 STARTS ON THE SURFACE WITHOUT THE USB STICK (owner, 2026-12-21; picker on internal ESP, ISO_NO_BOOT_USB loader). Owner now works from macOS on the Surface.
+18:58 Final update of the day: README (starts without the stick, picker, 2 TB), HANDOFF.md (state + stick note), pushed.

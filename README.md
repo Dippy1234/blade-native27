@@ -10,15 +10,21 @@ Microsoft Surface Laptop Studio, i7-11370H, Intel Iris Xe (8086:9A49), 2 TB NVMe
 - **One USB stick** holds everything: our loader and kernel, Apple's own macOS 26 Recovery, and macOS 27. Recovery gets
   an extra button, **Install macOS 27**, which opens a window: type ERASE and macOS 27 is copied onto the internal drive
   and every byte is checked. No Terminal needed.
-- **Start Without USB** (in the same window) copies the loader and kernel onto the Surface's own EFI partition, so it
-  starts macOS 27 by itself.
+- **Start Without USB** (in the same window) copies the start-up picker, loader and kernel onto the Surface's own EFI
+  partition: **the Surface starts macOS 27 by itself, no stick** (confirmed 21 December 2026). **Use the Whole Drive**
+  does the same and grows macOS to the whole 2 TB.
+- **A start-up picker like a Mac's**: hold Option (Alt) while starting for Macintosh HD, Options (Recovery, from the
+  stick), Shut Down and Restart; keys, touch or trackpad. Our own drawings.
 
-What works on the Surface (tested 21 December 2026): Apple's Recovery from the stick, install to the internal drive,
+What works on the Surface (tested 21 December 2026): starting without the stick, the start-up picker, the whole 2 TB,
+Apple's Recovery from the stick, install to the internal drive,
 login and desktop, keyboard and trackpad (BigSurface), Wi-Fi, **graphics acceleration** (our own kernel driver for the
 Iris Xe with Mesa: Metal), multi-finger touch-screen gestures, shut down and restart.
-Not yet: one-finger touch, screen brightness, Bluetooth, full speed (the desktop still feels slow), Software Update.
+Not yet: one-finger touch, screen brightness, Bluetooth, full speed (the desktop still feels slow), USB sticks inside
+macOS 27 (FAT does not mount yet; Recovery reads them), Recovery on the internal drive, Software Update.
 
-Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**.
+Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**. Handing the work to another AI
+assistant: **`docs/HANDOFF.md`** (state, rules, next steps).
 
 ## Razer Blade 15 Advanced (2021)
 
