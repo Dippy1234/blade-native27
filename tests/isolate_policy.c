@@ -72,5 +72,17 @@ int main(void){
     fill(&r,0);
     r.klass[7]=0x0c0320;                           // boot function is not an xHCI
     assert(!iso_preflight_ok(&r,0x68));
+    // Started from an internal drive: no USB exempted, so a USB controller outside the list stops the start.
+    fill(&r,0);
+    assert(!iso_preflight_ok(&r,ISO_NO_BOOT_USB));  // 0x68 is a bus master and not a target here
+    *command(&r,0x068)&=~4U;
+    assert(iso_preflight_ok(&r,ISO_NO_BOOT_USB));
+    *command(&r,0x5b00)|=4;                        // Wi-Fi starts DMA
+    assert(!iso_preflight_ok(&r,ISO_NO_BOOT_USB));
+    fill(&r,0);*command(&r,0x068)&=~4U;
+    r.klass[23]=0x010601;                          // uncovered storage
+    assert(!iso_preflight_ok(&r,ISO_NO_BOOT_USB));
+    fill(&r,0);*command(&r,0x068)&=~4U;r.complete=0;
+    assert(!iso_preflight_ok(&r,ISO_NO_BOOT_USB));
     return 0;
 }

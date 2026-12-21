@@ -120,3 +120,51 @@ if __name__=='__main__':
     options.add_argument('--collection',action='store_true')
     args=parser.parse_args()
     make(args.usb,args.collection)
+
+def make_esp_files(esp,files,label='BLADE27'):
+    """A FAT32 boot partition holding the given files: [('EFI/BOOT/BOOTX64.EFI',bytes),...], 8.3 names only. One sector
+    per cluster, as make_esp; each folder one cluster (up to 16 entries), each file in one run of clusters."""
+    run('mkfs.fat','-F','32','-s','1','-h','2048','-n',label,esp)
+    data=bytearray(esp.read_bytes())
+    reserved=struct.unpack_from('<H',data,14)[0]
+    fat=struct.unpack_from('<I',data,36)[0]
+    require(data[13]==1 and data[16]==2 and data[44:48]==b'\2\0\0\0')
+    def offset(c):return (reserved+2*fat+c-2)*512
+    def link(c,value):
+        require(4*c<512*fat)
+        for copy in range(2):struct.pack_into('<I',data,(reserved+copy*fat)*512+4*c,value)
+    def short(name):
+        base,_,ext=name.upper().partition('.')
+        require(1<=len(base)<=8 and len(ext)<=3 and all(ch.isalnum() or ch in '-_' for ch in base+ext))
+        return (base.ljust(8)+ext.ljust(3)).encode()
+    folders={'':2};used={2:1}           # root: entry 0 is the volume label mkfs.fat wrote
+    free=3
+    def entry(folder,name,target,size,is_dir):
+        i=used[folder];require(i<16);used[folder]=i+1
+        struct.pack_into('<11sB8xH4xHI',data,offset(folder)+32*i,name,16 if is_dir else 32,target>>16,target&65535,size)
+    def folder_of(path):
+        nonlocal free
+        if path in folders:return folders[path]
+        parent,_,name=path.rpartition('/')
+        up=folder_of(parent)
+        c=free;free+=1;link(c,0xfffffff);require(offset(free)<=len(data))
+        data[offset(c):offset(c)+512]=bytes(512)
+        used[c]=0
+        entry(c,b'.          ',c,0,True);entry(c,b'..         ',0 if up==2 else up,0,True)
+        entry(up,short(name),c,0,True)
+        folders[path]=c
+        return c
+    for path,blob in files:
+        parent,_,name=path.rpartition('/')
+        where=folder_of(parent)
+        count=max(1,(len(blob)+511)//512)
+        first=free;free+=count
+        require(free<0xffffff0 and offset(free)<=len(data))
+        for c in range(first,free):link(c,c+1 if c+1<free else 0xfffffff)
+        data[offset(first):offset(first)+len(blob)]=blob
+        entry(where,short(name),first,len(blob),False)
+    total=struct.unpack_from('<H',data,19)[0] or struct.unpack_from('<I',data,32)[0]
+    clusters=min(total-reserved-2*fat,fat*128-2)
+    for sec in (1,7):
+        struct.pack_into('<II',data,512*sec+488,clusters+2-free,free)
+    esp.write_bytes(data)

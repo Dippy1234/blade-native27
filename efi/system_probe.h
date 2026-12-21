@@ -44,7 +44,13 @@ static int apfs_match(BlockIo *io){
  static B scratch[8192];
  B *data=(B*)(((U)scratch+4095)&~4095ULL);
  Media *m=io->media;
+#ifdef BLADE_INTERNAL_ROOT
+ // The Surface's drive: "Use the Whole Drive" grows the partition and its container to the end of the disk, so the size is
+ // at least the installed one; which partition and container it is stays fixed by their IDs.
+ if(!m||!m->present||!m->logical||m->block!=512||m->last<PART_SECTORS-1||
+#else
  if(!m||!m->present||!m->logical||m->block!=512||m->last!=PART_SECTORS-1||
+#endif
     m->align>4096||(m->align&&(m->align&(m->align-1)))||!io->read)return 0;
  D id=m->id;
 #ifdef BLADE_WRITABLE_ROOT
@@ -55,7 +61,11 @@ static int apfs_match(BlockIo *io){
  for(D j=8;j<4096;j+=4){a+=acpi_le(data+j,4);b+=a;}
  U lo=mod-(a+b)%mod,hi=mod-(lo+a)%mod;
  return acpi_le(data,8)==(lo|(hi<<32))&&acpi_le(data+32,4)==0x4253584e&&acpi_le(data+36,4)==4096&&
+#ifdef BLADE_INTERNAL_ROOT
+        acpi_le(data+40,8)>=ROOT_SECTORS/8&&acpi_le(data+40,8)<=(m->last+1)/8&&same_bytes(data+72,container_id,16);
+#else
         acpi_le(data+40,8)==ROOT_SECTORS/8&&same_bytes(data+72,container_id,16);
+#endif
 #else
  for(D i=0;i<sizeof(root_blocks)/sizeof(root_blocks[0]);i++){
    if(root_blocks[i][0]>=ROOT_SECTORS/8||io->read(io,id,root_blocks[i][0]*8,4096,data))return 0;
@@ -80,7 +90,7 @@ static int nvme_partition(const B *p){
    if(p[i]==3&&p[i+1]==23)nvme=1;
    if(p[i]==4&&p[i+1]==1)
      return nvme&&len==42&&p[i+40]==2&&p[i+41]==2&&acpi_le(p+i+4,4)==2&&acpi_le(p+i+8,8)==ROOT_START&&
-            acpi_le(p+i+16,8)==PART_SECTORS&&same_bytes(p+i+24,partition_id,16)&&acpi_le(p+i+42,4)==0x0004ff7f;
+            acpi_le(p+i+16,8)>=PART_SECTORS&&same_bytes(p+i+24,partition_id,16)&&acpi_le(p+i+42,4)==0x0004ff7f;
    i+=len;
  }
  return 0;

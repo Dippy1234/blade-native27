@@ -108,8 +108,18 @@ static inline int iso_is_target(D address){
 
 // Before any change: refuse unknown bus masters and any storage controller
 // the isolation does not cover. Nothing has been touched if this fails.
+// ISO_NO_BOOT_USB: started from the internal drive, so no USB controller is the boot one (all are isolated).
+#define ISO_NO_BOOT_USB 0xffffffffU
 static inline int iso_preflight_ok(const IsoInventory *r,D boot_usb){
     if(!r->complete||!r->count)return 0;
+    if(boot_usb==ISO_NO_BOOT_USB){
+        for(D i=0;i<r->count;i++){
+            D a=r->address[i],k=r->klass[i];
+            if((k>>16)==1&&!iso_is_target(a))return 0;
+            if((r->command[i]&4)&&!iso_allowed(a,k)&&!iso_is_target(a))return 0;
+        }
+        return 1;
+    }
     int boot_seen=0;
     for(D i=0;i<r->count;i++){
         D a=r->address[i],k=r->klass[i];

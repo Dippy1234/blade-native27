@@ -12,31 +12,30 @@ import surface_stage as S
 def require(condition,reason='check failed'):
     if not condition:raise SystemExit(reason)
 from system_image import compile_bound_efi
-from image import make_esp
+from image import make_esp,make_esp_files
 import pe
 
 OUT=Path('build/surface-stage')
-# -v: the start-up text stays on screen, for a photo if it stops. Bluetooth is not touched (blade-bt=0).
-RECOVERY_ARGS=(' -v halt_restart_timeout=10 blade-crash=1 blade-exits=1 blade-console=1 blade-trace=securityd blade-log=securityd,recoveryosd msgbuf=1048576 dk=0 amfi_get_out_of_my_way=1'
+# Start-up speed (owner, 2026-12-21): no start-up text (-v), no service tracing or extra logs, no hold screen at shutdown.
+# A crash still stops on its own screen (BLADE_STOP_ON_PANIC). Bluetooth is not touched (blade-bt=0).
+RECOVERY_ARGS=(' halt_restart_timeout=10 blade-crash=1 blade-exits=1 msgbuf=1048576 dk=0 amfi_get_out_of_my_way=1'
                ' blade-bt=0 phyreadmaxus=2000000 phywritemaxus=2000000')
-# macOS 27 from the internal drive (root_mount --internal): the Blade's desktop arguments with the start-up text; no diagnostic
-# hold at shutdown (owner, 2026-12-21: Shut Down must power off; Recovery keeps it).
-INTERNAL_ARGS=(' -v halt_restart_timeout=10 blade-crash=1 blade-exits=1 blade-log=WindowServer'
+# macOS 27 from the internal drive (root_mount --internal): the Blade's desktop arguments (the Blade starts without -v too).
+INTERNAL_ARGS=(' halt_restart_timeout=10 blade-crash=1 blade-exits=1'
                ' blade-skip=modelmanagerd,xprotectd,rapportd msgbuf=1048576 dk=0 amfi_get_out_of_my_way=1 blade-setup-done=1'
                ' blade-bt=0 phyreadmaxus=2000000 phywritemaxus=2000000')
-SYSTEM='recovery'      # or 'internal' (--system)
 TEXT_ONLY=False        # --text-only
 BASIC='EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'
 ESP_TYPE='C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
 DISK_GUID='2B1D4F3E-6C0A-4E57-9B8D-5A1E7C3F9D20'
 
-def paired():
+def paired(system):
     folders=sorted(Path('build').glob('surface-mount-*'),key=lambda p:p.stat().st_mtime)
     for folder in reversed(folders):
         if not (folder/'verified.json').exists():continue
-        if SYSTEM=='recovery' and 'BLADE_RECOVERY' in (folder/'root_identity.h').read_text():return folder
-        if SYSTEM=='internal' and 'BLADE_INTERNAL_ROOT' in (folder/'binding.h').read_text():return folder
-    raise SystemExit(f'no {SYSTEM} build: python3 tools/root_mount.py ... --surface '+('--recovery' if SYSTEM=='recovery' else '--internal RESULT'))
+        if system=='recovery' and 'BLADE_RECOVERY' in (folder/'root_identity.h').read_text():return folder
+        if system=='internal' and 'BLADE_INTERNAL_ROOT' in (folder/'binding.h').read_text():return folder
+    raise SystemExit(f'no {system} build: python3 tools/root_mount.py ... --surface '+('--recovery' if system=='recovery' else '--internal RESULT'))
 
 def gpt():
     parts=[(ESP_TYPE,S.ESP_UUID,S.ESP_START,S.ESP_SECTORS,'BLADE-EFI'),
@@ -93,54 +92,81 @@ def make_recovery():
     tmp=RECOVERY.with_suffix('.part');tmp.write_bytes(part);tmp.replace(RECOVERY)
     return dict(recovery_sha256=hashlib.sha256(part).hexdigest(),button_offset=at)
 
-def stage():
-    folder=paired()
-    args=RECOVERY_ARGS if SYSTEM=='recovery' else INTERNAL_ARGS
-    if SYSTEM=='internal' and TEXT_ONLY:
-        # Diagnosis: no login-screen graphics, so the start-up text stays on screen to the end.
-        args=args.replace(' blade-skip=modelmanagerd,',' blade-skip=WindowServer,loginwindow,modelmanagerd,')
-        require('WindowServer' in args)
-    OUT.mkdir(exist_ok=True)
-    for name in ('binding.h','range.h','transition.obj'):(OUT/name).write_bytes((folder/name).read_bytes())
+def loader(system):
+    """One system's loader and kernel file: (loader bytes, kernel bytes, kernel build folder, layout)."""
+    folder=paired(system)
+    args=RECOVERY_ARGS if system=='recovery' else INTERNAL_ARGS
+    if system=='internal' and TEXT_ONLY:
+        # Diagnosis: no login-screen graphics, and the start-up text, so it stays on screen to the end.
+        args=' -v'+args.replace(' blade-skip=modelmanagerd,',' blade-skip=WindowServer,loginwindow,modelmanagerd,')
+    work=OUT/system
+    work.mkdir(parents=True,exist_ok=True)
+    for name in ('binding.h','range.h','transition.obj'):(work/name).write_bytes((folder/name).read_bytes())
     meta=json.loads((folder/'kernel.json').read_text())
     layout=json.loads((folder/'collection/layout.json').read_text())
-    entry=compile_bound_efi(OUT,OUT/'binding.h',OUT/'range.h',
+    flat='RECOVERY.BIN' if system=='recovery' else 'FLAT.BIN'
+    entry=compile_bound_efi(work,work/'binding.h',work/'range.h',
         ['-DBLADE_ACPI_SNAPSHOT','-DBLADE_COLLECTION_ENTRY','-DBLADE_VISIBLE','-DBLADE_STOP_ON_PANIC','-DBLADE_SURFACE',
-         f'-DBLADE_ENTRY={meta["rip"]-layout["base"]+0x100000}',f'-DBLADE_EXTRA_ARGS="{args}"'],
-        name='APFS-ENTRY',objects=[OUT/'transition.obj'],image_base=0x10000000)
+         f'-DBLADE_ENTRY={meta["rip"]-layout["base"]+0x100000}',f'-DBLADE_EXTRA_ARGS="{args}"',
+         f'-DBLADE_FLAT_PATH=L"\\\\EFI\\\\BLADE27\\\\{flat}"'],
+        name='APFS-ENTRY',objects=[work/'transition.obj'],image_base=0x10000000)
     data=entry.read_bytes()
     pe.verify(data)
-    require(args.encode() in data)
-    if SYSTEM=='recovery':
+    require(args.encode() in data and f'\\EFI\\BLADE27\\{flat}'.encode('utf-16le') in data)
+    if system=='recovery':
         require(S.ROOT_UUID.encode() in data and 'Apple Recovery on the Surface'.encode('utf-16le') in data)
     else:
         result=dict(l.split('=',1) for l in Path('build/surface-install/result.txt').read_text().split() if '=' in l)
         require(result['partition_uuid'].upper().encode() in data)
         require("macOS 27 from the Surface's internal drive".encode('utf-16le') in data)
-    payload=folder/'collection/zero-slide.bin'
-    require(hashlib.sha256(payload.read_bytes()).hexdigest()==layout['sha256'])
-    if SYSTEM=='internal':
-        # The same two files for the Surface's own EFI partition, so that it starts without the stick (install27.sh --startup).
-        start=OUT/'startup'
-        if start.exists():shutil.rmtree(start)
-        (start/'EFI/BOOT').mkdir(parents=True);(start/'EFI/BLADE27').mkdir(parents=True)
-        (start/'EFI/BOOT/BOOTX64.EFI').write_bytes(data)
-        (start/'EFI/BLADE27/FLAT.BIN').write_bytes(payload.read_bytes())
-        (start/'startup.json').write_text(json.dumps(dict(kernel_build=folder.name,partition_uuid=result['partition_uuid'].upper(),
-            loader_sha256=hashlib.sha256(data).hexdigest(),flat_sha256=layout['sha256'],
-            loader_bytes=len(data),flat_bytes=payload.stat().st_size),indent=2)+'\n')
+    payload=(folder/'collection/zero-slide.bin').read_bytes()
+    require(hashlib.sha256(payload).hexdigest()==layout['sha256'])
+    return data,payload,folder,layout,args
+
+PICKER=OUT/'picker'
+def picker():
+    """EFI/BOOT/BOOTX64.EFI: efi/picker.c with its pictures (tools/picker_art.py)."""
+    import picker_art
+    PICKER.mkdir(parents=True,exist_ok=True)
+    picker_art.build(PICKER)
+    obj=PICKER/'picker.obj';binary=PICKER/'PICKER.EFI'
+    subprocess.run(['clang',f'-I{PICKER}','--target=x86_64-pc-windows-msvc','-Wall','-Wextra','-Werror','-O2','-ffreestanding',
+                    '-fno-builtin','-fshort-wchar','-fno-stack-protector','-mno-red-zone','-c','efi/picker.c','-o',obj],check=True)
+    subprocess.run(['lld-link','/timestamp:0','/nodefaultlib','/machine:x64','/subsystem:efi_application','/entry:efi_main',
+                    '/out:'+str(binary),obj],check=True)
+    data=binary.read_bytes()
+    pe.verify(data)
+    return data
+
+def stage():
+    """The stick's boot partition: the picker, then macOS's and Recovery's loaders, each with its kernel file."""
+    OUT.mkdir(exist_ok=True)
+    chooser=picker()
+    mac,flat,mac_folder,mac_layout,mac_args=loader('internal')
+    rec,rec_flat,rec_folder,rec_layout,rec_args=loader('recovery')
+    # The same picker, macOS loader and kernel for the Surface's own EFI partition (install27.sh --startup / --grow).
+    result=dict(l.split('=',1) for l in Path('build/surface-install/result.txt').read_text().split() if '=' in l)
+    start=OUT/'startup'
+    if start.exists():shutil.rmtree(start)
+    for name,blob in (('EFI/BOOT/BOOTX64.EFI',chooser),('EFI/BLADE27/MAC.EFI',mac),('EFI/BLADE27/FLAT.BIN',flat)):
+        (start/name).parent.mkdir(parents=True,exist_ok=True);(start/name).write_bytes(blob)
+    (start/'startup.json').write_text(json.dumps(dict(kernel_build=mac_folder.name,partition_uuid=result['partition_uuid'].upper(),
+        picker_sha256=hashlib.sha256(chooser).hexdigest(),loader_sha256=hashlib.sha256(mac).hexdigest(),flat_sha256=mac_layout['sha256'],
+        loader_bytes=len(mac),flat_bytes=len(flat)),indent=2)+'\n')
     esp=OUT/'esp.img'
     if esp.exists():esp.unlink()
     with esp.open('xb') as f:f.truncate(S.ESP_SECTORS*512)
-    make_esp(esp,data,payload)
+    make_esp_files(esp,[('EFI/BOOT/BOOTX64.EFI',chooser),('EFI/BLADE27/MAC.EFI',mac),('EFI/BLADE27/RECOVERY.EFI',rec),
+                        ('EFI/BLADE27/FLAT.BIN',flat),('EFI/BLADE27/RECOVERY.BIN',rec_flat)],label='BLADE-EFI')
     primary,backup=gpt()
     (OUT/'gpt-primary.bin').write_bytes(primary);(OUT/'gpt-backup.bin').write_bytes(backup)
     with open(S.BASESYSTEM,'rb') as f:
         f.seek(S.BASESYSTEM_START*512);head=f.read(4096)
     require(head[1024:1026]==b'H+')
     button=make_recovery()
-    report=dict(kernel_build=folder.name,entry_sha256=hashlib.sha256(data).hexdigest(),esp_sha256=hashlib.sha256(esp.read_bytes()).hexdigest(),
-                collection_sha256=layout['sha256'],system=SYSTEM,args=args,**button)
+    report=dict(picker_sha256=hashlib.sha256(chooser).hexdigest(),mac_build=mac_folder.name,mac_sha256=hashlib.sha256(mac).hexdigest(),
+                recovery_build=rec_folder.name,recovery_sha256_loader=hashlib.sha256(rec).hexdigest(),
+                esp_sha256=hashlib.sha256(esp.read_bytes()).hexdigest(),mac_args=mac_args,recovery_args=rec_args,**button)
     (OUT/'stage.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report,indent=2))
     return report
@@ -267,11 +293,9 @@ def write(name,boot_only=False):
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--write',action='store_true')
     ap.add_argument('--boot-only',action='store_true',help='with --write: only the changed blocks of the boot partition')
-    ap.add_argument('--system',choices=('recovery','internal'),default='recovery',
-                    help="what the stick starts: Apple's Recovery on it, or macOS 27 on the Surface's internal drive")
-    ap.add_argument('--text-only',action='store_true',help='with --system internal: skip WindowServer and loginwindow (diagnosis)')
+    ap.add_argument('--text-only',action='store_true',help='macOS without WindowServer and loginwindow, with start-up text (diagnosis)')
     a=ap.parse_args()
-    SYSTEM=a.system;TEXT_ONLY=a.text_only
+    TEXT_ONLY=a.text_only
     if a.boot_only and not a.write:ap.error('--boot-only needs --write')
     stage()
     if a.write:write(find_stick(),a.boot_only)

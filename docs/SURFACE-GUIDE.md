@@ -31,27 +31,32 @@ Arch Linux, in `~/blade-native27`. The Surface runs the result.
 
 | Partition | Size | What |
 |---|---|---|
-| disk0s1 | 210 MB | EFI start-up partition (FAT32). After "Start Without USB": `EFI/BOOT/BOOTX64.EFI` (our loader) and `EFI/BLADE27/FLAT.BIN` (our kernel with its drivers) |
-| disk0s2 | 107 GB | APFS container: Macintosh HD (system), Macintosh HD - Data, Preboot, VM |
-| (free) | ~1.9 TB | not used yet (the container can be grown later) |
+| disk0s1 | 210 MB (197 MiB usable) | EFI start-up partition (FAT32). After "Start Without USB": `EFI/BOOT/BOOTX64.EFI` (the start-up picker), `EFI/BLADE27/MAC.EFI` (our loader) and `EFI/BLADE27/FLAT.BIN` (our kernel with its drivers, about 115 MB: only ONE copy fits) |
+| disk0s2 | 2 TB (grown by "Use the Whole Drive", 21 December 2026) | APFS container: Macintosh HD (system), Macintosh HD - Data, Preboot, VM |
 
 **The BLADE USB stick (64 GB Samsung FIT), the "recovery stick":**
 
 | Partition | What |
 |---|---|
-| 1, BLADE-EFI (1 GiB) | our loader and kernel (whichever was written last: for macOS 27 on the internal drive, or for Recovery) |
+| 1, BLADE-EFI (1 GiB) | `EFI/BOOT/BOOTX64.EFI` (the picker), `EFI/BLADE27/MAC.EFI` + `FLAT.BIN` (macOS 27 on the internal drive), `EFI/BLADE27/RECOVERY.EFI` + `RECOVERY.BIN` (Recovery) |
 | 2 | Apple's own macOS 26 Recovery (build 25G83), with one extra button: **Install macOS 27** |
 | 3, BLADE-DATA (FAT32, 56 GB) | `blade27/`: the installer app, its script, macOS 27 in pieces, the start-up files, `result.txt` |
+
+**The start-up picker** (`EFI/BOOT/BOOTX64.EFI`, like a Mac's): it starts macOS at once. Hold **Option (Alt)**, Esc or
+the space bar while the Surface starts to see **Macintosh HD** and **Options** (Recovery, found on the BLADE stick), Shut Down
+and Restart; started from the stick it always shows. Arrow keys and Return, a tap, or the trackpad.
 
 **Starting:**
 - **With the stick:** plug it in, start the Surface while holding **Volume Down**, so it starts from USB.
 - **Without the stick** (after pressing **Start Without USB** once in the installer window): just press power. The
   Surface's firmware starts `EFI/BOOT/BOOTX64.EFI` from the internal drive. If it does not, open the Surface UEFI
   (hold **Volume Up**, press power) and put **Internal Storage** first in the boot order.
-- **Recovery:** start from the stick while it holds the Recovery kernel. Recovery's window has **Install macOS 27**.
+- **Recovery:** start from the stick and choose **Options** in the picker. Recovery's window has **Install macOS 27**,
+  with **Start Without USB** (copies the picker, loader and kernel to disk0s1) and **Use the Whole Drive** (the same, then
+  grows macOS to the whole 2 TB; nothing is erased).
 
 **How an update gets onto the Surface:** the Blade builds a new kernel, writes it to the stick
-(`python3 tools/surface_write.py --system internal --write --boot-only`), and refreshes the installer files
+(`python3 tools/surface_write.py --write --boot-only`), and refreshes the installer files
 (`python3 tools/surface_install.py extras`). On the Surface: start from the stick (it now holds the new kernel), or open
 Recovery and press **Install macOS 27 > Start Without USB** to put the new kernel on the internal drive.
 
@@ -66,6 +71,21 @@ Recovery and press **Install macOS 27 > Start Without USB** to put the new kerne
 - Shut Down and Restart work normally.
 - Touch screen: gestures with several fingers.
 
+### Findings, 21 December 2026 (start-up picker and starting without the stick)
+
+- **The picker works** on the Surface (from the stick and from the internal drive): Macintosh HD, Options, Shut Down,
+  Restart, with touch, trackpad and keys. Started from USB it always shows; from the internal drive hold Option (Alt).
+- **"Use the Whole Drive" first failed** with "copying to /dev/disk0s1 failed (full?)": disk0s1 has 197 MiB and the old
+  115 MB `FLAT.BIN` plus the new copy do not both fit. Cleared from Recovery's Terminal with
+  `rm -f /Volumes/EFI/EFI/BLADE27/FLAT.BIN /Volumes/EFI/EFI/BLADE27/FLAT.BIN.new`. The installer now removes the old
+  kernel first when there is no room for two (the stick still holds a copy). After that it worked: 2 TB in use.
+- **Starting from the internal drive stopped** in our loader with "Collection entry blocked by an unknown bus master,
+  storage or boot USB": the loader expected to have been started from the USB stick. Fixed (`ISO_NO_BOOT_USB`): started
+  from the internal drive, it switches off both USB controllers and the NVMe like every other device; unknown devices
+  still stop it. Tests pass; **not yet run on the Surface** (put it there with Recovery > Install macOS 27 > Start
+  Without USB).
+- Start-up is faster: no start-up text (`-v`), no service tracing or extra logs, in both macOS and Recovery.
+
 ## 5. Known problems (what to work on)
 
 | Problem | What is known |
@@ -73,12 +93,11 @@ Recovery and press **Install macOS 27 > Start Without USB** to put the new kerne
 | Everything feels slow with acceleration on | Not measured yet. Collect the lines in section 7.2 first. |
 | One-finger touch does not work | Gestures work. One finger goes through `SurfacePointer` (a virtual HID device made by SurfaceTHC). Check whether a driver attaches to it (section 7.4). |
 | Trackpad click needs slightly too much pressure | Click levels are set in our copy of BigSurfaceHIDDriver: Light / Medium / Firm = 150 / 180 / 230 (were 380 / 400 / 420). A resting finger reads about 138. Settings > Trackpad > Click picks between them. |
-| The stick's BLADE-DATA shows in `/Volumes` but cannot be read in macOS 27 | FAT32 does not mount properly in our macOS 27. Recovery (macOS 26) reads it fine. |
+| FAT (USB sticks, the EFI partition) does not mount properly in our macOS 27 | `sudo diskutil mount disk0s1` hangs inside macOS 27 even with the msdosfs driver in the kernel collection (21 December 2026). Do EFI work from Recovery (macOS 26), which mounts FAT fine. The installer stops instead of formatting a partition it could not open. |
 | macOS 27 writes to the stick's Recovery partition when the stick is plugged in | The Blade repairs it at the next stick write. Prefer starting without the stick. |
 | No screen brightness control | Not done yet. |
 | Bluetooth off | Turned off on purpose (`blade-bt=0`). |
 | `dyld[...]: open() failed due to 2` lines in Terminal | Harmless: an optional file our build does not have. |
-| Only 107 GB of the 2 TB in use | `diskutil apfs resizeContainer` can grow it later; ask the owner first. |
 | Native Software Update | Planned: our own updater that downloads Apple's public files and converts them. Apple-silicon spoofing is NOT done. |
 
 ## 6. Rules (the owner's, non-negotiable)
@@ -182,7 +201,8 @@ there. So the loop is:
 |---|---|
 | Project | `~/blade-native27` (branch `native`) |
 | Day-by-day record with evidence | `STATUS.md` |
-| Surface stick writer | `tools/surface_write.py` (`--system internal` or `recovery`, `--write`, `--boot-only`) |
+| Surface stick writer | `tools/surface_write.py` (`--write`, `--boot-only`; the stick holds the picker, macOS's and Recovery's loaders) |
+| Start-up picker | `efi/picker.c`, pictures `tools/picker_art.py` |
 | Surface installer (app, script, stick files) | `tools/surface_install.py`, `tools/surface_install27.sh`, `tools/surface_installer/main.m` |
 | Surface drivers (owner's copies, with the click-level change) | `tools/surface_kexts.py` |
 | GPU driver | `rootprobe/blade_gpu.inc`, `rootprobe/flip.inc`, `rootprobe/pointer.inc`, `tools/metal_bundle.py` |

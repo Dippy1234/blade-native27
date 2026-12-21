@@ -85,7 +85,7 @@ def script(manifest):
     start=json.loads((PROJECT/'build/surface-stage/startup/startup.json').read_text())
     for key,value in dict(SHA256=manifest['sha256'],BLOCKS=manifest['blocks_4m'],PACK_BYTES=manifest['pack_bytes'],
                           PARTITION_BYTES=manifest['partition_bytes'],MEMBER=manifest['member'],
-                          LOADER_SHA=start['loader_sha256'],FLAT_SHA=start['flat_sha256'],START_UUID=start['partition_uuid']).items():
+                          PICKER_SHA=start['picker_sha256'],LOADER_SHA=start['loader_sha256'],FLAT_SHA=start['flat_sha256'],START_UUID=start['partition_uuid']).items():
         token='@'+key+'@'
         require(token in text,f'{token} missing from the installer')
         text=text.replace(token,str(value))
@@ -176,13 +176,13 @@ def stick():
     print(json.dumps(dict(device=device,pieces=len(names),pack_sha256=source.hexdigest(),verified=True)))
 
 STARTUP=PROJECT/'build/surface-stage/startup'
-STARTUP_FILES=('EFI/BOOT/BOOTX64.EFI','EFI/BLADE27/FLAT.BIN')
+STARTUP_FILES=('EFI/BOOT/BOOTX64.EFI','EFI/BLADE27/MAC.EFI','EFI/BLADE27/FLAT.BIN')
 
 def put_startup(folder):
-    """The two start-up files for "Start Without USB" (install27.sh --startup), from surface_write.py --system internal."""
+    """The three start-up files for "Start Without USB" (install27.sh --startup), from surface_write.py."""
     import shutil
     start=json.loads((STARTUP/'startup.json').read_text())
-    for name,key in zip(STARTUP_FILES,('loader_sha256','flat_sha256')):
+    for name,key in zip(STARTUP_FILES,('picker_sha256','loader_sha256','flat_sha256')):
         require(hashlib.sha256((STARTUP/name).read_bytes()).hexdigest()==start[key],f'{name} differs from startup.json')
     target=folder/'startup'
     if target.exists():shutil.rmtree(target)

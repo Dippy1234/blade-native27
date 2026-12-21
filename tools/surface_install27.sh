@@ -7,11 +7,14 @@
 #   sh install27.sh --install ERASE   the window, after the owner typed ERASE there: installs, prints @@ progress lines
 #   sh install27.sh --startup         the window's "Start Without USB": copies the two start-up files from startup/ onto the
 #                                     internal drive's EFI partition (s1), only if macOS 27 from result.txt is on s2. Erases nothing.
+#   sh install27.sh --grow            the window's "Use the Whole Drive": --startup first (a loader that accepts a grown
+#                                     partition), then Apple's diskutil grows s2 and its container to the end of the drive.
 SHA256='@SHA256@'
 BLOCKS=@BLOCKS@
 PACK_BYTES=@PACK_BYTES@
 PARTITION_BYTES=@PARTITION_BYTES@
 MEMBER='@MEMBER@'
+PICKER_SHA='@PICKER_SHA@'
 LOADER_SHA='@LOADER_SHA@'
 FLAT_SHA='@FLAT_SHA@'
 START_UUID='@START_UUID@'
@@ -28,7 +31,7 @@ fail() {
 	exit 1
 }
 case "$mode" in
-terminal|--check|--startup) ;;
+terminal|--check|--startup|--grow) ;;
 --install) [ "${2:-}" = ERASE ] || fail "the window did not pass the ERASE confirmation" ;;
 *) fail "unknown option $mode" ;;
 esac
@@ -36,12 +39,13 @@ esac
 [ "$mode" = terminal ] && say "== Blade Native 27 installer for the Surface =="
 
 # 1. The pieces on the stick must all be there before anything is erased.
-[ "$mode" = --startup ] || {
+case "$mode" in --startup|--grow) ;; *)
 pieces=$(ls "$here"/system.tar.gz.* 2>/dev/null)
 have=$(ls -ln "$here"/system.tar.gz.* 2>/dev/null | awk '{s += $5} END {printf "%.0f", s}')
 [ "$have" = "$PACK_BYTES" ] || fail "the macOS 27 pieces on the stick are incomplete ($have of $PACK_BYTES bytes)"
 total=$(printf '%s\n' "$pieces" | grep -c .)
-}
+;;
+esac
 
 # 2. The one internal PCI-Express solid-state drive. Anything else: stop.
 disks=$(diskutil list internal physical | awk '/^\/dev\/disk[0-9]+ /{print $1}')
@@ -56,19 +60,25 @@ bytes=$(printf '%s\n' "$info" | sed -n 's/.*Disk Size:.*(\([0-9]*\) Bytes).*/\1/
 [ -n "$bytes" ] && [ "$bytes" -gt 1500000000000 ] || fail "$disk is not the 2 TB drive (size: $bytes bytes)"
 name=$(printf '%s\n' "$info" | sed -n 's/.*Device \/ Media Name: *//p')
 
-# The start-up files onto the internal EFI partition, so the Surface starts macOS 27 without the stick. Changes only s1's files.
+# The start-up files onto the internal EFI partition (the picker, macOS's loader and kernel), so the Surface starts macOS 27
+# without the stick. Changes only s1's files.
 startup() {
 	step 1 "Checking the start-up files ..."
 	s2=$(diskutil info "${disk}s2" 2>/dev/null | sed -n 's/.*Partition UUID: *\([0-9A-Fa-f-]*\).*/\1/p' | tr a-f A-F)
 	[ -n "$s2" ] && [ "$s2" = "$START_UUID" ] || fail "macOS 27 from this stick is not on ${disk}s2 (found '${s2:-nothing}'): install it first"
 	diskutil info "${disk}s1" | grep -Eq 'Partition Type: +EFI' || fail "${disk}s1 is not an EFI partition"
-	[ "$(sha256 < "$here/startup/EFI/BOOT/BOOTX64.EFI" | awk '{print $NF}')" = "$LOADER_SHA" ] || fail "startup/EFI/BOOT/BOOTX64.EFI on the stick is damaged"
+	[ "$(sha256 < "$here/startup/EFI/BOOT/BOOTX64.EFI" | awk '{print $NF}')" = "$PICKER_SHA" ] || fail "startup/EFI/BOOT/BOOTX64.EFI on the stick is damaged"
+	[ "$(sha256 < "$here/startup/EFI/BLADE27/MAC.EFI" | awk '{print $NF}')" = "$LOADER_SHA" ] || fail "startup/EFI/BLADE27/MAC.EFI on the stick is damaged"
 	[ "$(sha256 < "$here/startup/EFI/BLADE27/FLAT.BIN" | awk '{print $NF}')" = "$FLAT_SHA" ] || fail "startup/EFI/BLADE27/FLAT.BIN on the stick is damaged"
 	step 2 "Copying them to ${disk}s1 ..."
 	diskutil mount "${disk}s1" >/dev/null 2>&1
 	efi=$(diskutil info "${disk}s1" | sed -n 's/.*Mount Point: *//p')
+	if { [ -z "$efi" ] || [ ! -d "$efi" ]; } && diskutil info "${disk}s1" | grep -Eq 'File System Personality: +[A-Za-z]'; then
+		# Formatted but not opened (inside our macOS 27 FAT does not mount yet, 2026-12-21): never format it, stop.
+		fail "${disk}s1 could not be opened: do this from Recovery (start from the stick, choose Options)"
+	fi
 	if [ -z "$efi" ] || [ ! -d "$efi" ]; then
-		# Not formatted yet (diskutil leaves a new EFI partition empty when the rest is "Free Space"): FAT32, as a Mac has it.
+		# Not formatted at all (diskutil leaves a new EFI partition empty when the rest is "Free Space"): FAT32, as a Mac has it.
 		diskutil unmount "${disk}s1" >/dev/null 2>&1
 		newfs_msdos -F 32 -v EFI "/dev/r${disk#/dev/}s1" >/dev/null 2>&1 || fail "could not prepare ${disk}s1"
 		diskutil mount "${disk}s1" >/dev/null 2>&1
@@ -76,23 +86,57 @@ startup() {
 	fi
 	[ -n "$efi" ] && [ -d "$efi" ] || fail "could not open ${disk}s1"
 	mkdir -p "$efi/EFI/BOOT" "$efi/EFI/BLADE27" || fail "could not make the folders on ${disk}s1"
+	# Each file is copied beside the old one, checked, then put in place; the start-up picker last.
+	rm -f "$efi/EFI/BLADE27/FLAT.BIN.new" "$efi/EFI/BLADE27/MAC.EFI.new" "$efi/EFI/BOOT/BOOTX64.EFI.new"
+	# The partition (about 197 MiB) holds one kernel file of about 115 MiB, not two: without room for both, the old one goes
+	# first (2026-12-21: "copying failed", 711 KiB left). The stick keeps its own copy, so the Surface still starts from it.
+	need=$(( $(ls -ln "$here/startup/EFI/BLADE27/FLAT.BIN" | awk '{print $5}') / 1024 + 4096 ))
+	[ "$(df -k "$efi" | awk 'NR==2{print $4}')" -ge "$need" ] || rm -f "$efi/EFI/BLADE27/FLAT.BIN"
+	[ "$(df -k "$efi" | awk 'NR==2{print $4}')" -ge "$need" ] || fail "${disk}s1 has no room for the start-up files ($(df -k "$efi" | awk 'NR==2{print $4}') KiB free)"
 	cp "$here/startup/EFI/BLADE27/FLAT.BIN" "$efi/EFI/BLADE27/FLAT.BIN.new" &&
-	cp "$here/startup/EFI/BOOT/BOOTX64.EFI" "$efi/EFI/BOOT/BOOTX64.EFI.new" || fail "copying to ${disk}s1 failed (full?)"
+	cp "$here/startup/EFI/BLADE27/MAC.EFI" "$efi/EFI/BLADE27/MAC.EFI.new" &&
+	cp "$here/startup/EFI/BOOT/BOOTX64.EFI" "$efi/EFI/BOOT/BOOTX64.EFI.new" 2>/tmp/blade27-copy ||
+		fail "copying to ${disk}s1 failed: $(head -c 160 /tmp/blade27-copy | tr '\n' ' ') [$(df -k "$efi" | awk 'NR==2{print $4" KiB free of "$2}'), $(mount | grep -F " $efi " | sed 's/.*(//;s/)//' | head -c 80)]"
 	sync
 	[ "$(sha256 < "$efi/EFI/BLADE27/FLAT.BIN.new" | awk '{print $NF}')" = "$FLAT_SHA" ] &&
-	[ "$(sha256 < "$efi/EFI/BOOT/BOOTX64.EFI.new" | awk '{print $NF}')" = "$LOADER_SHA" ] || fail "the copy on ${disk}s1 does not match"
-	mv -f "$efi/EFI/BLADE27/FLAT.BIN.new" "$efi/EFI/BLADE27/FLAT.BIN" && mv -f "$efi/EFI/BOOT/BOOTX64.EFI.new" "$efi/EFI/BOOT/BOOTX64.EFI" ||
-		fail "could not put the files in place on ${disk}s1"
+	[ "$(sha256 < "$efi/EFI/BLADE27/MAC.EFI.new" | awk '{print $NF}')" = "$LOADER_SHA" ] &&
+	[ "$(sha256 < "$efi/EFI/BOOT/BOOTX64.EFI.new" | awk '{print $NF}')" = "$PICKER_SHA" ] || fail "the copy on ${disk}s1 does not match"
+	mv -f "$efi/EFI/BLADE27/FLAT.BIN.new" "$efi/EFI/BLADE27/FLAT.BIN" && mv -f "$efi/EFI/BLADE27/MAC.EFI.new" "$efi/EFI/BLADE27/MAC.EFI" &&
+	mv -f "$efi/EFI/BOOT/BOOTX64.EFI.new" "$efi/EFI/BOOT/BOOTX64.EFI" || fail "could not put the files in place on ${disk}s1"
 	sync
 	step 3 "Checking ..."
 	[ "$(sha256 < "$efi/EFI/BLADE27/FLAT.BIN" | awk '{print $NF}')" = "$FLAT_SHA" ] &&
-	[ "$(sha256 < "$efi/EFI/BOOT/BOOTX64.EFI" | awk '{print $NF}')" = "$LOADER_SHA" ] || fail "the files on ${disk}s1 do not match after copying"
+	[ "$(sha256 < "$efi/EFI/BLADE27/MAC.EFI" | awk '{print $NF}')" = "$LOADER_SHA" ] &&
+	[ "$(sha256 < "$efi/EFI/BOOT/BOOTX64.EFI" | awk '{print $NF}')" = "$PICKER_SHA" ] || fail "the files on ${disk}s1 do not match after copying"
 	diskutil unmount "${disk}s1" >/dev/null 2>&1
+	[ "$mode" = --grow ] && return 0
 	say "@@STARTED ${disk}s1"
 	[ "$mode" = terminal ] && say "DONE: the Surface now starts macOS 27 by itself. Shut down, take the stick out, start."
 	return 0
 }
 if [ "$mode" = --startup ]; then startup; exit 0; fi
+
+# macOS 27's partition and its container to the end of the drive (Apple's diskutil; nothing is erased, nothing moves).
+grow() {
+	startup
+	before=$(diskutil info "${disk}s2" | sed -n 's/.*Disk Size:.*(\([0-9]*\) Bytes).*/\1/p')
+	start=$(diskutil info "${disk}s2" | sed -n 's/.*Partition Offset: *\([0-9]*\) Bytes.*/\1/p')
+	step 4 "Growing macOS 27 to the whole drive (a minute or two) ..."
+	diskutil apfs resizeContainer "${disk}s2" 0 > /tmp/blade27-grow 2>&1 ||
+		fail "diskutil could not grow ${disk}s2: $(tail -3 /tmp/blade27-grow | tr '\n' ' ' | head -c 300)"
+	after=$(diskutil info "${disk}s2" | sed -n 's/.*Disk Size:.*(\([0-9]*\) Bytes).*/\1/p')
+	[ "$(diskutil info "${disk}s2" | sed -n 's/.*Partition Offset: *\([0-9]*\) Bytes.*/\1/p')" = "$start" ] ||
+		fail "${disk}s2 moved while growing: tell Claude before starting macOS 27"
+	[ -n "$after" ] && [ "$after" -gt "$before" ] || fail "${disk}s2 did not grow ($before to $after bytes)"
+	s2=$(diskutil info "${disk}s2" | sed -n 's/.*Partition UUID: *\([0-9A-Fa-f-]*\).*/\1/p' | tr a-f A-F)
+	[ "$s2" = "$START_UUID" ] || fail "${disk}s2 has another ID after growing"
+	diskutil unmountDisk force "$disk" >/dev/null 2>&1
+	sync
+	say "@@GROWN $before $after"
+	[ "$mode" = terminal ] && say "DONE: macOS 27 now has $after bytes (was $before)."
+	return 0
+}
+if [ "$mode" = --grow ]; then grow; exit 0; fi
 
 # 3. Show it; in Terminal also ask.
 if [ "$mode" = --check ]; then

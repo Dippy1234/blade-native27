@@ -15,6 +15,9 @@ import uuid
 from apfs_files import Volume
 from blade_cpu import archive
 from drivers import DESKTOP_PROVIDERS
+# The Surface's macOS 27 as a daily system: disk images (.dmg, "error 153" without it, 2026-12-21), FAT and exFAT sticks and
+# cards (the BLADE stick's own BLADE-DATA showed in /Volumes but could not be read), CD/DVD images inside some .dmg files.
+SURFACE_DISKS=('AppleDiskImages2','msdosfs','exfat','cd9660','udf')
 import trackpad_kexts
 import surface_kexts
 import surface_stage
@@ -693,7 +696,7 @@ def main():
     # The Surface's internal 2 TB drive (WD 15b7:5015): Apple's NVMe driver, so Recovery's installer can see it (owner chose
     # to erase it for macOS 27, 2026-12-21). The firmware still parks it before the handoff; the driver resets it. Blade
     # builds never get it (the Arch NVMe stays invisible to macOS there).
-    providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',) if options.surface else ())) \
+    providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS) if options.surface else ())) \
         if options.desktop else ()
     collection = build_collection(kernel,folder/'collection',*((DARWIN27,providers) if options.launchd else ()),
                                   own=[*(surface_kexts.bundles() if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),

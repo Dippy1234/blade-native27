@@ -2,13 +2,14 @@
 // It runs install27.sh from the same folder on the stick: --check first (changes nothing), then, only after the owner has
 // typed ERASE and pressed the button, --install ERASE. All the disk work is in the script; this only shows it.
 // "Start Without USB" (only when --check found this stick's macOS 27 already on the drive): --startup, which copies the two
-// start-up files onto the drive's EFI partition and erases nothing.
+// start-up files onto the drive's EFI partition and erases nothing. "Use the Whole Drive" (same condition, after a yes in a
+// dialog): --grow, which does that and then lets Apple's diskutil grow macOS 27's partition to the end of the drive.
 #import <AppKit/AppKit.h>
 
 @interface Installer : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSTextField *details, *status, *confirm;
-@property(strong) NSButton *install, *quit, *startup;
+@property(strong) NSButton *install, *quit, *startup, *grow;
 @property(strong) NSProgressIndicator *progress;
 @property(strong) NSString *script, *partial;
 @property(strong) NSTask *task;
@@ -60,11 +61,14 @@ static NSTextField *label(NSString *text, CGFloat size, BOOL bold) {
 	self.install.keyEquivalent = @"\r";
 	self.install.enabled = NO;
 	self.quit = [NSButton buttonWithTitle:@"Quit" target:self action:@selector(leave:)];
-	self.quit.frame = NSMakeRect(330, 20, 100, 32);
+	self.quit.frame = NSMakeRect(350, 20, 80, 32);
 	self.startup = [NSButton buttonWithTitle:@"Start Without USB" target:self action:@selector(startWithout:)];
-	self.startup.frame = NSMakeRect(30, 20, 190, 32);
+	self.startup.frame = NSMakeRect(30, 20, 160, 32);
 	self.startup.enabled = NO;
-	for (NSView *v in @[ title, subtitle, self.details, ask, self.confirm, self.progress, self.status, self.install, self.quit, self.startup ])
+	self.grow = [NSButton buttonWithTitle:@"Use the Whole Drive" target:self action:@selector(growDrive:)];
+	self.grow.frame = NSMakeRect(190, 20, 160, 32);
+	self.grow.enabled = NO;
+	for (NSView *v in @[ title, subtitle, self.details, ask, self.confirm, self.progress, self.status, self.install, self.quit, self.startup, self.grow ])
 		[view addSubview:v];
 	[self.window center];
 	[self.window makeKeyAndOrderFront:nil];
@@ -135,8 +139,9 @@ static NSTextField *label(NSString *text, CGFloat size, BOOL bold) {
 		if (self.installed) {
 			self.details.stringValue = [self.details.stringValue stringByAppendingString:
 				@"\n\nmacOS 27 from this stick is already installed. \"Start Without USB\" lets the Surface start it without the stick "
-				@"(nothing is erased)."];
+				@"(nothing is erased). \"Use the Whole Drive\" gives macOS 27 all of the drive's free space (nothing is erased)."];
 			self.startup.enabled = YES;
+			self.grow.enabled = YES;
 		}
 		self.confirm.enabled = YES;
 		[self.window makeFirstResponder:self.confirm];
@@ -162,6 +167,14 @@ static NSTextField *label(NSString *text, CGFloat size, BOOL bold) {
 		self.status.textColor = NSColor.systemGreenColor;
 		self.status.stringValue = @"Done: the Surface now starts macOS 27 by itself. Shut down (Apple menu > Shut Down), "
 		                          @"take the USB stick out, then press the power button.";
+	} else if ([key isEqual:@"@@GROWN"]) {
+		NSArray *parts = [rest componentsSeparatedByString:@" "];
+		self.finished = YES;
+		self.progress.doubleValue = 100;
+		self.status.textColor = NSColor.systemGreenColor;
+		self.status.stringValue = [NSString stringWithFormat:@"Done: macOS 27 now has %.2f TB (was %.0f GB), and the Surface starts it "
+			@"without the stick. Shut down, take the USB stick out, then press the power button.",
+			[parts.lastObject doubleValue] / 1e12, [parts.firstObject doubleValue] / 1e9];
 	} else if ([key isEqual:@"@@STOPPED"]) {
 		[self stopped:rest];
 	}
@@ -178,6 +191,7 @@ static NSTextField *label(NSString *text, CGFloat size, BOOL bold) {
 	self.running = NO;
 	self.install.enabled = NO;
 	self.startup.enabled = NO;
+	self.grow.enabled = NO;
 	self.confirm.enabled = NO;
 	self.quit.enabled = YES;
 	self.status.textColor = NSColor.systemRedColor;
@@ -204,11 +218,32 @@ static NSTextField *label(NSString *text, CGFloat size, BOOL bold) {
 	self.running = YES;
 	self.install.enabled = NO;
 	self.startup.enabled = NO;
+	self.grow.enabled = NO;
 	self.confirm.enabled = NO;
 	self.quit.enabled = NO;
 	self.status.textColor = NSColor.labelColor;
 	self.status.stringValue = @"Starting ...";
 	[self run:@[ @"--startup" ]];
+}
+
+- (void)growDrive:(id)sender {
+	if (!self.ready || !self.installed || self.running || self.finished) return;
+	NSAlert *alert = [[NSAlert alloc] init];
+	alert.messageText = @"Give macOS 27 the whole drive?";
+	alert.informativeText = @"macOS 27's part of the drive grows into the free space after it. Nothing is erased and your files "
+		@"stay. The Surface's start-up files are put on the drive first, so it also starts without the USB stick.";
+	[alert addButtonWithTitle:@"Use the Whole Drive"];
+	[alert addButtonWithTitle:@"Cancel"];
+	if ([alert runModal] != NSAlertFirstButtonReturn) return;
+	self.running = YES;
+	self.install.enabled = NO;
+	self.startup.enabled = NO;
+	self.grow.enabled = NO;
+	self.confirm.enabled = NO;
+	self.quit.enabled = NO;
+	self.status.textColor = NSColor.labelColor;
+	self.status.stringValue = @"Starting ...";
+	[self run:@[ @"--grow" ]];
 }
 
 - (void)leave:(id)sender {

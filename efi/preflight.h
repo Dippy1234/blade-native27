@@ -63,6 +63,10 @@ static int fileset(File *f){
 #ifdef BLADE_COLLECTION_ENTRY
 #include "collection_entry.h"
 #endif
+// The kernel file beside this loader: FLAT.BIN for macOS, RECOVERY.BIN for the Recovery loader (both started by the picker).
+#ifndef BLADE_FLAT_PATH
+#define BLADE_FLAT_PATH L"\\EFI\\BLADE27\\FLAT.BIN"
+#endif
 static const W *preflight(Services *s,void *image){
  Guid loaded={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};
  Guid fs={0x964e5b22,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
@@ -73,7 +77,7 @@ static const W *preflight(Services *s,void *image){
     return L"Boot filesystem unavailable";
 #ifdef BLADE_SIZE
  const W *message=L"Research collection missing";
- if(!root->open(root,&file,L"\\EFI\\BLADE27\\FLAT.BIN",1,0)&&file){
+ if(!root->open(root,&file,BLADE_FLAT_PATH,1,0)&&file){
 #ifdef BLADE_SYSTEM
    if(!system_sibling(s,li->device))message=L"USB APFS sibling rejected";
    else

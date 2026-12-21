@@ -74,6 +74,11 @@ static void start_collection(System *st,void *image){
     int usb=boot_usb_find(s,image,BLADE_BOOT_USB,&boot)&&boot.address==0x68;
     if(!usb)usb=boot_usb_find(s,image,0xa0ed8086U,&boot)&&boot.address==0xa0;
     if(usb)iso_skip=boot.address;
+#ifdef BLADE_INTERNAL_ROOT
+    // Started from the Surface's own drive (EFI/BLADE27/MAC.EFI there, 2026-12-21): no boot USB; both USB controllers
+    // and the NVMe are isolated like every other target.
+    if(!usb){boot=(BootUsb){0};boot.address=ISO_NO_BOOT_USB;usb=1;}
+#endif
     if(!usb||!iso_preflight_ok(&inventory,boot.address)){
 #else
     if(!iso_preflight_ok(&inventory,0x68)||
@@ -123,7 +128,7 @@ static void start_collection(System *st,void *image){
 #ifdef BLADE_SURFACE
     puts16(L"  boot USB controller\r\n");
 #endif
-    if(boot_usb_stop(s,&boot)!=USB_IDLE){
+    if(boot.address!=ISO_NO_BOOT_USB&&boot_usb_stop(s,&boot)!=USB_IDLE){
         puts16(L"\r\nCollection entry cancelled by boot USB shutdown");
         goto cancel;
     }
