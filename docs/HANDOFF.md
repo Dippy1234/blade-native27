@@ -1,0 +1,99 @@
+# Hand-over: Blade Native 27 on the Surface Laptop Studio (for the next AI assistant)
+
+Written 21 December 2026. Read this first, then `docs/SURFACE-GUIDE.md` (detail, commands) and `STATUS.md` (full history,
+newest at the bottom).
+
+## 1. The project in short
+
+A **source-built Intel XNU kernel** starts **macOS 27.2.1 (26B131)** on PCs without OpenCore and without a VM. Our own UEFI
+loader (`efi/`) reads a prebuilt kernel collection file (`FLAT.BIN`: kernel + an explicit list of drivers), switches off
+devices it does not hand over, leaves the firmware and jumps into the kernel.
+
+- **Surface Laptop Studio 2021** (i7-11370H, Iris Xe 8086:9A49, 2 TB WD SN740 NVMe, Intel AX200): macOS 27 is installed
+  on the internal drive. This is the current focus.
+- **Razer Blade 15 (2021)**: the build machine (Arch Linux on its internal Sabrent drive). Its own macOS 27 runs from a
+  Micron USB SSD. **Never touch the Micron for Surface work.**
+- Public repo: `github.com/Dippy1234/blade-native27`, branch `native`.
+
+## 2. The owner (how to work with them)
+
+- **They cannot code.** Plain words, short steps, exact copy-paste commands, one per block. You do all coding and testing.
+- **They run every `sudo`, boot, restart and disk step themselves.** Ask before any disk write, reboot, deletion, package
+  install or download (say name, source, size). Ask before running any virtual machine.
+- They answer mostly with **photos of the screen**. Read them carefully (the text at the top left of a loader screen says
+  exactly where it stopped).
+- **No fake labels**: report a feature only when it really works on the hardware. Say plainly what is untested.
+- **Never** ask for, print or log account names, passwords, Wi-Fi names/keys, serial numbers, MAC addresses, or the
+  `dsmos.key`. Never open their OpenCore `config.plist`.
+- **Never commit or redistribute Apple binaries.** Patch at build time from the owner's own copies.
+- **GitHub is public:** push only when the owner says to publish.
+- Do not spoof an Apple-silicon identity to Apple's servers.
+- Update `STATUS.md` after each milestone. Run the tests (`bash test.sh`) and report passed/failed/skipped.
+
+## 3. How the Surface is laid out now
+
+| Where | What |
+|---|---|
+| Surface disk0s1 (EFI, FAT32, 197 MiB usable) | `EFI/BOOT/BOOTX64.EFI` = start-up picker, `EFI/BLADE27/MAC.EFI` = loader, `EFI/BLADE27/FLAT.BIN` = kernel collection (~115 MB, only ONE copy fits) |
+| Surface disk0s2 | APFS, macOS 27, grown to the whole 2 TB (21 December 2026) |
+| BLADE USB stick p1 (1 GiB ESP) | picker + `MAC.EFI`/`FLAT.BIN` (internal macOS) + `RECOVERY.EFI`/`RECOVERY.BIN` (Recovery) |
+| BLADE USB stick p2 | Apple's macOS 26 Recovery (25G83) with an extra **Install macOS 27** button |
+| BLADE USB stick p3 BLADE-DATA (FAT32) | `blade27/`: installer app, `install27.sh`, macOS 27 in pieces, `startup/` files |
+
+Start from the stick: hold **Volume Down**, press power. The picker always shows from USB; choose **Options** for
+Recovery. From the internal drive: press power; hold **Option (Alt)** for the picker.
+
+Recovery's **Install macOS 27** window: **Erase and Install** (type ERASE), **Start Without USB** (copy picker, loader,
+kernel to disk0s1), **Use the Whole Drive** (same, then grow APFS to 2 TB; nothing erased).
+
+## 4. What works (confirmed by the owner on the Surface)
+
+Recovery from the stick; macOS 27 install; login, desktop; keyboard, trackpad, tap to click; Wi-Fi; Shut Down/Restart;
+**GPU acceleration** (our BladeGPU driver + Metal via Mesa's Intel Vulkan driver, "Intel Iris Xe Graphics");
+multi-finger touch gestures; **the start-up picker**; Use the Whole Drive (2 TB).
+
+## 5. Where it stands right now (open, in order)
+
+1. **Starting without the stick, waiting for the owner's test.** The first try stopped in the loader with
+   "Collection entry blocked by an unknown bus master, storage or boot USB": the loader insisted on a boot USB stick.
+   Fixed in commit 6f84e86 (`ISO_NO_BOOT_USB` in `entry/isolate.h`, used in `efi/collection_entry.h`): started from the
+   internal drive it isolates both USB controllers and the NVMe; unknown devices still stop it. Unit-tested, **not yet
+   run on the Surface**. The owner must first put it on disk0s1: stick → picker → Options → Install macOS 27 →
+   **Start Without USB**, then start without the stick. If it stops, ask for a photo of the top-left text.
+2. **Everything feels slow** with acceleration on. Not measured. Ask the owner for:
+   `grep -E "blade-flip|blade-pointer|blade-gpu:|blade-metal|blade-screen|shown to the next" /private/var/db/blade-boot.log | tail -30`
+3. **One-finger touch** does not work (gestures do). Ask for `ioreg -l -w0 -r -c SurfacePointer | head -60`.
+4. **FAT does not mount inside our macOS 27** (`sudo diskutil mount disk0s1` hangs, USB sticks unreadable) even with
+   msdosfs in the collection. Do EFI work from Recovery until fixed.
+5. Trackpad click still slightly too firm (levels 150/180/230 in `tools/surface_kexts.py`; owner's resting finger ~138).
+6. Later: Recovery on the internal drive (now only on the stick), a loader that finds its partition at run time (the
+   current one has the partition UUID built in, so it cannot be shared yet), brightness, Bluetooth (off: `blade-bt=0`),
+   NTFS, our own Software Update, an in-macOS updater app.
+
+## 6. Build and update loop (on the Blade, from `~/blade-native27`)
+
+```
+python3 tools/root_mount.py ... --surface --internal build/surface-install/result.txt   # internal macOS kernel build
+python3 tools/root_mount.py ... --surface --recovery                                    # Recovery kernel build
+python3 tools/surface_write.py                    # stage: picker + both loaders + startup/ files (no writing)
+bash test.sh                                      # 165 tests, 4 skipped is normal
+python3 tools/surface_install.py extras           # installer app, script, startup/ files onto BLADE-DATA
+python3 tools/surface_write.py --write --boot-only   # stick's boot partition (finds the stick by model/USB id)
+```
+
+Rehearse installer-script changes with fake `diskutil` before the owner runs them (there is no real Mac on the Blade).
+Run heavy builds with `nice`. `~/xnulinux`, `~/xnu86-kit`, `~/macos27`, `~/w` are read-only. Never touch the Blade's
+Arch EFI, boot order, NVRAM or firmware settings.
+
+## 7. Key files
+
+| File | What |
+|---|---|
+| `efi/picker.c`, `tools/picker_art.py` | start-up picker and its own drawings |
+| `efi/collection_entry.h`, `entry/isolate.h` | hand-over to the kernel; device isolation lists (Surface/Blade) |
+| `efi/system_probe.h`, `efi/preflight.h` | finding the macOS partition, reading `FLAT.BIN` (`BLADE_FLAT_PATH`) |
+| `tools/drivers.py`, `tools/root_mount.py` | driver allow-list, kernel collection build |
+| `tools/surface_write.py`, `tools/image.py` | stick builder, FAT image writer |
+| `tools/surface_install27.sh`, `tools/surface_install.py`, `tools/surface_installer/main.m` | installer script, its staging, its window |
+| `tools/surface_kexts.py`, `tools/metal_bundle.py`, `rootprobe/*.inc` | trackpad click levels, GPU bundle, in-kernel GPU/screen code |
+| `docs/SURFACE-GUIDE.md` | full guide and read-only diagnostic commands |
