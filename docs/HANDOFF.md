@@ -54,12 +54,12 @@ multi-finger touch gestures; **the start-up picker**; Use the Whole Drive (2 TB)
 
 ## 5. Where it stands right now (open, in order)
 
-1. **Starting without the stick, waiting for the owner's test.** The first try stopped in the loader with
-   "Collection entry blocked by an unknown bus master, storage or boot USB": the loader insisted on a boot USB stick.
-   Fixed in commit 6f84e86 (`ISO_NO_BOOT_USB` in `entry/isolate.h`, used in `efi/collection_entry.h`): started from the
-   internal drive it isolates both USB controllers and the NVMe; unknown devices still stop it. Unit-tested, **not yet
-   run on the Surface**. The owner must first put it on disk0s1: stick → picker → Options → Install macOS 27 →
-   **Start Without USB**, then start without the stick. If it stops, ask for a photo of the top-left text.
+1. **DONE 21 December 2026: macOS 27 starts on the Surface without the stick** (picker + loader + kernel on disk0s1,
+   loader fix `ISO_NO_BOOT_USB`, commit 6f84e86). From now on the owner works from macOS on the Surface. Keep the stick
+   for Recovery (picker > Options) and for putting new kernels on disk0s1 (Recovery > Install macOS 27 > Start Without
+   USB). If Start Without USB says "no room" although disk0s1 is nearly empty, run in Recovery's Terminal:
+   `diskutil unmount disk0s1; fsck_msdos -y /dev/disk0s1; diskutil mount disk0s1` (the FAT free count went wrong once
+   after a copy ran out of room; the installer now does this itself, from the next stick update).
 2. **Everything feels slow** with acceleration on. Not measured. Ask the owner for:
    `grep -E "blade-flip|blade-pointer|blade-gpu:|blade-metal|blade-screen|shown to the next" /private/var/db/blade-boot.log | tail -30`
 3. **One-finger touch** does not work (gestures do). Ask for `ioreg -l -w0 -r -c SurfacePointer | head -60`.
@@ -69,6 +69,11 @@ multi-finger touch gestures; **the start-up picker**; Use the Whole Drive (2 TB)
 6. Later: Recovery on the internal drive (now only on the stick), a loader that finds its partition at run time (the
    current one has the partition UUID built in, so it cannot be shared yet), brightness, Bluetooth (off: `blade-bt=0`),
    NTFS, our own Software Update, an in-macOS updater app.
+
+**Working from macOS on the Surface:** reading logs and settings, the diagnostic commands in `docs/SURFACE-GUIDE.md`
+section 7, and editing this repo all work there. Building kernels and writing the stick still need the Blade (Linux tools,
+the owner's Apple files). The EFI partition cannot be changed from inside macOS 27 yet (FAT mount hangs, problem 4):
+use Recovery for that.
 
 ## 6. Build and update loop (on the Blade, from `~/blade-native27`)
 

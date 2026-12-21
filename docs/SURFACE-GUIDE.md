@@ -82,8 +82,8 @@ Recovery and press **Install macOS 27 > Start Without USB** to put the new kerne
 - **Starting from the internal drive stopped** in our loader with "Collection entry blocked by an unknown bus master,
   storage or boot USB": the loader expected to have been started from the USB stick. Fixed (`ISO_NO_BOOT_USB`): started
   from the internal drive, it switches off both USB controllers and the NVMe like every other device; unknown devices
-  still stop it. Tests pass; **not yet run on the Surface** (put it there with Recovery > Install macOS 27 > Start
-  Without USB).
+  still stop it. **Works: macOS 27 starts without the stick** (owner, 21 December 2026). On the way, Start Without USB once said "no
+  room" with disk0s1 nearly empty (wrong FAT free count); `fsck_msdos -y /dev/disk0s1` in Recovery fixed it.
 - Start-up is faster: no start-up text (`-v`), no service tracing or extra logs, in both macOS and Recovery.
 
 ## 5. Known problems (what to work on)

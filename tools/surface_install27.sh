@@ -92,6 +92,14 @@ startup() {
 	# first (2026-12-21: "copying failed", 711 KiB left). The stick keeps its own copy, so the Surface still starts from it.
 	need=$(( $(ls -ln "$here/startup/EFI/BLADE27/FLAT.BIN" | awk '{print $5}') / 1024 + 4096 ))
 	[ "$(df -k "$efi" | awk 'NR==2{print $4}')" -ge "$need" ] || rm -f "$efi/EFI/BLADE27/FLAT.BIN"
+	if [ "$(df -k "$efi" | awk 'NR==2{print $4}')" -lt "$need" ]; then
+		# A copy that ran out of room can leave the free-space count wrong (2026-12-21: 103 MiB "free" of 197 with
+		# 0.5 MiB of files; fsck_msdos found 196 MiB). Check the FAT, then look again.
+		diskutil unmount "${disk}s1" >/dev/null 2>&1 && fsck_msdos -y "${disk}s1" >/dev/null 2>&1
+		diskutil mount "${disk}s1" >/dev/null 2>&1
+		efi=$(diskutil info "${disk}s1" | sed -n 's/^ *Mount Point: *//p')
+		[ -n "$efi" ] && [ -d "$efi" ] || fail "${disk}s1 could not be opened again after the disk check"
+	fi
 	[ "$(df -k "$efi" | awk 'NR==2{print $4}')" -ge "$need" ] || fail "${disk}s1 has no room for the start-up files ($(df -k "$efi" | awk 'NR==2{print $4}') KiB free)"
 	cp "$here/startup/EFI/BLADE27/FLAT.BIN" "$efi/EFI/BLADE27/FLAT.BIN.new" &&
 	cp "$here/startup/EFI/BLADE27/MAC.EFI" "$efi/EFI/BLADE27/MAC.EFI.new" &&
