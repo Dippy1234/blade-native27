@@ -1,0 +1,81 @@
+#!/bin/bash
+export DYLD_SHARED_CACHE_DIR=/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld    # quiets "open() failed due to 2"
+# Makes the laptop start macOS 27.3.1 without the USB stick. Run it in 27.2.1, with the BLADE stick plugged in.
+#   sudo bash tools/install_main.sh          sudo bash tools/install_main.sh --undo    the kernel that was there before
+# Writes two files, MAC.EFI and FLAT.BIN, on the laptop's start-up partition (disk0s1), which has room for one kernel only: 27.2.1 then starts
+# from the stick. So the stick is read and checked first. The macOS volumes, the start-up picker and the firmware settings are not touched.
+set -euo pipefail
+stop() { echo; echo "STOPPED: $1"; exit 1; }
+root="$(cd "$(dirname "$0")/.." && pwd)"; mode="${1:-}"; case "$mode" in ""|--undo) ;; *) stop "unknown option $mode";; esac
+test="${BLADE_TEST:-}"; build="${test:+$test/build}"; build="${build:-$root/build}"; new="$build/trial-26C91"; menu="$build/usb-menu"
+sum() { shasum -a 256 "$1" | cut -c1-64; }
+same() { [ -f "$1" ] && [ "$(sum "$1")" = "$2" ]; }
+field() { plutil -extract "$2" raw -o - - <<<"$1" 2>/dev/null || true; }
+at=""
+let_go() { [ -n "$at" ] || return 0; sync; if [ -z "$test" ]; then for i in 1 2 3 4 5 6 7 8; do umount "$at" 2>/dev/null && break; sleep 1; done; rmdir "$at" 2>/dev/null || true; fi; at=""; }
+trap let_go EXIT
+open_part() {                                                   # open_part DEVICE rdonly|rw PRETEND-FOLDER
+  if [ -n "$test" ]; then at="$test/$3"; return; fi
+  at="$(mktemp -d /private/tmp/blade-main.XXXXXX)"
+  if [ "$2" = rdonly ]; then mount -t msdos -o rdonly,nobrowse "$1" "$at"; else mount -t msdos -o nobrowse "$1" "$at"; fi || { rmdir "$at"; at=""; stop "$1 does not open. Restart, and run this again."; }
+}
+stick=""
+if [ -z "$test" ]; then
+  [ "$(id -u)" -eq 0 ] || stop "run it with sudo"
+  [ "$(sw_vers -buildVersion)" = 26B131 ] || stop "run it in macOS 27.2.1"
+  disk="$(diskutil info -plist disk0)"; part="$(diskutil info -plist disk0s1)"
+  [ "$(field "$disk" Internal)" = true ] && [ "$(field "$part" Content)" = EFI ] && [ "$(field "$part" ParentWholeDisk)" = disk0 ] || stop "the laptop's start-up partition is not where it should be"
+  want_group="$(plutil -extract group raw -o - "$new/trial.json")"
+  [ "$(field "$(diskutil info -plist "$want_group")" VolumeName)" = "macOS 27.3.1 - Data" ] || stop "macOS 27.3.1 was not found on this drive"
+  for d in $(diskutil list external physical | awk '/^\/dev\/disk/{print $1}'); do
+    i="$(diskutil info -plist "$d")"; [ "$(field "$i" Size)" = 64160400896 ] && [ "$(field "$i" MediaName)" = "Flash Drive FIT" ] && stick="${d}s1"
+  done
+  [ -n "$stick" ] || stop "plug in the BLADE stick, wait 20 seconds, and run this again"
+  diskutil unmount "$stick" >/dev/null 2>&1 || true; diskutil unmount disk0s1 >/dev/null 2>&1 || true
+fi
+efi_sum="$(plutil -extract efi raw -o - "$new/trial.json")"; flat_sum="$(plutil -extract flat raw -o - "$new/trial.json")"
+if [ "$mode" = "" ]; then
+  echo "1. Checking the new kernel's files"
+  same "$new/MAC.EFI" "$efi_sum" && same "$new/FLAT.BIN" "$flat_sum" || stop "the new files are damaged"
+  echo "2. Checking that 27.2.1 can start from the stick (only read)"
+  open_part "$stick" rdonly stick
+  for f in BOOTX64.EFI MAC.EFI FLAT.BIN MODEL.EFI TEST.BIN; do
+    p="$at/EFI/BLADE27/$f"; [ $f != BOOTX64.EFI ] || p="$at/EFI/BOOT/$f"
+    same "$p" "$(awk -v f=$f '$2==f{print $1}' "$menu/SUMS")" || stop "$f on the stick is not right. Run: sudo bash $root/tools/usb_menu.sh"
+  done
+  let_go; from="$new"
+else
+  from="$(ls -d "$build"/main-backup-*/COMPLETE 2>/dev/null | tail -1)"; [ -n "$from" ] || stop "there is no backup"
+  from="${from%/COMPLETE}"; efi_sum="$(awk '$2=="MAC.EFI"{print $1}' "$from/SUMS")"; flat_sum="$(awk '$2=="FLAT.BIN"{print $1}' "$from/SUMS")"
+  same "$from/MAC.EFI" "$efi_sum" && same "$from/FLAT.BIN" "$flat_sum" || stop "the backup is damaged"
+fi
+echo "3. Checking the laptop's start-up partition"
+[ -n "$test" ] || fsck_msdos -y /dev/disk0s1 || stop "the start-up partition has a fault. Nothing was changed."
+open_part /dev/disk0s1 rw main; to="$at/EFI/BLADE27"
+[ -f "$to/MAC.EFI" ] && [ -f "$to/FLAT.BIN" ] && [ -f "$at/EFI/BOOT/BOOTX64.EFI" ] || stop "this does not look like the laptop's start-up partition. Nothing was changed."
+if same "$to/MAC.EFI" "$efi_sum" && same "$to/FLAT.BIN" "$flat_sum"; then let_go; echo "DONE: it is there already."; exit 0; fi
+back=""
+if [ "$mode" = "" ]; then
+  back="$build/main-backup-$(date +%Y%m%d-%H%M%S)"; echo "4. Backing up the present kernel to $back"
+  mkdir "$back"; cp "$to/MAC.EFI" "$to/FLAT.BIN" "$back/"
+  for f in MAC.EFI FLAT.BIN; do a="$(sum "$to/$f")"; [ "$(sum "$back/$f")" = "$a" ] || stop "the backup does not match. Nothing was changed."; echo "$a  $f" >> "$back/SUMS"; done
+  touch "$back/COMPLETE"; [ -z "${SUDO_UID:-}" ] || chown -R "$SUDO_UID:${SUDO_GID:-20}" "$back"
+fi
+# write FOLDER EFI-SUM FLAT-SUM: the loader goes last, so a stop on the way leaves no loader that starts half a kernel
+write() {
+  rm -f "$to/MAC.EFI" "$to/FLAT.BIN"; sync
+  { [ -z "${BLADE_TEST_FAIL:-}" ] || [ "$1" != "$new" ]; } && cp "$1/FLAT.BIN" "$to/FLAT.BIN" && sync && same "$to/FLAT.BIN" "$3" && cp "$1/MAC.EFI" "$to/MAC.EFI" && sync && same "$to/MAC.EFI" "$2"
+}
+echo "5. Copying (do not switch off)"
+if ! write "$from" "$efi_sum" "$flat_sum"; then
+  [ -n "$back" ] || stop "the copy failed. Start from the stick, and run this again."
+  write "$back" "$(awk '$2=="MAC.EFI"{print $1}' "$back/SUMS")" "$(awk '$2=="FLAT.BIN"{print $1}' "$back/SUMS")" || stop "the copy failed, and so did putting the old kernel back. Start 27.2.1 from the stick, and tell Claude."
+  stop "the copy failed. The old kernel is back, and the laptop starts 27.2.1 as before."
+fi
+let_go
+echo "6. Reading it back"
+open_part /dev/disk0s1 rdonly main; to="$at/EFI/BLADE27"
+same "$to/MAC.EFI" "$efi_sum" && same "$to/FLAT.BIN" "$flat_sum" || stop "the files read back are not right. Start from the stick, and run this again."
+let_go
+if [ "$mode" = --undo ]; then echo "DONE: the earlier kernel is back. The laptop starts it without the stick."
+else echo "DONE: the laptop now starts macOS 27.3.1 without the stick. 27.2.1 starts from the stick. Undo: sudo bash $root/tools/install_main.sh --undo"; fi

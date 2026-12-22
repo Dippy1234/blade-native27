@@ -5,6 +5,7 @@
  * touched. blade-bt=0 leaves bluetoothd alone.
  */
 #include "darwin27/say.h"
+#include "darwin27/opener.h"
 struct blade_bt_change { uint32_t at; uint8_t size; uint8_t was[6], now[6]; const char *what; };
 
 static const uint8_t blade_bt_cdhash[CS_CDHASH_LEN] = {
@@ -65,12 +66,47 @@ blade_absent(const struct cs_blob *blob, const struct blade_bt_change *c, memory
 	}
 }
 
+/* The library cache's two pages that decide which apps may be opened, and the two that name absent helpers (darwin27/opener.h).
+ * Only with the translator; blade-opener=0 and blade-absent=0 leave them. */
+static void
+blade_opener(struct cs_blob *blob, memory_object_offset_t page_offset, const void *data)
+{
+	static const char cache[] = "com.apple.dyld.cache.x86_64";
+	static int wanted = -1, absent = 1, told[4];
+	static memory_object_offset_t found[4];         /* read again only when the page was thrown out */
+	const char *name;
+
+	if (wanted < 0) {
+		int on = 0, opener = 1;
+		(void)PE_parse_boot_argn("blade-opener", &opener, sizeof(opener));
+		(void)PE_parse_boot_argn("blade-absent", &absent, sizeof(absent));
+		wanted = PE_parse_boot_argn("blade-translator", &on, sizeof(on)) && on == 1 ? (opener != 0 ? 3 : 0) | (absent != 0 ? 12 : 0) : 0;
+	}
+	if (!wanted || blob == NULL || (name = csblob_get_identity(blob)) == NULL || strncmp(name, cache, sizeof(cache) - 1) != 0) {
+		return;
+	}
+	for (int k = 0; k < 4; k++) {
+		if ((wanted >> k & 1) == 0 || (told[k] && page_offset != found[k])) {
+			continue;
+		}
+		uint8_t *page = (uint8_t *)(uintptr_t)data;
+		const int at = k == 0 ? blade_opener_page(page, PAGE_SIZE) : k == 1 ? blade_search_page(page, PAGE_SIZE) : blade_absent_page(page, PAGE_SIZE, k - 2);
+		if (at >= 0 && !told[k]) {
+			found[k] = page_offset;
+			told[k] = 1;
+			static const char *const what[4] = {"apps may be opened", "apps may be found", "EAPOLController absent", "CaptiveNetworkSupport absent"};
+			blade_say("blade-opener: %s (page %#llx + %#x)\n", what[k], page_offset, at);
+		}
+	}
+}
+
 /* `data` is the kernel's writable view of the page, which is busy and locked here and not yet mapped by the program. */
 static void
 blade_bluetooth(struct cs_blob *blobs, memory_object_offset_t page_offset, const void *data)
 {
 	static int wanted = -1;
 
+	blade_opener(blobs, page_offset, data);
 	for (struct cs_blob *blob = blobs; blob != NULL; blob = blob->csb_next) {
 		if (bcmp(blob->csb_cdhash, blade_cache02_cdhash, sizeof(blade_cache02_cdhash)) == 0) {
 			blade_absent(blob, blade_absent_eapol, page_offset, data);

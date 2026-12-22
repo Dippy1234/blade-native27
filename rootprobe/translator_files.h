@@ -14,7 +14,10 @@ struct blade_tf_entry {
 	uint64_t hash, at, size, own_size;              // own_size: STUB only, the size of Apple's file it belongs to
 	uint32_t path, path_len, kind, mode;
 	uint32_t sign_at, sign_size, cpu, subcpu;       // STUB only: the slice's signature, from the slice's start, and its processor
+	uint64_t arm_at;                                // STUB only: where Apple's own part starts in Apple's file, its
+	uint8_t arm_hash[20]; uint32_t arm_hash_kind;   // fingerprint (cdhash) and the kind of hash: what macOS's programs may see
 };
+typedef char blade_tf_entry_is_96_bytes[sizeof(struct blade_tf_entry) == 96 ? 1 : -1];      // as in tools/translator_files.py
 static inline uint64_t blade_tf_hash(uint32_t stub, const char *p, uint64_t n)
 {
 	uint64_t h = 0xcbf29ce484222325ull ^ stub;
@@ -26,7 +29,7 @@ static inline int blade_tf_in(uint64_t at, uint64_t size, uint64_t end) { return
 static inline int blade_tf_valid(const uint8_t *pack, uint64_t size)
 {
 	const struct blade_tf_head *h = (const struct blade_tf_head *)pack;
-	if (size < sizeof *h || memcmp(h->magic, "BLTRFS01", 8) || h->total != size || !h->entries || h->entries > 65536) return 0;
+	if (size < sizeof *h || memcmp(h->magic, "BLTRFS02", 8) || h->total != size || !h->entries || h->entries > 65536) return 0;
 	if (h->paths != sizeof *h + (uint64_t)h->entries * sizeof(struct blade_tf_entry) || h->paths > h->data || h->data > size) return 0;
 	const struct blade_tf_entry *e = blade_tf_entries(pack);
 	for (uint32_t i = 0; i < h->entries; i++, e++) {
@@ -36,7 +39,7 @@ static inline int blade_tf_valid(const uint8_t *pack, uint64_t size)
 		const char *p = (const char *)pack + h->paths + e->path;
 		if (p[0] == '/' || p[e->path_len - 1] == '/' || memchr(p, 0, e->path_len)) return 0;
 		if (blade_tf_hash(e->kind == BLADE_TF_STUB, p, e->path_len) != e->hash) return 0;
-		if (e->kind == BLADE_TF_STUB && (e->size <= BLADE_TF_PAGE || e->size > BLADE_TF_SLICE || e->own_size > BLADE_TF_SLICE || !e->sign_size || !blade_tf_in(e->sign_at, e->sign_size, e->size - BLADE_TF_PAGE))) return 0;
+		if (e->kind == BLADE_TF_STUB && (e->size <= BLADE_TF_PAGE || e->size > BLADE_TF_SLICE || e->own_size > BLADE_TF_SLICE || (e->own_size && (e->arm_at >= e->own_size || !e->arm_hash_kind || e->arm_hash_kind > 4)) || !e->sign_size || !blade_tf_in(e->sign_at, e->sign_size, e->size - BLADE_TF_PAGE))) return 0;
 	}
 	return 1;
 }
@@ -53,6 +56,23 @@ static inline const struct blade_tf_entry *blade_tf_find(const uint8_t *pack, in
 	}
 	if (lo == h->entries || e[lo].hash != want || e[lo].path_len != n || (e[lo].kind == BLADE_TF_STUB) != (stub != 0)) return 0;
 	return memcmp(pack + h->paths + e[lo].path, path, n) ? 0 : &e[lo];
+}
+// The next thing in a folder, from entry number i on: its number, or the number of entries at the end. *name is not ended by a zero.
+static inline uint32_t blade_tf_next(const uint8_t *pack, const struct blade_tf_entry *folder, uint32_t i, const char **name, uint32_t *n)
+{
+	const struct blade_tf_head *h = (const struct blade_tf_head *)pack;
+	const struct blade_tf_entry *e = blade_tf_entries(pack);
+	const char *paths = (const char *)pack + h->paths, *in = paths + folder->path;
+	const uint32_t len = folder->path_len;
+	for (; i < h->entries; i++) {
+		const char *p = paths + e[i].path;
+		if (e[i].kind == BLADE_TF_STUB || e[i].path_len <= len + 1 || p[len] != '/' || memcmp(p, in, len)) continue;
+		if (memchr(p + len + 1, '/', e[i].path_len - len - 1)) continue;
+		*name = p + len + 1;
+		*n = e[i].path_len - len - 1;
+		break;
+	}
+	return i;
 }
 // The size macOS sees, and the bytes at a place in it: *from is NULL for the empty part. Returns how many follow from there, 0 at the end.
 static inline uint64_t blade_tf_size(const struct blade_tf_entry *e) { return e->kind == BLADE_TF_STUB ? BLADE_TF_SLICE + (e->size - BLADE_TF_PAGE) : e->size; }

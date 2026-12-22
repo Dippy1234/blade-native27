@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-/* Copyright (c) 2026 lythka. From hao v0.0.1-beta.1 (github.com/lythka/hao), tools/kernel-foundation/src/sandbox_profile.h, unchanged. */
+/* Copyright (c) 2026 lythka. From hao v0.0.1-beta.1 (github.com/lythka/hao), tools/kernel-foundation/src/sandbox_profile.h.
+ * Changed for Blade Native 27: sandbox_dead_filters. */
 /*
  * Rewrite a compiled sandbox profile from the target's operation numbering to the donor Sandbox kext's.
  * Shared by IntelCommpage (commpage.cpp) and the host test harness (tests/sandbox_profile_harness.c).
@@ -203,6 +204,45 @@ static inline unsigned sandbox_modifiers(unsigned char *p, size_t size, size_t n
 }
 
 /*
+ * Unsupported filters that only a removed operation leads to, when the rule has several (27.3.1's WebKit network process:
+ * asr-parser-domain, then asr-parser-name). A node is dead if no retained operation points at it, and no filter that is not
+ * dead or removed does. They keep their place and become a plain deny: should anything unknown still lead to one, it is
+ * refused, never allowed. Returns how many are in dead[], ascending; none if there are more than fit (the caller then refuses).
+ */
+enum { SANDBOX_DEAD_MAX = 64 };
+static inline int sandbox_listed(const unsigned short *list, unsigned n, unsigned index) {
+    for (unsigned i = 0; i < n; i++) if (list[i] == index) return 1;
+    return 0;
+}
+static inline unsigned sandbox_dead_filters(const unsigned char *p, size_t ops, size_t nodes, unsigned count, const struct sandbox_op_layout *L,
+                                            const unsigned short *removed, unsigned removed_count, unsigned short *dead) {
+    unsigned total = 0;
+    for (unsigned n = 0; n < count; n++) {
+        const unsigned char *node = p + nodes + 8 * (size_t)n;
+        if (node[0] != 0 || (node[1] & 0x7f) <= L->filter_max || sandbox_listed(removed, removed_count, n)) continue;
+        if (total == SANDBOX_DEAD_MAX) return 0;
+        dead[total++] = (unsigned short)n;
+    }
+    for (int again = 1; again && total;) {
+        again = 0;
+        for (unsigned d = 0; d < total; d++) {
+            int alive = 0;
+            for (unsigned op = 0; op < L->target_ops && !alive; op++)
+                alive = sandbox_donor_op(L, op) != ~0u && sandbox_u16(p + ops + 2 * op) == dead[d];
+            for (unsigned n = 0; n < count && !alive; n++) {
+                const unsigned char *from = p + nodes + 8 * (size_t)n;
+                alive = from[0] == 0 && (sandbox_u16(from + 4) == dead[d] || sandbox_u16(from + 6) == dead[d]) &&
+                        !sandbox_listed(dead, total, n) && !sandbox_listed(removed, removed_count, n);
+            }
+            if (!alive) continue;
+            for (unsigned i = d + 1; i < total; i++) dead[i - 1] = dead[i];
+            total--; d--; again = 1;
+        }
+    }
+    return total;
+}
+
+/*
  * A non-collection profile with the target's operation count is rewritten in place to the donor's layout:
  * the dropped operations' entries are removed, the nodes and data move down with the operation table's end,
  * message-filter operation numbers are renumbered and the count byte is set. *new_size receives the length.
@@ -227,8 +267,19 @@ static inline int sandbox_profile_adapt(unsigned char *p, size_t size, const str
     }
     unsigned short removed[256];
     unsigned removed_count = sandbox_removed_roots(p, ops, nodes, count, L, removed);
+    static const unsigned char deny[8] = { 1, 5 };
+    unsigned short dead[SANDBOX_DEAD_MAX];
+    unsigned char kept[SANDBOX_DEAD_MAX][8];
+    unsigned dead_count = sandbox_dead_filters(p, ops, nodes, count, L, removed, removed_count, dead);
+    for (unsigned i = 0; i < dead_count; i++) {
+        memcpy(kept[i], p + nodes + 8 * (size_t)dead[i], 8);
+        memcpy(p + nodes + 8 * (size_t)dead[i], deny, 8);
+    }
     *reason = sandbox_modifiers(p, size, nodes, count, data, L, 0, removed, removed_count);
-    if (*reason) return SANDBOX_REFUSED;
+    if (*reason) {
+        for (unsigned i = 0; i < dead_count; i++) memcpy(p + nodes + 8 * (size_t)dead[i], kept[i], 8);
+        return SANDBOX_REFUSED;
+    }
     /* Cannot fail after the check pass (each list is rewritten once); if it ever did, nothing may use the result. */
     *reason = sandbox_modifiers(p, size, nodes, count, data, L, 1, removed, removed_count);
     if (*reason) return SANDBOX_REFUSED;

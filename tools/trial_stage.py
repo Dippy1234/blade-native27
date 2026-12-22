@@ -1,4 +1,5 @@
 """The start-up files of the 27.3.1 trial, in build/trial-26C91: MAC.EFI + FLAT.BIN from the kernel named in build/trial-translator.name.
+blade-log: why MenuBarAgent gets no container (its messages go to the start-up log).
 The trial's own arguments: the translator from the kernel, its own Cryptexes folder, start-up text, and no "setup is done" mark
 (the new system has no account, so Apple's setup must run). Writes only in build/. tools/trial_stick.sh puts them on the USB stick."""
 import hashlib,json,shutil
@@ -14,13 +15,13 @@ require(name.startswith('surface-mount-') and (folder/'verified.json').exists(),
 require(f'"{new["volume"]}"' in binding and '#define BLADE_INTERNAL_ROOT 1' in binding,'the trial kernel is not for the new volume')
 W.paired=lambda system:folder
 require(W.INTERNAL_ARGS.count(' blade-setup-done=1')==1)
-W.INTERNAL_ARGS=' -v'+W.INTERNAL_ARGS.replace(' blade-setup-done=1','')+f' blade-translator=1 blade-cryptexes={new["build"]}'
+W.INTERNAL_ARGS=' -v'+W.INTERNAL_ARGS.replace(' blade-setup-done=1','')+f' blade-translator=1 blade-cryptexes={new["build"]} blade-log=MenuBarAgent,containermanager,secinitd'
 out=Path('build/trial-26C91')
 if out.exists():shutil.rmtree(out)
 out.mkdir()
 W.OUT=out/'work'
 mac,flat,_,layout,args=W.loader('internal')
-for x,why in ((new['volume'].encode(),'volume'),(new['group'].encode(),'group'),(b'<string>26C91</string>','version'),(b'BLTRFS01','translator'),(b'Cryptexes-%s','folder')):
+for x,why in ((new['volume'].encode(),'volume'),(new['group'].encode(),'group'),(b'<string>26C91</string>','version'),(b'BLTRFS02','translator'),(b'Cryptexes-%s','folder')):
     require(x in flat,f'the kernel lacks its {why}')
 old=b'368C57E1-2C56-4EE3-8238-AA5CA2E8187D'
 require(old not in flat and old not in mac,'the old volume is still named in it')

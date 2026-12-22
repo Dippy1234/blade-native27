@@ -24,9 +24,14 @@ microphone** (Realtek ALC274 through VoodooHDA), a USB menu with a safe copy of 
 System Information shows Metal 4, but it is not complete: no ray tracing and no machine learning encoder.
 Known faults: at display sizes larger than the panel WindowServer uses a lot of processor time (dragging a window: 337 % of a core at 1680x1120,
 47 % at 1200x800, so use 1200x800 for now). It also stops now and then, probably out of graphics memory (back to the login screen).
-macOS 27.3.1 reaches its first setup screens in a trial, but its menu bar process crashes there. Not tested: headphones and the headset microphone.
+Not tested: headphones and the headset microphone.
 Not yet: screen brightness, Bluetooth, full speed (the desktop still feels slow), USB sticks inside
 macOS 27 (FAT does not mount yet; Recovery reads them), Recovery on the internal drive, Software Update.
+
+**macOS 27.3.1 (26C91), trial of 22 December 2026:** it starts from the USB menu on Apple's unpatched system volume. Its programs are for Apple
+silicon only; a translator inside the kernel (made with [hao](https://github.com/lythka/hao)) runs them, and any other ARM program too. Working there: desktop, menu
+bar, Terminal, an ARM-only test program, Wi-Fi, Safari with web pages. Known faults: the Finder icon in the Dock is blank, Spotlight's
+service crashes. Program signature checks (AMFI) are off, so open only programs you trust. Software Update does not work on it.
 
 Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**. Handing the work to another AI
 assistant: **`docs/HANDOFF.md`** (state, rules, next steps).

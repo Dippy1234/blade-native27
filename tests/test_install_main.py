@@ -1,0 +1,31 @@
+"""tools/install_main.sh on pretend partitions: installs, undoes, refuses a bad stick before writing, and restores after a failed copy."""
+import hashlib,json,os,subprocess,tempfile,unittest
+from pathlib import Path
+class InstallMain(unittest.TestCase):
+    def setUp(self):
+        self.t=tempfile.TemporaryDirectory();self.addCleanup(self.t.cleanup);t=self.d=Path(self.t.name)
+        new=t/'build/trial-26C91';menu=t/'build/usb-menu';self.main=t/'main/EFI/BLADE27';self.stick=t/'stick/EFI/BLADE27'
+        for p in (new,menu,self.main,self.stick,t/'main/EFI/BOOT',t/'stick/EFI/BOOT'):p.mkdir(parents=True)
+        sha=lambda b:hashlib.sha256(b).hexdigest()
+        (new/'MAC.EFI').write_bytes(b'new loader');(new/'FLAT.BIN').write_bytes(b'new kernel'*999)
+        (new/'trial.json').write_text(json.dumps(dict(efi=sha(b'new loader'),flat=sha(b'new kernel'*999))))
+        rows=''
+        for f in ('BOOTX64.EFI','MAC.EFI','FLAT.BIN','MODEL.EFI','TEST.BIN'):
+            (self.stick.parent/'BOOT'/f if f=='BOOTX64.EFI' else self.stick/f).write_bytes(f.encode());rows+=f'{sha(f.encode())}  {f}\n'
+        (menu/'SUMS').write_text(rows);(self.main/'MAC.EFI').write_bytes(b'old loader');(self.main/'FLAT.BIN').write_bytes(b'old kernel');(self.main.parent/'BOOT/BOOTX64.EFI').write_bytes(b'picker')
+    def run_it(self,*a,**e):
+        r=subprocess.run(['bash','tools/install_main.sh',*a],env={**os.environ,'BLADE_TEST':str(self.d),**e},capture_output=True,text=True);return r.returncode,r.stdout+r.stderr
+    def files(self):return (self.main/'MAC.EFI').read_bytes(),(self.main/'FLAT.BIN').read_bytes(),(self.main.parent/'BOOT/BOOTX64.EFI').read_bytes()
+    OLD=(b'old loader',b'old kernel',b'picker');NEW=(b'new loader',b'new kernel'*999,b'picker')
+    def test_install_again_undo(self):
+        for _ in range(2):code,out=self.run_it();self.assertEqual(code,0,out);self.assertEqual(self.files(),self.NEW)
+        self.assertEqual(len(list((self.d/'build').glob('main-backup-*'))),1)
+        code,out=self.run_it('--undo');self.assertEqual(code,0,out);self.assertEqual(self.files(),self.OLD)
+    def test_bad_stick(self):
+        (self.stick/'TEST.BIN').write_bytes(b'x');code,out=self.run_it();self.assertNotEqual(code,0);self.assertIn('TEST.BIN on the stick',out);self.assertEqual(self.files(),self.OLD)
+    def test_bad_new_file(self):
+        (self.d/'build/trial-26C91/FLAT.BIN').write_bytes(b'x');self.assertNotEqual(self.run_it()[0],0);self.assertEqual(self.files(),self.OLD)
+    def test_failed_copy(self):
+        code,out=self.run_it(BLADE_TEST_FAIL='1');self.assertNotEqual(code,0);self.assertIn('old kernel is back',out);self.assertEqual(self.files(),self.OLD)
+    def test_no_backup(self):self.assertNotEqual(self.run_it('--undo')[0],0);self.assertEqual(self.files(),self.OLD)
+if __name__=='__main__':unittest.main()

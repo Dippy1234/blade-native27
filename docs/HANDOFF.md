@@ -12,7 +12,7 @@ The Surface now builds its own kernels (`tools/rebuild.sh`), so section 5's "Bui
 - The owner chose the model name Mac17,11 (`blade-model=`), knowing that it also goes to Apple. Serial number, UUID and processor stay real. Off by default.
 - WindowServer's processor use comes from display sizes larger than the panel: CoreDisplay shrinks each picture in `RunFullDisplayPipe` and makes its colour
   tables anew (337 % of a core at 1680x1120, 47 % at 1200x800; `tools/drag_test.sh`). Use 1200x800 until that is fixed.
-- Open: a fix for the larger sizes; WindowServer's stops in `MetalContext::StartComposite`; macOS 27.3.1 (parked, trial only).
+- Open: a fix for the larger sizes; WindowServer's stops in `MetalContext::StartComposite`; macOS 27.3.1 works from the USB menu (22 December: Wi-Fi, Safari, menu bar; see the end of `STATUS.md`); starting it without the stick: `tools/install_main.sh`, not run yet.
 
 ## 1. The project in short
 

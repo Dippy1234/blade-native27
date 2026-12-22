@@ -1633,3 +1633,115 @@ stick); the internal loader reads it (BLADE_WRITABLE_ROOT). Not run yet (stick i
 - For now: use 1200x800. It also needs about half the memory per picture (3.84 against 7.53 million pixels), so WindowServer's stops may get rarer; not shown yet.
 - To fix: at larger sizes CoreDisplay shrinks each picture in RunFullDisplayPipe and makes its colour tables anew each time. Ideas, not tried: let CoreDisplay hand over
   the large picture (as a display that can scale) and shrink it in our own plugin (bladeFit), or keep the tables between pictures.
+
+## 2026-12-22 06:05 27.3.1: trial kernel rebuilt with today's fixes, NOT STARTED
+- build/surface-mount-zb8zfjt5, FLAT c41dd0ae..., in build/trial-26C91 and as NEW.EFI/NEW.BIN in build/usb-menu (not on the stick yet). It has the disk helper's extra port
+  (never run so far), VoodooHDA, and the right graphics chip number. The earlier trial is kept in build/trial-26C91-surface-mount-544zp6a1.
+- MenuBarAgent: its SIGILL is libsecinit giving up because it got no container (disassembled: the reply holds an error; cold.6 prints it and stops). The error itself is not in
+  the report. The trial's loader now has blade-log=MenuBarAgent,containermanager,secinitd, so it should be in the start-up log (sudo bash tools/trial_log.sh from 27.2.1).
+- Tests: 162 run, 3 failures and 86 errors (as before), 10 skipped.
+
+## 2026-12-22 14:45 27.3.1: ONE cause for the setup loop, the login loop and the MenuBarAgent crash. Fixed kernel built, NOT STARTED
+- Seen: with setup skipped (tools/skip_setup.sh) loginwindow closed and restarted about every 10 s. Its log: "AuthorizationCreate failed with error: -60008"; authd:
+  "PID 157 failed to create code ref -67049" (bad object format). authd refused mbsystemadministration the same way 9 ms before setup quit (likely the cause); tccd and secinitd too.
+- Cause: Security's KernelCode::identifyGuest asks csops 6 (PIDOFFSET) and opens the program's file there. Our answer was the slice's place (1 GiB), which Apple's file does not have.
+  27.2.1 is not affected: its programs hold an Intel part on the disk.
+- Fix: csops 5 and 6 (and CDHASH_WITH_INFO) answer with the place and cdhash of Apple's own ARM part (blade_translator_own in rootprobe/translator.c, hooks in kern_proc.c by root_mount.py).
+  Pack format BLTRFS02 holds them. 43 of 973 compared with codesign: all equal. usr/libexec/security_authtrampoline has none (readable by root only).
+- The disk helper's extra port worked on the hardware: the memory disk was made and diskarbitrationd looked at it.
+- Kernel surface-mount-71tj6hh1, FLAT d2ba8569..., in build/trial-26C91 and build/usb-menu (NEW.*), not on the stick yet. Tests: 168 run, 3 failures, 86 errors (as before), 10 skipped.
+- Reading the trial's full log without sudo: copy private/var/db/diagnostics and uuidtext of the new Data volume to X.logarchive, tools/trial_syslog_info.py X.logarchive,
+  tools/trial_syslog_names.py X.logarchive build/27.3.1/work/embed-26C91/stubs, then log show --archive. The second makes messages of translated programs readable.
+
+## 2026-12-22 27.3.1: the translator in the kernel now takes ANY ARM program. Kernel built, NOT STARTED
+- Seen with 71tj6hh1: 27.3.1 reached the login and the desktop (Finder, Dock). Terminal refused ("not supported on this Mac"), most Dock icons blank, MenuBarAgent crashes at times.
+- New: rootprobe/translator_make.h makes the Intel slice of an ARM-only program when it starts, from the program itself: name, entitlements, flags, versions, libraries, fingerprint of
+  the ARM part. translator.c uses it for every program that is not on the list of 973 or has another size than the listed one (a later macOS). No list, nothing written to the disk.
+  The slice's file is marked like a deleted open file, so memory and the volume are free again when the last process ends. A refusal is in the start-up log with 1000 + BTM_E_*.
+- Checked outside the kernel: 971 of 973 slices say the same as hao-embed's (tests/translator_make_compare.py). Different: WindowServer (a list of libraries), security_authtrampoline
+  (unreadable). 28 lose Apple's launch limits. Really run on 27.2.1 with such a slice: dns-sd, iconv, macoserror, textutil, afinfo of 27.3.1 and an ARM program compiled for the test.
+  Damaged programs: 1500 copies each of four, nothing read or written outside (address sanitizer).
+- Apps refused: LaunchServices asks two small functions of its own (translated? translator there?). darwin27/opener.h finds them by their code in the library cache and changes the page in
+  memory after its signature check: both say yes. One match in 6.9 GB. blade-opener=0 leaves it. "Start the ARM part" (posix_spawn) now also starts what there is.
+- Not done: no ahead-of-time translation for programs that are not prepared, so a new app's first start is slow. A program with the size of a listed one but other contents still gets the
+  listed slice, and hao refuses it. Libraries without a bridge in hao still do not work. An app over 1 GiB (its main program) is not taken.
+- Security, as before: the start-up arguments switch AMFI's checks off, so an ad hoc signed program can claim Apple's private entitlements. Use this system with software you trust.
+- Kernel surface-mount-sjb86jq_, FLAT 9515d871..., in build/trial-26C91 and build/usb-menu (NEW.*), not on the stick yet. The one that reached the desktop: build/trial-26C91-surface-mount-71tj6hh1.
+- Tests: 173 run, 3 failures, 86 errors (the same as before), 10 skipped; the 5 new ones pass. Test program for the trial: build/arm-test/arm-hello, plain ARM, refused by 27.2.1 ("Bad CPU type").
+
+## 2026-12-22 27.3.1: translations made ahead of time, and readable by sandboxed programs. NOT STARTED
+- All 973 Apple programs of 27.3.1 translated here with its own runtime in 15 s: 967 files, 3.7 GB, build/ready-26C91/aot (hao --check: all valid but VoiceOver Utility, whose helper has the
+  same UUID and so the same file name; and security_authtrampoline, unreadable).
+- sudo bash tools/ready_apps.sh puts them on the 27.3.1 data volume in /Library/Apple/usr/lib/hao/aot, with a job (local.blade.translate, tools/translate_ahead.sh) that translates Apple's
+  programs again after an update and new apps when /Applications changes. --check looks, --undo removes. Tested on a pretend volume only.
+- Why there: a sandboxed program may not read /private/var/db/hao (shown with sandbox-exec; true of 27.2.1 too, so its sandboxed apps get no saved translations). translator.c now
+  answers names in /usr/lib/hao/aot, where hao looks first, from /Library/Apple.
+- Gain, a test program with 48,000 blocks: start 0.15 s without, 0.05 s with. Small tools: none to see. So a new app's first start without it is slower by tenths of a second, not more.
+- Kernel surface-mount-1y7dnku3, FLAT a7eb90d3..., in build/trial-26C91 and build/usb-menu (NEW.*), replaces sjb86jq_ (never started), not on the stick yet. The folder is in its file set (2882 entries).
+- Tests: 176 run, 3 failures, 86 errors (the same as before), 10 skipped.
+
+## 2026-12-22 27.3.1: every program ran without hao's definitions, because their folder could not be listed. Fixed, NOT STARTED
+- Trial of 1y7dnku3 (16:46-16:51 GMT): the kernel made the Intel part of XProtectPluginService by itself, and the job found 973 programs translated. Still wrong: blank icons, Finder at 72% CPU,
+  a very slow Applications folder; MenuBarAgent and corespotlightd crash. Terminal: no start of it is in the log, so whether opener.h works is still unknown.
+- Icons: iconservicesagent refused every caller. It asks IconServices' _ISProcessIsRoot; the Intel answer is one byte with rubbish above it (0x6000 here), the ARM code reads the whole register
+  and takes itself for root. The definition that cleans the answer exists for 27.3.1. Shown on 27.2.1 with a small ARM program: 0 with the definitions, 0x6000 without.
+- Cause: hao lists /usr/lib/hao/if first and uses no definition (and no call thunks) if the list is empty, without a message. translator.c answered lookups in its folders but had no readdir.
+  So this was true of every program in every 27.3.1 trial. It fits MenuBarAgent's crash too (hao guesses at an argument it has no definition for); not shown for that one or corespotlightd.
+- Now: blade_tr_op_readdir, blade_tf_next. Test: tests/test_translator_list.py runs the kernel's own function outside the kernel (1900 names, five buffer sizes). hao's checker takes all 1894
+  definition files (50,730 records). Saved translations are the same with and without definitions, so build/ready-26C91 stays as it is.
+- The cause of the blank icons is also described by Long0823-1/Linux-Subsystem-for-macOS-ARM-Support (patches/hao-runtime-narrowret-iconservices.patch); nothing was copied from it. Its
+  hao-runtime-probe-mask-query.patch is the next thing to look at if MenuBarAgent still crashes in read_words.
+- Kernel surface-mount-k4020rj7, FLAT 9ef6500f..., in build/trial-26C91 and build/usb-menu (NEW.*), not on the stick yet. The one before: build/trial-26C91-surface-mount-1y7dnku3.
+- Tests: 177 run, 3 failures, 86 errors (the same as before), 10 skipped.
+
+## 2026-12-22 27.3.1: folder list works on the laptop (icons, speed); menu bar crash found. Kernel surface-mount-ckmtgsej, NOT STARTED
+- Trial of k4020rj7 (17:09-17:12 GMT): app icons in Finder and the Dock show, the owner calls it responsive, Terminal is in the Dock. Missing: the menu bar, and the Finder icon in the Dock.
+- Menu bar: MenuBarAgent crashed about every 10 s in SLSCopyLegacyCursorData. 27.3.1's copy looks up six functions that 27.2.1's does not use; hao has no definition for them. The function
+  returns a 40-byte record, whose address goes in another register on Intel than on ARM, so hao gave it the connection number as the address.
+- tools/more_definitions.py adds four definitions (two in SkyLight, two in QuartzCore) in a copy, build/more-26C91/out; build/27.3.1/out is unchanged. trial_translator.sh runs it.
+  The crash was repeated on 27.2.1 with a small ARM program and is gone with the new lines. tests/test_more_definitions.py: every argument arrives in its place (echo library).
+- Open: MenuBarAgent also died in read_words (hao_probe_read8, a read whose failure should be caught), once in this trial; cause unknown. The Finder icon in the Dock; cause unknown.
+  corespotlightd still crashes (doesNotRecognizeSelector); managedcorespotlightd has crash reports on 27.2.1 too.
+- The one before: build/trial-26C91-surface-mount-k4020rj7. Tests: 178 run, 3 failures, 86 errors (the same as before), 10 skipped.
+
+## 2026-12-22 27.3.1: menu bar and Terminal work, a plain ARM program ran on the laptop; apps are not found for links. Kernel surface-mount-o7mmhv2p, NOT STARTED
+- Trial of ckmtgsej (17:27-17:32 GMT), owner's photo: menu bar with Terminal's menus, clock and Wi-Fi; Terminal works; ~/arm-hello (ARM only) printed its line, so the kernel translator
+  works on this laptop for a program that was never prepared. No new MenuBarAgent crash report.
+- Wrong: "There is no application set to open the URL x-apple.systempreferences:..." from the menu bar. LaunchServices answers -10814 to such searches. Its _LSIsCPUTypeSubtypeRunnable
+  asks dyld's macho_for_each_runnable_arch_name, which has no ARM kind on Intel; so ARM apps are an "unsupported format" for links and files, and their links are left out of the stored list.
+- darwin27/opener.h: blade_search_page changes 4 bytes there in memory (one match in the whole cache, 0x924d7ae). tools/app_list.sh puts the stored lists aside once (--undo).
+- Open: the Finder icon in the Dock is blank (elsewhere it shows); corespotlightd crashes; read_words crash of MenuBarAgent not seen this time.
+- The one before: build/trial-26C91-surface-mount-ckmtgsej. Tests: 180 run, 3 failures, 86 errors (the same as before), 10 skipped.
+
+## 2026-12-22 27.3.1: Wi-Fi does not join (cause found), Finder icon still blank. Kernel surface-mount-1f_mbwk0, NOT STARTED
+- Trial of o7mmhv2p (17:43-17:47 GMT), owner: Wi-Fi does not connect; the Finder icon stays blank after `killall Dock`. The app list was made anew (17:44-17:45).
+  Whether links and files open now: not reported; the log has one -10814 from CoreServicesUIAgent (17:46:25).
+- Wi-Fi: the change that makes EAPOLController/CaptiveNetworkSupport unfindable (needed for every join on 27.2.1) goes by 26B131's library hashes, so 27.3.1 never got it
+  (no "blade-absent" line in build/trial-log.txt). In 27.3.1 both helpers are arm64e only and both names are in the libraries. The wait itself was not seen in the log (airportd's lines have no text).
+- opener.h: blade_absent_page finds the names by text, one match each in the whole cache (.02 0x148484d2, .03 0x24521622); messages "blade-opener: EAPOLController absent".
+  The join record (0x290) and scan record (0x8e8) sizes in IO80211 are the same as in 27.2.1, so the driver's conversions should fit.
+- Tests: 181 run, 3 failures, 86 errors (the same as before), 10 skipped. The one before: build/trial-26C91-surface-mount-o7mmhv2p.
+- Finder icon, a lead and not proven: iconservicesagent logged a fault at 17:45:35 GMT in -[ICRFinalizedIcon _IS_imageWithCompositingDescriptor:debugResourceVariant:] (IconServices),
+  the drawing of a layered icon from an app's Assets.car. The report does not say which app's icon it was.
+
+## 2026-12-22 27.3.1: Safari is not shown. Kernel surface-mount-vf0i7q9f, NOT STARTED (replaces surface-mount-1f_mbwk0, never started; has its Wi-Fi change too)
+- Safari is on the disk (Preboot/Cryptexes-26C91/App, Intel and ARM) and the link in Applications is right, but it is not in LaunchServices' list. The Dock's file has it under
+  .../Preboot/Cryptexes-26C91/..., while macOS knows it only under .../Preboot/Cryptexes/App/System/Applications. The path lookup was already renamed; the folder's own name (getattrlist) was not.
+- translator.c blade_translator_name, used by vnode_getattr and build_path_with_parent: the folder is called Cryptexes there too. That this is why Safari is missing is likely, not proven.
+- Needs tools/app_list.sh again (a new list). tests/test_cryptex_name.py.
+
+## 2026-12-22 27.3.1: Wi-Fi WORKS, Safari opens; web pages do not load (cause found and fixed). Kernel surface-mount-1lu0tfi0, NOT STARTED
+- Trial of vf0i7q9f (18:07-18:12 GMT), owner: Wi-Fi works, Safari is there and opens; no page opens.
+- com.apple.WebKit.Networking crashed at every start in AuxiliaryProcess::initializeSandbox. Seen again on 27.2.1 with sandbox-exec: 27.3.1's NetworkProcess.sb is refused (EINVAL), 27.2.1's
+  is accepted. New in 27.3.1: a rule for asr-parser-enter with two linked conditions (filters 111, 110). The 25G342 Sandbox kext has no such operation; sandbox_profile_adapt dropped only a
+  rule's first condition, and none at all in a profile with extra tables.
+- sandbox_profile.h sandbox_dead_filters: unsupported conditions that only a removed operation leads to become a plain deny. Never an allow; refused as before if anything retained leads to them.
+- Checked with 27.3.1's 623 rule files (27.2.1's libsandbox): 588 converted before and after, 3 only now (WebKit network, blastdoor-ids, facetimemessagestored), 0 refused, 32 did not compile in
+  the check. The running kernel's sandbox accepts the converted WebKit rules, and they do refuse a write to the home folder.
+- The one before: build/trial-26C91-surface-mount-vf0i7q9f.
+
+## 2026-12-22 27.3.1: WEB PAGES LOAD (owner: "all working"), trial kernel surface-mount-1lu0tfi0 from the stick
+- Works on the laptop: Wi-Fi, Safari with pages and search, menu bar, Terminal, plain ARM programs. Opening files by double-click was asked about and is covered by the owner's "all working" only.
+- Open: blank Finder icon in the Dock, corespotlightd crashes. Not checked on 27.3.1: sound, microphone, touch, iMessage, FaceTime, sleep, long use.
+- tools/install_main.sh: puts this kernel on the laptop's own start-up partition, which has room for one; 27.2.1 then starts from the stick. It checks the stick's 27.2.1 first, makes a backup,
+  and puts the old kernel back if the copy fails; --undo. tests/test_install_main.py. NOT RUN YET.

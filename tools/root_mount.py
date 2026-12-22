@@ -334,7 +334,24 @@ DARWIN27_UNITS = {
 \t\t}
 \t}
 \t_err = (*dvp->v_op[vnop_lookup_desc.vdesc_offset])(&a);
+'''),
+        # The other version's Cryptexes folder is called Cryptexes here too, when it is asked for its own name.
+        ('\terror = VNOP_GETATTR(vp, vap, ctx);\n\tif (error) {\n\t\tKAUTH_DEBUG("ERROR - returning %d", error);\n\t\tgoto out;\n\t}\n',
+         '''\terror = VNOP_GETATTR(vp, vap, ctx);
+\tif (error) {
+\t\tKAUTH_DEBUG("ERROR - returning %d", error);
+\t\tgoto out;
+\t}
+\tif (VATTR_IS_ACTIVE(vap, va_name) && VATTR_IS_SUPPORTED(vap, va_name) && vap->va_name != NULL && vnode_isdir(vp)) {
+\t\textern const char *blade_translator_name(const char *);
+\t\tconst char *shown = blade_translator_name(vap->va_name);
+\t\tif (shown != vap->va_name) {
+\t\t\tstrlcpy(vap->va_name, shown, strlen(vap->va_name) + 1);     /* always the shorter one */
+\t\t}
+\t}
 ''')],
+    'providers/bsd__vfs__vfs_cache.c.o': [
+        ('\t\t\tstr = vp->v_name;\n\n\t\t\tif (str == NULL','\t\t\textern const char *blade_translator_name(const char *);\n\t\t\tstr = blade_translator_name(vp->v_name);\n\n\t\t\tif (str == NULL')],
     'remaining/bsd__kern__kern_shutdown.c.o': [
         ('int\nreboot_kernel(int howto, char *message)\n','#include "darwin27/power_off.inc"\nint\nreboot_kernel(int howto, char *message)\n'),
         ('\t\tprintf("syncing disks... ");\n','\t\tprintf("syncing disks... ");\n\t\tblade_down_begin(howto);\n'),
@@ -354,6 +371,31 @@ DARWIN27_UNITS = {
     # as it is, so every pixel WindowServer drew landed one byte too far and opaque black showed as blue.
     'core/pe_init.o': [
         ('\t*info = PE_state.video;\n','\t*info = PE_state.video;\n\tinfo->v_baseAddr &= ~3UL;\n')],
+    # A program started with the translator's slice is looked up by the place and fingerprint of Apple's own part (rootprobe/translator.c).
+    'retry/bsd__kern__kern_proc.c.o': [
+        ('static int\ncsops_internal(pid_t pid, int ops,','extern bool blade_translator_own(vnode_t text, off_t *offset, uint8_t *hash, uint8_t *kind);\nstatic int\ncsops_internal(pid_t pid, int ops,'),
+        ('\t\ttoff = pt->p_textoff;\n\t\tproc_rele(pt);\n','\t\ttoff = pt->p_textoff;\n\t\t(void)blade_translator_own(pt->p_textvp, &toff, NULL, NULL);\n\t\tproc_rele(pt);\n'),
+        ("""\t\terror = vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
+\t\tproc_rele(pt);
+
+\t\tif (error == 0) {
+\t\t\terror = copyout(cdhash_info.hash,""","""\t\terror = blade_translator_own(tvp, &toff, cdhash_info.hash, &cdhash_info.type) ? 0 :
+\t\t    vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
+\t\tproc_rele(pt);
+
+\t\tif (error == 0) {
+\t\t\terror = copyout(cdhash_info.hash,"""),
+        ("""\t\terror = vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
+\t\tproc_rele(pt);
+
+\t\tif (error == 0) {
+\t\t\terror = copyout(&cdhash_info,""","""\t\terror = blade_translator_own(tvp, &toff, cdhash_info.hash, &cdhash_info.type) ? 0 :
+\t\t    vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
+\t\tproc_rele(pt);
+
+\t\tif (error == 0) {
+\t\t\terror = copyout(&cdhash_info,"""),
+    ],
     'providers/bsd__dev__i386__systemcalls.c.o': [
         ('__attribute__((noreturn))\nvoid\nunix_syscall64(','#include "darwin27/trace.inc"\n__attribute__((noreturn))\nvoid\nunix_syscall64('),
         ('\terror = (*(callp->sy_call))((void *) p, vt, &(uthread->uu_rval[0]));\n',

@@ -4,7 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PY="$HOME/.local/share/uv/python/cpython-3.12.16-macos-x86_64-none/bin"
 export PATH="$HOME/.local/blade-toolchain/bin:$PY:$PATH" BLADE_OS_PLIST=build/versions/SystemVersion-26C91.plist
-export BLADE_TRANSLATOR=build/27.3.1/out:build/27.3.1/work/embed-26C91
+python3.12 tools/more_definitions.py                       # definitions for functions that are new in 27.3.1
+export BLADE_TRANSLATOR=build/more-26C91/out:build/27.3.1/work/embed-26C91:"/Volumes/macOS 27.3.1"
+export BLADE_TRANSLATOR_CRYPTEXES=/System/Volumes/Preboot/Cryptexes-26C91
+[ -r "/Volumes/macOS 27.3.1/usr/bin/true" ] || { echo "the macOS 27.3.1 volume is not open"; exit 1; }
 [ -s build/new-system/result.json ] || { echo "no new system: run tools/new_system.sh"; exit 1; }
 nice -n 10 python3.12 tools/root_mount.py build/system-26B131-group-5moi1w0g/system.json --laptop --launchd --desktop --surface \
   --internal build/surface-install/result.txt --override-binding build/new-system/result.json > build/trial-translator.log 2>&1 || { tail -25 build/trial-translator.log; exit 1; }

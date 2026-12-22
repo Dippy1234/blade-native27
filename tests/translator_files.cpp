@@ -29,6 +29,13 @@ int main(int, char **v) {
 	const char *want[] = {"usr/lib/dyld", "usr/lib/hao", "usr/lib/hao/libhao.dylib", "usr/lib/hao/if", "usr/libexec/hao"};
 	for (const char *w : want) CHECK(blade_tf_find(b.data(), 0, w, strlen(w)));
 	CHECK(blade_tf_find(b.data(), 1, "sbin/launchd", 12)); CHECK(!blade_tf_find(b.data(), 0, "usr/lib/libz.dylib", 18));
+	auto count = [&](const char *in) { const blade_tf_entry *d = blade_tf_find(b.data(), 0, in, strlen(in)); const char *name; uint32_t n, all = 0;   // a folder's list
+		for (uint32_t i = 0; d && (i = blade_tf_next(b.data(), d, i, &name, &n)) < h->entries; i++) { std::string path = std::string(in) + "/" + std::string(name, n);
+			if (blade_tf_find(b.data(), 0, path.data(), path.size()) != &e[i]) return 0u; all++; }
+		return all; };
+	for (const char *in : {"usr/lib/hao", "usr/lib/hao/if", "usr/lib/hao/aot"}) { uint32_t all = 0; const std::string start = std::string(in) + "/";
+		for (uint32_t i = 0; i < h->entries; i++) { std::string p((const char *)b.data() + h->paths + e[i].path, e[i].path_len); all += e[i].kind != BLADE_TF_STUB && !p.compare(0, start.size(), start) && p.find('/', start.size()) == std::string::npos; }
+		CHECK(count(in) == all); if (strcmp(in, "usr/lib/hao/aot")) CHECK(all); printf("%s: %u\n", in, all); }
 	srand(7); int refused = 0; uint64_t sum = 0; Bytes bad = b;
 	for (int i = 0; i < 400; i++) { size_t at = i % 4 ? rand() % h->paths : rand() % sizeof *h; uint8_t was = bad[at]; bad[at] ^= 1 << rand() % 8;
 		if (blade_tf_valid(bad.data(), bad.size())) sum += touch(bad); else refused++; bad[at] = was; }

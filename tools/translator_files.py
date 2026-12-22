@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The translator's files for rootprobe/translator_files.h: hao's own files and one Intel slice for each ARM-only program.
-python3 tools/translator_files.py OUT EMBED PACK     (hao's output folder, the folder of slices with manifest.json, the pack to write)"""
+python3 tools/translator_files.py OUT EMBED SYSTEM PACK     (hao's output folder, the slices with manifest.json, the macOS volume, the pack to write)"""
 import hashlib,json,os,struct,subprocess,sys,zlib
 from pathlib import Path
+CRYPTEXES='System/Volumes/Preboot/Cryptexes/'
 FILE,FOLDER,STUB=1,2,3;PAGE=4096;SLICE=1<<30
-HEAD=struct.Struct('<8sIIQQQ');ENTRY=struct.Struct('<QQQQIIIIIIII')
+HEAD=struct.Struct('<8sIIQQQ');ENTRY=struct.Struct('<QQQQIIIIIIIIQ20sI')
 
 def fnv(stub,b):
     h=0xcbf29ce484222325^int(stub)
@@ -26,28 +27,54 @@ def slice_facts(b):
         at+=length
     raise ValueError('not signed')
 
+def arm_facts(b):
+    """(where Apple's own ARM part starts, its fingerprint as the kernel gives it, the kind of hash). macOS's programs look a running program up by these."""
+    if b[:4]==b'\xcf\xfa\xed\xfe':parts=[(struct.unpack_from('<I',b,4)[0],0)]
+    else:
+        magic,n=struct.unpack_from('>II',b)
+        if magic!=0xcafebabe or not 0<n<16:raise ValueError('not a program')
+        parts=[struct.unpack_from('>I4xI',b,8+20*i) for i in range(n)]
+    base=next(o for c,o in parts if c==0x0100000c);at=base+32
+    for _ in range(struct.unpack_from('<I',b,base+16)[0]):
+        cmd,length=struct.unpack_from('<II',b,at)
+        if cmd==0x1d:sign=base+struct.unpack_from('<I',b,at+8)[0];break
+        if length<8:raise ValueError('bad load command')
+        at+=length
+    else:raise ValueError('not signed')
+    magic,_,n=struct.unpack_from('>III',b,sign);best=None
+    if magic!=0xfade0cc0:raise ValueError('no signature')
+    for i in range(n):
+        slot,o=struct.unpack_from('>II',b,sign+12+8*i)
+        if slot!=0 and not 0x1000<=slot<0x1005:continue
+        o+=sign;magic,size=struct.unpack_from('>II',b,o);kind=b[o+37]
+        if magic!=0xfade0c02 or kind not in (1,2,3,4):raise ValueError('unknown fingerprint')
+        rank=(1,3,2,4).index(kind)                     # the kernel's order: SHA-1, SHA-256 cut short, SHA-256, SHA-384
+        if best is None or rank>best[0]:best=(rank,hashlib.new({1:'sha1',4:'sha384'}.get(kind,'sha256'),b[o:o+size]).digest()[:20],kind)
+    if best is None:raise ValueError('no fingerprint')
+    return base,best[1],best[2]
+
 def pack(files,stubs):
-    """files: (path, mode, bytes, or None for a folder); stubs: (program's path, size of Apple's file, slice)."""
+    """files: (path, mode, bytes, or None for a folder); stubs: (program's path, size of Apple's file, slice, arm_facts)."""
     rows=[];paths=bytearray();data=bytearray();seen={}
     def put(b):
         key=hashlib.sha256(b).digest()
         if key not in seen:data.extend(bytes(-len(data)%16));seen[key]=len(data);data.extend(b)
         return seen[key]
-    def add(kind,path,mode,b,own=0,facts=(0,0,0,0)):
+    def add(kind,path,mode,b,own=0,facts=(0,0,0,0),arm=(0,bytes(20),0)):
         name=path.encode();cpu,sub,sign,size=facts
-        rows.append((fnv(kind==STUB,name),put(b),len(b),own,len(paths),len(name),kind,mode,sign,size,cpu,sub));paths.extend(name)
+        rows.append((fnv(kind==STUB,name),put(b),len(b),own,len(paths),len(name),kind,mode,sign,size,cpu,sub,*arm));paths.extend(name)
     for path,mode,b in files:add(FOLDER if b is None else FILE,path,mode,b or b'')
-    for path,own,b in stubs:
+    for path,own,b,*arm in stubs:
         facts=slice_facts(b);head=struct.pack('>7I',0xcafebabe,1,facts[0],facts[1],SLICE,len(b),14)
-        add(STUB,path,0o755,head+bytes(PAGE-len(head))+b,own,facts)
+        add(STUB,path,0o755,head+bytes(PAGE-len(head))+b,own,facts,arm)
     rows.sort()
     if len({r[0] for r in rows})!=len(rows):raise ValueError('two paths with one hash')
     base=HEAD.size+len(rows)*ENTRY.size;start=(base+len(paths)+15)//16*16
-    return HEAD.pack(b'BLTRFS01',len(rows),0,base,start,start+len(data))+b''.join(ENTRY.pack(*r) for r in rows)+paths+bytes(start-base-len(paths))+data
+    return HEAD.pack(b'BLTRFS02',len(rows),0,base,start,start+len(data))+b''.join(ENTRY.pack(*r) for r in rows)+paths+bytes(start-base-len(paths))+data
 
-def collect(out,embed,sizes=None):
-    """sizes: {path: size of Apple's file}; without it, the size recorded with the slices' manifest must be there."""
-    files=[];folders=set()
+def collect(out,embed,system):
+    """system: the macOS volume the slices were made for. Its programs are read for their size and fingerprint."""
+    files=[];folders={'usr/lib/hao/aot'}                       # has no files here: translator.c shows the finished translations in it
     for p in sorted(out.rglob('*')):
         rel=p.relative_to(out).as_posix()
         if not p.is_file() or not rel.startswith(('usr/lib/','usr/libexec/')):continue
@@ -59,14 +86,20 @@ def collect(out,embed,sizes=None):
     for x in json.loads((embed/'manifest.json').read_text())['files']:
         b=(embed/x['stub']).read_bytes()
         if hashlib.sha256(b).hexdigest()!=x['stub_sha256']:raise ValueError('damaged slice for '+x['path'])
-        stubs.append((x['path'],(sizes or {}).get(x['path'],0),b))
+        where=system/x['path']
+        if x['path'].startswith(CRYPTEXES):where=Path(os.environ.get('BLADE_TRANSLATOR_CRYPTEXES','/'+CRYPTEXES))/x['path'][len(CRYPTEXES):]
+        try:own=where.read_bytes()
+        except OSError as problem:                             # it still starts, but macOS's checks of it fail as before
+            print(f"translator: no fingerprint for {x['path']} ({problem.strerror})");stubs.append((x['path'],0,b,0,bytes(20),0));continue
+        if hashlib.sha256(own).hexdigest()!=x['source_sha256']:raise ValueError('another version of '+x['path'])
+        stubs.append((x['path'],len(own),b,*arm_facts(own)))
     return files,stubs
 
 def build(folder):
-    """The object with the packed files for the kernel. Empty unless BLADE_TRANSLATOR=OUT:EMBED names hao's two folders."""
+    """The object with the packed files for the kernel. Empty unless BLADE_TRANSLATOR=OUT:EMBED:SYSTEM names hao's two folders and the macOS volume."""
     where=os.environ.get('BLADE_TRANSLATOR');b=packed=b''
     if where:
-        out,embed=map(Path,where.split(':'));b=pack(*collect(out,embed));packed=zlib.compress(b,9)
+        out,embed,system=map(Path,where.split(':'));b=pack(*collect(out,embed,system));packed=zlib.compress(b,9)
         if zlib.decompress(packed)!=b:raise ValueError('packing failed')
     blob=folder/'translator.z';blob.write_bytes(packed)
     names=''.join(f'\t.private_extern _blade_translator_{n}\n\t.globl _blade_translator_{n}\n\t.p2align 4\n_blade_translator_{n}:\n\t{v}\n'
@@ -78,6 +111,6 @@ def build(folder):
     return obj
 
 if __name__=='__main__':
-    files,stubs=collect(Path(sys.argv[1]),Path(sys.argv[2]))
-    b=pack(files,stubs);Path(sys.argv[3]).write_bytes(b)
+    files,stubs=collect(*map(Path,sys.argv[1:4]))
+    b=pack(files,stubs);Path(sys.argv[4]).write_bytes(b)
     print(f'{len(files)} files and folders, {len(stubs)} programs, {len(b)/1e6:.1f} MB, {len(zlib.compress(b,9))/1e6:.1f} MB compressed')

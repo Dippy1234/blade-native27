@@ -4,6 +4,8 @@
  *    are answered from memory. Nothing else is looked at.
  *  - blade_translator_begin/_end: an ARM-only program on the list is started with its Intel slice from memory, but the process still
  *    belongs to Apple's file: its path, its owner and set-uid marks, its place in the sandbox. hao then reads the ARM code from Apple's file.
+ *  - Any other ARM-only program (a new app, a program of a later macOS) gets its Intel slice made here, when it starts, from the program
+ *    itself (translator_make.h). That slice lives as long as a process uses it.
  * Boot argument blade-translator=1 switches it on. Without it, or if anything here fails, macOS goes its own way.
  */
 #include <sys/param.h>
@@ -16,6 +18,7 @@
 #include <sys/ubc_internal.h>
 #include <sys/uio_internal.h>
 #include <sys/imgact.h>
+#include <sys/spawn_internal.h>
 #include <miscfs/specfs/specdev.h>
 #include <vfs/vfs_support.h>
 #include <kern/locks.h>
@@ -23,7 +26,9 @@
 #include <vm/vm_kern_xnu.h>
 #include <pexpert/pexpert.h>
 #include <libkern/zlib.h>
+#include <libkern/crypto/sha2.h>
 #include "translator_files.h"
+#include "translator_make.h"
 #include "darwin27/say.h"
 
 extern const uint8_t blade_translator_pack[];
@@ -31,11 +36,21 @@ extern const uint32_t blade_translator_packed, blade_translator_size;
 extern int kernel_mount(const char *, vnode_t, vnode_t, const char *, void *, size_t, int, uint32_t, vfs_context_t);
 void blade_translator_start(void);
 bool blade_translator_lookup(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, int *error);
+const char *blade_translator_name(const char *name);
 void blade_translator_begin(struct image_params *imgp);
 int blade_translator_end(struct image_params *imgp);
+bool blade_translator_own(vnode_t text, off_t *offset, uint8_t *hash, uint8_t *kind);
 
 #define BLADE_TR_ON "/System/Volumes/FieldServiceRepair"        /* an empty folder on every macOS 27: only the mount's place */
-struct blade_tr_node { const struct blade_tf_entry *e; vnode_t vp, own; uint32_t fsid; uint64_t fileid; };
+struct blade_tr_node {
+	const struct blade_tf_entry *e;
+	const uint8_t *pack;                                    /* what e belongs to */
+	vnode_t vp, own;
+	uint32_t fsid, own_vid;
+	uint64_t fileid;
+	uint64_t made;                                          /* the size of its own pack, if the slice was made here; 0: from the EFI */
+	LIST_ENTRY(blade_tr_node) next;                         /* those made here */
+};
 
 static LCK_GRP_DECLARE(blade_tr_group, "blade-translator");
 static LCK_MTX_DECLARE(blade_tr_lock, &blade_tr_group);
@@ -46,19 +61,20 @@ static vnode_t blade_tr_root, blade_tr_lib, blade_tr_libexec;   /* the last two:
 static bool blade_tr_on;
 static char blade_tr_cryptexes[24];                             /* another name for Preboot's Cryptexes; empty: none */
 static int (**blade_tr_ops)(void *);
-static uint32_t blade_tr_started;
+static uint32_t blade_tr_started, blade_tr_made, blade_tr_refused;
+static LIST_HEAD(, blade_tr_node) blade_tr_list = LIST_HEAD_INITIALIZER(blade_tr_list);     /* blade_tr_lock */
 /* to the log, and to the screen for a start that never gets as far as the log's volume */
 #define blade_tr_tell(...) do { blade_say(__VA_ARGS__); printf(__VA_ARGS__); } while (0)
 
 static const char *
-blade_tr_path(const struct blade_tf_entry *e)
+blade_tr_path(const uint8_t *pack, const struct blade_tf_entry *e)
 {
-	return (const char *)blade_tr_pack + ((const struct blade_tf_head *)blade_tr_pack)->paths + e->path;
+	return (const char *)pack + ((const struct blade_tf_head *)pack)->paths + e->path;
 }
 static const uint8_t *
-blade_tr_data(const struct blade_tf_entry *e)
+blade_tr_data(const uint8_t *pack, const struct blade_tf_entry *e)
 {
-	return blade_tr_pack + ((const struct blade_tf_head *)blade_tr_pack)->data + e->at;
+	return pack + ((const struct blade_tf_head *)pack)->data + e->at;
 }
 
 /* The entry's vnode with an iocount. The first time it is made, and then kept for good. parent: the folder it is in, on any volume. */
@@ -68,7 +84,7 @@ blade_tr_vnode(const struct blade_tf_entry *e, vnode_t parent, vnode_t own, vnod
 	struct blade_tr_node *n = &blade_tr_nodes[e - blade_tf_entries(blade_tr_pack)];
 	struct vnode_fsparam p = {0};
 	struct componentname cn = {0};
-	const char *path = blade_tr_path(e);
+	const char *path = blade_tr_path(blade_tr_pack, e);
 	uint32_t at = e->path_len;
 	int error = 0;
 
@@ -97,6 +113,7 @@ blade_tr_vnode(const struct blade_tf_entry *e, vnode_t parent, vnode_t own, vnod
 	cn.cn_nameptr = __DECONST(char *, path + at);
 	cn.cn_namelen = (int)(e->path_len - at);
 	n->e = e;
+	n->pack = blade_tr_pack;
 	p.vnfs_mp = blade_tr_mount;
 	p.vnfs_vtype = e->kind == BLADE_TF_FOLDER ? VDIR : VREG;
 	p.vnfs_str = "blade-translator";
@@ -127,6 +144,27 @@ blade_tr_node_of(vnode_t vp)
 	return (struct blade_tr_node *)vnode_fsnode(vp);
 }
 
+/*
+ * Translations made before a program starts (tools/translate_ahead.sh). hao looks for them in its own folder /usr/lib/hao/aot first; they
+ * are kept in /Library/Apple, on the data volume, because programs in a sandbox may read there and not in /private/var/db/hao. hao checks
+ * each one: its owner, its rights, and the program it was made from.
+ */
+static vnode_t
+blade_tr_ready(const char *name, size_t n)
+{
+	static const char in[] = "/Library/Apple/usr/lib/hao/aot/";
+	vnode_t vp = NULLVP;
+	char path[sizeof(in) + 48];
+
+	if (n < 5 || n > 47 || name[0] == '.' || memchr(name, '/', n) != NULL || memcmp(name + n - 4, ".aot", 4) != 0) {
+		return NULLVP;
+	}
+	memcpy(path, in, sizeof(in) - 1);
+	memcpy(path + sizeof(in) - 1, name, n);
+	path[sizeof(in) - 1 + n] = 0;
+	return vnode_lookup(path, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_kernel()) == 0 ? vp : NULLVP;
+}
+
 static int
 blade_tr_op_lookup(struct vnop_lookup_args *ap)
 {
@@ -147,12 +185,17 @@ blade_tr_op_lookup(struct vnop_lookup_args *ap)
 	want = have + 1 + (size_t)cnp->cn_namelen;
 	path = zalloc(ZV_NAMEI);
 	if (want < MAXPATHLEN) {
-		memcpy(path, blade_tr_path(n->e), have);
+		memcpy(path, blade_tr_path(n->pack, n->e), have);
 		path[have] = '/';
 		memcpy(path + have + 1, cnp->cn_nameptr, (size_t)cnp->cn_namelen);
 		e = blade_tf_find(blade_tr_pack, 0, path, want);
 	}
 	zfree(ZV_NAMEI, path);
+	if (e == NULL && cnp->cn_nameiop == LOOKUP && have == sizeof("usr/lib/hao/aot") - 1 &&
+	    memcmp(blade_tr_path(n->pack, n->e), "usr/lib/hao/aot", have) == 0) {
+		*ap->a_vpp = blade_tr_ready(cnp->cn_nameptr, (size_t)cnp->cn_namelen);
+		return *ap->a_vpp != NULLVP ? 0 : ENOENT;
+	}
 	if (e == NULL) {
 		return cnp->cn_nameiop == LOOKUP || cnp->cn_nameiop == DELETE || !(cnp->cn_flags & ISLASTCN) ? ENOENT : EROFS;
 	}
@@ -195,6 +238,73 @@ blade_tr_op_getattr(struct vnop_getattr_args *ap)
 	return 0;
 }
 
+/*
+ * What a folder holds. hao lists /usr/lib/hao/if before it uses any definition: with no list it uses none, and says nothing.
+ * The place in the list: 0 and 1 are "." and "..", then the entry's number in the pack + 2. The caller turns these into the 64-bit form.
+ */
+static int
+blade_tr_op_readdir(struct vnop_readdir_args *ap)
+{
+	struct blade_tr_node *n = blade_tr_node_of(ap->a_vp);
+	const struct blade_tf_entry *folder = n ? n->e : NULL;
+	const off_t start = uio_offset(ap->a_uio);
+	const uint32_t entries = folder ? ((const struct blade_tf_head *)n->pack)->entries : 0;
+	uint32_t at;
+	int error = 0, count = 0, end = 0;
+
+	if (!vnode_isdir(ap->a_vp)) {
+		return ENOTDIR;
+	}
+	if ((ap->a_flags & (VNODE_READDIR_EXTENDED | VNODE_READDIR_REQSEEKOFF)) || start < 0) {
+		return EINVAL;
+	}
+	at = start > (off_t)entries + 2 ? entries + 2 : (uint32_t)start;
+	for (;;) {
+		struct dirent d;
+		const char *name = "..";
+		uint32_t len = at + 1;                  /* of "." and ".." */
+
+		bzero(&d, sizeof(d));
+		d.d_type = DT_DIR;
+		d.d_ino = 2;
+		if (at >= 2) {
+			at = (folder ? blade_tf_next(n->pack, folder, at - 2, &name, &len) : 0) + 2;
+			if (at - 2 >= entries) {
+				end = 1;
+				break;
+			}
+			d.d_type = blade_tf_entries(n->pack)[at - 2].kind == BLADE_TF_FOLDER ? DT_DIR : DT_REG;
+			d.d_ino = at - 2 + 16;          /* as getattr says */
+		} else if (at == 0 && folder) {
+			d.d_ino = (ino_t)(n - blade_tr_nodes) + 16;
+		}
+		if (len > NAME_MAX) {
+			at++;
+			continue;
+		}
+		d.d_namlen = (uint8_t)len;
+		d.d_reclen = (uint16_t)((offsetof(struct dirent, d_name) + len + 1 + 3) & ~3ul);
+		memcpy(d.d_name, name, len);
+		if (uio_resid(ap->a_uio) < d.d_reclen) {
+			error = count ? 0 : EINVAL;
+			break;
+		}
+		if ((error = uiomove((caddr_t)&d, d.d_reclen, ap->a_uio)) != 0) {
+			break;
+		}
+		count++;
+		at++;
+	}
+	uio_setoffset(ap->a_uio, at);
+	if (ap->a_eofflag) {
+		*ap->a_eofflag = end;
+	}
+	if (ap->a_numdirent) {
+		*ap->a_numdirent = count;
+	}
+	return error;
+}
+
 static const uint8_t blade_tr_zeros[PAGE_SIZE];
 
 static int
@@ -210,7 +320,7 @@ blade_tr_op_read(struct vnop_read_args *ap)
 	}
 	while (uio_resid(ap->a_uio) > 0) {
 		const uint8_t *from;
-		uint64_t some = blade_tf_run(blade_tr_pack, n->e, (uint64_t)uio_offset(ap->a_uio), &from);
+		uint64_t some = blade_tf_run(n->pack, n->e, (uint64_t)uio_offset(ap->a_uio), &from);
 		if (some == 0) {
 			break;
 		}
@@ -242,7 +352,7 @@ blade_tr_op_pagein(struct vnop_pagein_args *ap)
 	} else {
 		for (size_t done = 0; done < ap->a_size;) {
 			const uint8_t *from;
-			uint64_t some = blade_tf_run(blade_tr_pack, n->e, (uint64_t)ap->a_f_offset + done, &from);
+			uint64_t some = blade_tf_run(n->pack, n->e, (uint64_t)ap->a_f_offset + done, &from);
 			some = some ? MIN(some, ap->a_size - done) : ap->a_size - done;
 			if (from != NULL) {
 				memcpy((void *)(to + ap->a_pl_offset + done), from, some);
@@ -290,6 +400,16 @@ blade_tr_op_reclaim(struct vnop_reclaim_args *ap)
 {
 	struct blade_tr_node *n = blade_tr_node_of(ap->a_vp);
 
+	if (n != NULL && n->made) {     /* the last process that used it is gone */
+		lck_mtx_lock(&blade_tr_lock);
+		LIST_REMOVE(n, next);
+		lck_mtx_unlock(&blade_tr_lock);
+		vnode_clearfsnode(ap->a_vp);
+		uint8_t *pack = __DECONST(uint8_t *, n->pack);
+		kfree_data(pack, n->made);
+		kmem_free(kernel_map, (vm_offset_t)n, PAGE_SIZE);
+		return 0;
+	}
 	if (n != NULL) {                /* only when the mount is forced off at shut-down */
 		lck_mtx_lock(&blade_tr_lock);
 		blade_tr_on = false;
@@ -303,7 +423,7 @@ blade_tr_op_reclaim(struct vnop_reclaim_args *ap)
 #define OP(name, function) {.opve_op = &vnop_##name##_desc, .opve_impl = (int (*)(void *))(void (*)(void))function}
 static const struct vnodeopv_entry_desc blade_tr_op_list[] = {
 	OP(default, vn_default_error), OP(lookup, blade_tr_op_lookup), OP(open, blade_tr_op_open), OP(close, blade_tr_op_fine),
-	OP(getattr, blade_tr_op_getattr), OP(read, blade_tr_op_read), OP(mmap, blade_tr_op_fine), OP(mnomap, blade_tr_op_fine),
+	OP(getattr, blade_tr_op_getattr), OP(readdir, blade_tr_op_readdir), OP(read, blade_tr_op_read), OP(mmap, blade_tr_op_fine), OP(mnomap, blade_tr_op_fine),
 	OP(fsync, blade_tr_op_fine), OP(inactive, blade_tr_op_fine), OP(reclaim, blade_tr_op_reclaim), OP(pathconf, blade_tr_op_pathconf),
 	OP(pagein, blade_tr_op_pagein), {.opve_op = NULL, .opve_impl = NULL}};
 #undef OP
@@ -549,6 +669,20 @@ blade_tr_cryptex_lookup(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, in
 	return true;
 }
 
+/*
+ * The same folder when it was not found by its path but by its number, or is asked for its own name: the disk says Cryptexes-26C91. Programs
+ * make paths of that, and Safari, which lives in there, is known to macOS only as /System/Volumes/Preboot/Cryptexes/App/...
+ * From build_path_with_parent and vnode_getattr. Takes no lock.
+ */
+const char *
+blade_translator_name(const char *name)
+{
+	if (name != NULL && name[0] == 'C' && os_atomic_load(&blade_tr_on, acquire) && blade_tr_cryptexes[0] != 0 && strcmp(name, blade_tr_cryptexes) == 0) {
+		return "Cryptexes";
+	}
+	return name;
+}
+
 /* From VNOP_LOOKUP, before the file system is asked. true: answered here. */
 bool
 blade_translator_lookup(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, int *error)
@@ -577,36 +711,168 @@ blade_translator_lookup(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, in
 	return true;
 }
 
+static int
+blade_tr_make_read(void *ctx, uint64_t at, void *to, uint32_t size)
+{
+	int resid = 0;
+	const int error = vn_rdwr(UIO_READ, (vnode_t)ctx, to, (int)size, (off_t)at, UIO_SYSSPACE, IO_UNIT | IO_NODELOCKED,
+	    vfs_context_ucred(vfs_context_kernel()), &resid, current_proc());
+
+	return error ? error : resid ? EIO : 0;
+}
+static void
+blade_tr_make_sha256(const void *data, uint64_t size, uint8_t out[32])
+{
+	SHA256_CTX c;
+
+	SHA256_Init(&c);
+	SHA256_Update(&c, data, size);
+	SHA256_Final(out, &c);
+}
+static int
+blade_tr_make_sha384(const void *data, uint64_t size, uint8_t out[48])
+{
+	SHA384_CTX c;
+
+	SHA384_Init(&c);
+	SHA384_Update(&c, data, size);
+	SHA384_Final(out, &c);
+	return 0;
+}
+static void *
+blade_tr_make_alloc(uint64_t size)
+{
+	return kalloc_data((vm_size_t)size, Z_WAITOK);
+}
+static void
+blade_tr_make_free(void *p, uint64_t size)
+{
+	kfree_data(p, (vm_size_t)size);
+}
+
 /*
- * exec_activate_image has the program (iocount in ip_vp, permissions checked) and its first page. If it is ARM-only and on the list, ip_vp
- * becomes the slice's file and the page is read again from there. The iocount moves with it.
+ * The slice of a program that is not on the list, made now; its vnode with an iocount. page: the program's first page. It is marked like a
+ * deleted file that is still open: when the last process that uses it ends, it is reclaimed. So it holds neither memory nor the program's
+ * volume. Two processes that start at the same moment may have one each; they are equal.
+ */
+static int
+blade_tr_make(vnode_t own, vnode_t dir, const uint8_t *page, uint64_t size, const char *path, uint32_t path_len, vnode_t *vpp)
+{
+	struct btm_io io = {.ctx = own, .read = blade_tr_make_read, .sha256 = blade_tr_make_sha256, .sha384 = blade_tr_make_sha384,
+		            .alloc = blade_tr_make_alloc, .free = blade_tr_make_free};
+	struct vnode_fsparam p = {0};
+	struct componentname cn = {0};
+	struct vnode_attr va;
+	struct blade_tr_node *n;
+	uint8_t *pack = NULL;
+	uint64_t pack_size = 0;
+	uint32_t at = path_len;
+	vm_offset_t room = 0;
+	int error;
+
+	if ((error = btm_make_pack(&io, page, size, path, path_len, &pack, &pack_size)) != 0) {
+		return 1000 + error;                            /* BTM_E_* */
+	}
+	VATTR_INIT(&va);
+	VATTR_WANTED(&va, va_fsid);
+	VATTR_WANTED(&va, va_fileid);
+	if ((error = vnode_getattr(own, &va, vfs_context_kernel())) != 0) {
+		kfree_data(pack, pack_size);
+		return error;
+	}
+	if (kmem_alloc(kernel_map, &room, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO, VM_KERN_MEMORY_FILE) != KERN_SUCCESS) {
+		kfree_data(pack, pack_size);
+		return ENOMEM;
+	}
+	n = (struct blade_tr_node *)room;
+	n->pack = pack;
+	n->made = pack_size;
+	n->e = blade_tf_entries(pack);
+	n->own = own;
+	n->own_vid = vnode_vid(own);
+	n->fsid = va.va_fsid;
+	n->fileid = va.va_fileid;
+	while (at && path[at - 1] != '/') {
+		at--;
+	}
+	cn.cn_nameptr = __DECONST(char *, path + at);
+	cn.cn_namelen = (int)(path_len - at);
+	p.vnfs_mp = blade_tr_mount;
+	p.vnfs_vtype = VREG;
+	p.vnfs_str = "blade-translator";
+	p.vnfs_dvp = dir;
+	p.vnfs_fsnode = n;
+	p.vnfs_vops = blade_tr_ops;
+	p.vnfs_filesize = (off_t)blade_tf_size(n->e);
+	p.vnfs_cnp = &cn;
+	p.vnfs_flags = VNFS_NOCACHE | VNFS_CANTCACHE;
+	lck_mtx_lock(&blade_tr_lock);
+	LIST_INSERT_HEAD(&blade_tr_list, n, next);
+	lck_mtx_unlock(&blade_tr_lock);
+	*vpp = NULLVP;
+	if ((error = vnode_create(VNCREATE_FLAVOR, VCREATESIZE, &p, vpp)) != 0) {
+		lck_mtx_lock(&blade_tr_lock);
+		LIST_REMOVE(n, next);
+		lck_mtx_unlock(&blade_tr_lock);
+		kfree_data(pack, pack_size);
+		kmem_free(kernel_map, (vm_offset_t)n, PAGE_SIZE);
+		return error;
+	}
+	n->vp = *vpp;
+	vnode_settag(*vpp, VT_OTHER);
+	(void)vnode_recycle(*vpp);
+	return 0;
+}
+
+/*
+ * exec_activate_image has the program (iocount in ip_vp, permissions checked) and its first page. If it is ARM-only, ip_vp becomes the
+ * slice's file, from the list or made now, and the page is read again from there. The iocount moves with it.
  */
 void
 blade_translator_begin(struct image_params *imgp)
 {
 	const struct blade_tf_entry *e = NULL;
+	struct blade_tr_node *n;
 	vnode_t own = imgp->ip_vp, dir, vp = NULLVP;
 	char *path;
 	int size = MAXPATHLEN;
 
-	if (!os_atomic_load(&blade_tr_on, acquire) || vnode_mount(own) == blade_tr_mount || !blade_tf_arm_only((const uint8_t *)imgp->ip_vdata, PAGE_SIZE)) {
+	if (!os_atomic_load(&blade_tr_on, acquire) || vnode_mount(own) == blade_tr_mount) {
+		return;
+	}
+	if (imgp->ip_px_sa != NULL) {                           /* "start the ARM part": translated, or the Intel part of a program with both */
+		struct _posix_spawnattr *psa = (struct _posix_spawnattr *)imgp->ip_px_sa;
+		if (psa->psa_binprefs[0] == CPU_TYPE_ARM64) {
+			psa->psa_binprefs[0] = CPU_TYPE_ANY;
+		}
+	}
+	if (!blade_tf_arm_only((const uint8_t *)imgp->ip_vdata, PAGE_SIZE)) {
 		return;
 	}
 	path = zalloc(ZV_NAMEI);
-	if (vn_getpath(own, path, &size) == 0 && size > 2) {
+	if (vn_getpath(own, path, &size) != 0) {
+		size = 0;
+	} else if (size > 2) {
 		e = blade_tf_find(blade_tr_pack, 1, path + 1, (uint64_t)size - 2);
 	}
 	if (e != NULL && e->own_size != 0 && e->own_size != imgp->ip_vattr->va_data_size) {
 		e = NULL;                                       /* another version of the program */
 	}
-	if (e != NULL && imgp->ip_vattr->va_data_size >= BLADE_TF_SLICE) {
-		e = NULL;                                       /* the two signatures would overlap */
-	}
-	if (e != NULL && (dir = vnode_getparent(own)) != NULLVP) {
-		const int error = blade_tr_vnode(e, dir, own, &vp);
+	/* past 1 GiB the two signatures would overlap */
+	if (size > 2 && path[0] == '/' && imgp->ip_vattr->va_data_size < BLADE_TF_SLICE && (dir = vnode_getparent(own)) != NULLVP) {
+		int error = e != NULL ? blade_tr_vnode(e, dir, own, &vp) : ESTALE;
+		if (error == ESTALE) {                          /* not on the list, or the file was replaced by an equal one */
+			vp = NULLVP;
+			error = blade_tr_make(own, dir, (const uint8_t *)imgp->ip_vdata, imgp->ip_vattr->va_data_size, path + 1, (uint32_t)size - 2, &vp);
+			if (!error && os_atomic_inc(&blade_tr_made, relaxed) <= 20) {
+				blade_tr_tell("blade-translator: made the Intel part of %s\n", path);
+			}
+		}
 		vnode_put(dir);
 		if (error) {
-			blade_tr_tell("blade-translator: %s cannot start (%d)\n", path, error);
+			if (os_atomic_inc(&blade_tr_refused, relaxed) <= 50) {
+				blade_tr_tell("blade-translator: %s cannot start (%d)\n", path, error);
+			}
 			vp = NULLVP;
 		}
 	}
@@ -614,12 +880,14 @@ blade_translator_begin(struct image_params *imgp)
 	if (vp == NULLVP) {
 		return;
 	}
-	memcpy(imgp->ip_vdata, blade_tr_data(e), PAGE_SIZE);
+	n = blade_tr_node_of(vp);
+	e = n->e;
+	memcpy(imgp->ip_vdata, blade_tr_data(n->pack, e), PAGE_SIZE);
 	imgp->ip_vp = vp;
 	imgp->ip_vattr->va_data_size = blade_tf_size(e);        /* exec_fat_imgact and load_machfile check the slice's place against it */
 	vnode_put(own);
 	if (os_atomic_inc(&blade_tr_started, relaxed) <= 3) {
-		blade_tr_tell("blade-translator: %s starts with its Intel part\n", blade_tr_path(e));
+		blade_tr_tell("blade-translator: %s starts with its Intel part\n", blade_tr_path(n->pack, e));
 	}
 }
 
@@ -628,7 +896,7 @@ int
 blade_translator_end(struct image_params *imgp)
 {
 	vnode_t vp = imgp->ip_vp, own;
-	struct cs_blob *blob;
+	struct cs_blob *blob, *had, *mine;
 	int error;
 
 	if (blade_tr_mount == NULL || vnode_mount(vp) != blade_tr_mount) {
@@ -640,17 +908,23 @@ blade_translator_end(struct image_params *imgp)
 	if (e->kind != BLADE_TF_STUB) {                         /* /usr/libexec/hao itself */
 		return 0;
 	}
-	if ((error = vnode_getwithref(own)) != 0) {
+	if ((error = n->made ? vnode_getwithvid(own, n->own_vid) : vnode_getwithref(own)) != 0) {
 		return error;
 	}
-	if (ubc_cs_blob_get(own, (cpu_type_t)e->cpu, (cpu_subtype_t)(e->subcpu & ~CPU_SUBTYPE_MASK), BLADE_TF_SLICE) == NULL) {
+	had = ubc_cs_blob_get(own, (cpu_type_t)e->cpu, (cpu_subtype_t)(e->subcpu & ~CPU_SUBTYPE_MASK), BLADE_TF_SLICE);
+	mine = ubc_cs_blob_get(vp, (cpu_type_t)e->cpu, (cpu_subtype_t)(e->subcpu & ~CPU_SUBTYPE_MASK), BLADE_TF_SLICE);
+	if (n->made && had != NULL && (mine == NULL || memcmp(csblob_get_cdhash(had), csblob_get_cdhash(mine), CS_CDHASH_LEN) != 0)) {
+		vnode_put(own);                                 /* the file was overwritten while it ran: never with the old one's rights */
+		return EBADEXEC;
+	}
+	if (had == NULL) {
 		vm_size_t size = e->sign_size;
 		vm_address_t copy = 0;
 		if (ubc_cs_blob_allocate(&copy, &size) != KERN_SUCCESS) {
 			vnode_put(own);
 			return ENOMEM;
 		}
-		memcpy((void *)copy, blade_tr_data(e) + BLADE_TF_PAGE + e->sign_at, e->sign_size);
+		memcpy((void *)copy, blade_tr_data(n->pack, e) + BLADE_TF_PAGE + e->sign_at, e->sign_size);
 		error = ubc_cs_blob_add(own, PLATFORM_MACOS, (cpu_type_t)e->cpu, (cpu_subtype_t)e->subcpu, BLADE_TF_SLICE, &copy, e->sign_size, imgp, 0, &blob,
 		    CS_BLOB_ADD_ALLOW_MAIN_BINARY);
 		if (error) {
@@ -665,4 +939,53 @@ blade_translator_end(struct image_params *imgp)
 	imgp->ip_vp = own;
 	vnode_put(vp);
 	return 0;
+}
+
+/*
+ * csops: where a running program starts in its file, and its fingerprint. macOS's Security framework opens the file at that place. The slice
+ * is not in Apple's file, so everything that checks a program (authd, tccd, secinitd) refused these. They get the place and the fingerprint
+ * of Apple's own part, which is what the program is made from. The kernel itself keeps using the slice's signature.
+ */
+bool
+blade_translator_own(vnode_t text, off_t *offset, uint8_t *hash, uint8_t *kind)
+{
+	const struct blade_tf_entry *e = NULL;
+	struct blade_tr_node *n;
+	struct blade_tf_entry made;
+	char *path;
+	int size = MAXPATHLEN;
+
+	if (*offset != BLADE_TF_SLICE || text == NULLVP || !os_atomic_load(&blade_tr_on, acquire)) {
+		return false;
+	}
+	lck_mtx_lock(&blade_tr_lock);
+	LIST_FOREACH(n, &blade_tr_list, next) {
+		if (n->own == text && n->own_vid == vnode_vid(text)) {
+			made = *n->e;
+			e = &made;
+			break;
+		}
+	}
+	lck_mtx_unlock(&blade_tr_lock);
+	if (e != NULL) {
+		goto found;
+	}
+	path = zalloc(ZV_NAMEI);
+	if (vnode_getwithref(text) == 0) {
+		if (vn_getpath(text, path, &size) == 0 && size > 2) {
+			e = blade_tf_find(blade_tr_pack, 1, path + 1, (uint64_t)size - 2);
+		}
+		vnode_put(text);
+	}
+	zfree(ZV_NAMEI, path);
+	if (e == NULL || e->own_size == 0) {
+		return false;
+	}
+found:
+	*offset = (off_t)e->arm_at;
+	if (hash != NULL) {
+		memcpy(hash, e->arm_hash, sizeof(e->arm_hash));
+		*kind = (uint8_t)e->arm_hash_kind;
+	}
+	return true;
 }
