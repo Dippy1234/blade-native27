@@ -1619,3 +1619,17 @@ stick); the internal loader reads it (BLADE_WRITABLE_ROOT). Not run yet (stick i
   kernel build. Same place in the program as the earlier stops from full graphics memory; that this one has the same cause is likely, not proven.
 - WindowServer still uses 310-445 % processor time two minutes after start. Open, next.
 - Tests: 162 run, 3 failures and 86 errors (as before), 10 skipped.
+
+## 2026-12-22 05:50 WindowServer's processor use: the cause is narrowed down
+- Idle (12 minutes after start, nothing touched, the screen may have been off): 0.4 % of one core. It is the drawing that costs.
+- `sample` while a window is dragged (build/ws-sample.txt, 43 samples): 33 of the main thread's 43 are in CoreDisplay's RunFullDisplayPipe > CombineLUTs, on all cores, fighting for
+  the lock in Display::CurrentHeadroom. The same picture as on the Blade on 20 December, whose fix (plane mask, flag 4) is in this build too.
+- Likely cause here, not proven: the scaled desktop. The owner uses 1680x1120 (3360x2240 pixels) on the 2400x1600 panel, and CoreDisplay shrinks each picture in that pass.
+- Next: tools/drag_test.sh at 1680x1120 and at 1200x800 (exactly the panel, no shrinking).
+
+## 2026-12-22 05:48 CONFIRMED: the scaled desktop is what loads the processor
+- tools/drag_test.sh, a window dragged for 10 s: 1680x1120 (3360x2240 pixels) 337 % of one core, 1200x800 (2400x1600, exactly the panel) 47 %. Owner: 1200x800 is smoother.
+  The first line in build/drag-test.txt (362 %) was without dragging, only a Terminal window changing.
+- For now: use 1200x800. It also needs about half the memory per picture (3.84 against 7.53 million pixels), so WindowServer's stops may get rarer; not shown yet.
+- To fix: at larger sizes CoreDisplay shrinks each picture in RunFullDisplayPipe and makes its colour tables anew each time. Ideas, not tried: let CoreDisplay hand over
+  the large picture (as a display that can scale) and shrink it in our own plugin (bladeFit), or keep the tables between pictures.

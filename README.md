@@ -22,7 +22,8 @@ login and desktop, keyboard and trackpad (BigSurface), Wi-Fi, **graphics acceler
 Iris Xe with Mesa: Metal), the touch screen as a real touch screen (our BladeTouch driver, one finger and more), **speakers and the built-in
 microphone** (Realtek ALC274 through VoodooHDA), a USB menu with a safe copy of the kernel, shut down and restart.
 System Information shows Metal 4, but it is not complete: no ray tracing and no machine learning encoder.
-Known faults: WindowServer uses a lot of processor time and sometimes stops when it runs out of graphics resources (back to the login screen).
+Known faults: at display sizes larger than the panel WindowServer uses a lot of processor time (dragging a window: 337 % of a core at 1680x1120,
+47 % at 1200x800, so use 1200x800 for now). It also stops now and then, probably out of graphics memory (back to the login screen).
 macOS 27.3.1 reaches its first setup screens in a trial, but its menu bar process crashes there. Not tested: headphones and the headset microphone.
 Not yet: screen brightness, Bluetooth, full speed (the desktop still feels slow), USB sticks inside
 macOS 27 (FAT does not mount yet; Recovery reads them), Recovery on the internal drive, Software Update.
