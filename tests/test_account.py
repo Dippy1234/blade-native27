@@ -117,7 +117,14 @@ class Graphics(unittest.TestCase):
         self.assertGreater(len(fixed),30)
         for at in fixed:self.assertTrue(at<0x40000 or at in (0x101008,),hex(at))
         for at in written:
-            self.assertTrue(re.fullmatch(r'0x[0-9a-f]+|GPU_BASE \+ 0x[0-9a-f]{2,3}|s\.at|0x4000 \+ i \* 4|0xb020 \+ i \* 4',at),at)
+            self.assertTrue(re.fullmatch(r'0x[0-9a-f]+|(GPU_BASE|base) \+ 0x[0-9a-f]{2,3}|s\.at|0x4000 \+ i \* 4|0xb020 \+ i \* 4|at|GPU_VIDEO_BASE \+ 0x80|GPU_VIDEO_BASE \+ 0x4d0 \+ i \* 4',at),at)
+        # The video engine has its own block, 0x1c0000 to 0x1c3fff: `base` and `at` can be nothing else than that or the render engine.
+        number=lambda n:int(re.search(n+r' = (0x[0-9a-f]+)',source)[1],16)
+        self.assertEqual((number('GPU_BASE'),number('GPU_VIDEO_BASE'),number('GPU_VIDEO_WAKE')),(0x2000,0x1c0000,0xa540))
+        bases=re.findall(r'uint32_t base = ([^;]+);',source);self.assertEqual(set(bases),{'video ? GPU_VIDEO_BASE : GPU_BASE'});self.assertEqual(len(bases),2)
+        self.assertEqual(written.count('at'),1);self.assertIn('const uint32_t at = GPU_VIDEO_BASE + s.at;\n\t\tg.write(at, ',source)
+        table=source[source.index('gpu_video_settings[] = {'):source.index('// One list on the video engine')]
+        video=[int(x,16) for x in re.findall(r'\{(0x[0-9a-f]+), ',table)];self.assertEqual(len(video),5);self.assertTrue(all(x<0x4000 for x in video))
 
     def test_flip_writes_only_the_picture_address(self):
         source=Path('rootprobe/flip.inc').read_text()

@@ -1745,3 +1745,288 @@ stick); the internal loader reads it (BLADE_WRITABLE_ROOT). Not run yet (stick i
 - Open: blank Finder icon in the Dock, corespotlightd crashes. Not checked on 27.3.1: sound, microphone, touch, iMessage, FaceTime, sleep, long use.
 - tools/install_main.sh: puts this kernel on the laptop's own start-up partition, which has room for one; 27.2.1 then starts from the stick. It checks the stick's 27.2.1 first, makes a backup,
   and puts the old kernel back if the copy fails; --undo. tests/test_install_main.py. NOT RUN YET.
+
+## 2026-12-22 One command to make 27.3.1 the laptop's system (owner: "install 27.3.1 on top of this main drive"). NOT RUN YET
+- tools/upgrade_main.sh: checks the stick, copies the owner's files, apps and developer tools from 27.2.1's Data volume to 27.3.1's (about 115 GB), compares every file, then tools/install_main.sh.
+  27.2.1 is only read. Not moved: macOS settings, keychain, Photos library. Tests on pretend volumes: tests/test_upgrade_main.py.
+- After the owner confirms 27.3.1 with their files: remove the 27.2.1 volumes (ask first; the stick's 27.2.1 entries stop working then).
+
+## 2026-12-22 18:53 GMT 27.3.1 IS THE LAPTOP'S SYSTEM: starts from the main drive without the stick, with the owner's files (kernel surface-mount-1lu0tfi0)
+- Owner ran tools/upgrade_main.sh; checked from inside 27.3.1 (26C91): files, Claude Code, saved toolchain, Wi-Fi, Metal shown, VoodooHDA's speakers and microphone listed, BladeTouch loaded.
+- Since the start: corespotlightd crashed 7 times in 3 minutes, managedcorespotlightd and locationd once, /usr/bin/curl once. Default sound output is the headphone jack, not the speakers.
+- /usr/bin/git, python3 and clang fail (xcrun: libxcrun has no Intel part); ~/.local/blade-toolchain works. Tools that ask for 26B131 (usb_menu, install_main, app_list) do not run here yet.
+
+## 2026-12-22 11:15 (Pacific) touch on 27.3.1: causes found, kernel being built, NOT yet run
+- **Owner:** on 27.3.1 from the main drive sound and microphone work, touch does not.
+- **Cause 1:** SurfaceTHC stopped with "Unexpected panel configuration". The panel's SPI word is 0x0de323e8, the driver wants 0x0de3a3e8. Only bit 15
+  differs; Linux's ithc driver has no meaning for it. `tools/surface_kexts.py` now compares the low byte (read modes, clock).
+- **Cause 2:** 27.3.1 names the screen FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF; the stored ID leads to no screen (asked ColorSync and SkyLight).
+  `tools/touch_kext.py` uses that name for 26C91. Why macOS gives it is not known.
+- **mount:** `/sbin/mount` would not start: it kept the system volume's number from early in the start (1000009, now 100000a).
+  `rootprobe/translator.c` reads it again at each start of a program.
+- **Laptop crash:** last log line 11:02:24, new start 11:04:33. No panic text was saved and the log shows no cause. Shortly before, a test had started five
+  Apple programs paused, read their memory map and killed them; it had finished. Not proven, not to be repeated.
+- **RAM (16 GB):** 5.7 GB is file cache (given back when needed), 4.7 GB is locked by the kernel: drivers 2.8 GB now, 4.4 GB at most since the start,
+  page tables 0.5 GB, 0.8 GB from the start-up. No swap, pressure level normal. The graphics driver's own list needs `sudo bash tools/screen_log.sh`.
+- **Built:** surface-mount-ecav06pg, in `build/trial-26C91` (FLAT 94f06836…). Checked in the file: new panel check once, old one gone, new screen ID in, old one gone. NOT yet run.
+- **Tests on 27.3.1:** 193 run, 3 failures, 85 errors, 10 skipped: the known ones (190 before, plus 3 new for touch, which pass).
+- `tools/install_main.sh` also runs in 27.3.1 now and calls mount_msdos itself, as `mount` does not start on the present kernel. Its 7 tests (with upgrade_main) pass; not yet run for real in 27.3.1.
+- **Graphics memory (screen_log):** 2.1 GB steady, 2.9 GB at most, 38 programs. WindowServer 668 MB, Activity Monitor 332, Siri AI 168, Terminal 152, iconservicesagent 138.
+  Flat over two minutes at the end: no leak seen in that time. Next idea: smaller blocks than 16 MB per program (`BLOCK` in tools/metal_bundle.py).
+
+## 2026-12-22 11:20 (Pacific) MILESTONE: touch works on 27.3.1
+- **Owner:** "touch works", on surface-mount-ecav06pg from the main drive (start 11:18:48). SurfaceTHC: Receiving, 257 reports. `mount` starts again.
+- The screen's new ID is what this proves. The panel gave the old SPI word (0x0de3a3e8) this time, as in the 11:07 start, so the accepted second value
+  (0x0de323e8) has not been met yet on this kernel: a start where it appears is still to be seen.
+- `tools/install_main.sh` ran for real in 27.3.1. `tools/remove_old.sh` (looks at, then deletes 27.2.1's two volumes) is written and tested on pretend folders; not run.
+- Crash reports since the start: corespotlightd and managedcorespotlightd, as before.
+
+## 2026-12-22 11:45 (Pacific) 27.2.1 removed; smaller graphics memory being built, NOT yet run
+- The owner ran `tools/remove_old.sh --wipe` ("done"): the volumes Macintosh HD and Macintosh HD - Data are gone. The stick's 27.2.1 entries no longer work;
+  its 27.3.1 entry (surface-mount-1lu0tfi0) is the way in if the laptop's own start-up breaks. Preboot (23.3 GB) still holds 27.2.1's part.
+- **Where graphics memory goes:** every program held about eleven blocks of 2 MB (Mesa's state pools and slabs) plus metal2vulkan's 16 MB blocks.
+- **Change:** `tools/gpu_payload.py` small_pools: five bytes in Mesa (pools start at what they ask for, slabs at 256 KB, 2 MB rounding from 2 MB up instead of
+  1 MB; without the last one a growing pool would bind one piece over the next). `tools/metal_bundle.py` BLOCK 16 -> 4 MB. tests/test_small_pools.py.
+  Mesa's source is not on this laptop: read from the disassembly of our own build. Not tried on the GPU.
+- To compare: 2.1 GB in 38 programs (screen_log, 11:12), kernel drivers 2.7 GB (zprint).
+- **Built:** surface-mount-5emyexo2 (FLAT 028db359…), staged in `build/trial-26C91`; file sums, pools and blocks checked in it. The owner chose to install it without
+  the test suite. NOT yet run. Kernel before it (touch works): surface-mount-ecav06pg, in `build/trial-26C91-surface-mount-ecav06pg`.
+- **Second laptop crash:** between 11:27:52 (build finished) and the 11:28 start. No cause in the saved log. First one 11:02-11:04. Both 9-10 minutes after a start,
+  both during my work (inspection of programs; kernel build and a test run). The 11:07 start ran 11 minutes without one. Cause open.
+- New: `tools/backup_efi.sh` (the laptop's present kernel onto the stick, first choice; 27.2.1 entries removed), tests/test_backup_efi.py; `install_main.sh` then checks
+  the stick against `build/stick-safe`. Only tried on pretend folders.
+
+## 2026-12-22 11:42 (Pacific) smaller graphics memory runs (surface-mount-5emyexo2, start 11:38:51)
+- The owner backed up the EFI to the stick (`tools/backup_efi.sh`, done), installed, restarted. The bundle on the drive has the new bytes. Touch driver: Receiving.
+- **Graphics memory:** 998 MB in 36 programs at 3 minutes (before: 2107 MB in 38). Activity Monitor and Siri AI (500 MB before) do not show in this list, so like for like
+  about 1600 -> 1000. Per program: dock.extra 112 -> 45, NotificationCenter 90 -> 28, ControlCenter 58 -> 18, WindowServer 664 -> 647.
+- **Locked by the kernel:** 3.4 GB (before 4.7); drivers 1.5 GB (before 2.7). Page tables 0.5 GB, unchanged.
+- Too early to call it stable: 3 minutes. Both earlier crashes came 9-10 minutes after a start.
+- **Open:** compressor and swap counters are 0 since the start; never seen to work under load on this kernel. Possible cause of the crashes, not tested.
+- **GPU:** the owner's log: busy 0-18%, 1000 MHz with work, 0 hangs. At the owner's wish `blade-gpu-clock=1350` is staged (same kernel, only MAC.EFI differs). NOT yet run.
+  Above the limit in register 0x145998 the driver ignores it and stays at 200 MHz, so the limit in the log ("max N MHz") is to be read before installing.
+
+## 2026-12-22 11:55 (Pacific) 1350 MHz setting runs; a wrong undo found and fixed before it was used
+- Start 11:50:19 with blade-gpu-clock=1350 (chip's limit in the log: 1350). Measured speed under load: not read yet.
+- **Mistake:** `install_main.sh --undo` took the backup with the highest name. That was main-backup-20261222-183103 (named in GMT), 27.2.1's kernel, whose volumes are
+  deleted: the laptop would not have started without the stick. Now: the newest by time that holds 26C91. Test added.
+- **Measured (owner, 11:53):** 1100 MHz in all five lines with 1350 asked (1000 before): the chip's own firmware holds it there. Busy 334-2523 ms per report.
+
+## 2026-12-22 12:05 (Pacific) Safari and video are laggy: first measurements (kernel 5emyexo2, 1350 setting)
+- During a video: GPU 5-19% busy, WindowServer 43% CPU, WebKit 91%; new frames about 10 a second in the slow part, 46 at best. The GPU is not the limit.
+- **A loop costs about one core (trustd 40-49%, mediaremoted 40%, mediaremoteagent, logd): 81717 log lines in 6 s.** mediaremoteagent connects to mediaremoted,
+  which checks its entitlements (trustd evaluates the signature each time) and rejects it, "Peer connection was rejected by the listener"; it tries again at once,
+  about 390 times a second. Both are ARM-only programs, started through the translator. Why the check fails: not known yet.
+- WebKit's programs are ARM-only stubs too. Video decoder hardware is not connected; VTDecoderXPCService hardly runs.
+
+## 2026-12-22 12:07 (Pacific) Safari: slow JavaScript, cause found. Kernel surface-mount-rhtgpar0, built and staged (1350 setting kept), NOT yet run
+- Same loop: 340-415 ms in a Safari page, 18 ms in our own Intel program, 316 ms there with JIT off. Not http/Enhanced Security (a file page is as slow), not the sandbox.
+- **Cause:** the entitlement com.apple.security.cs.single-jit lets a process have one MAP_JIT area; the translator's code cache takes it, so JavaScriptCore gets none.
+  Proven with an ARM test program: only that entitlement makes it slow (317 against 19 ms); all of WebContent's entitlements without it and cow-defeatured: 19 ms.
+- **Change:** kern_exec.c (via root_mount.py): vm_map_single_jit is skipped when p_textoff is the translator's slice (1 GiB). Intel programs keep the limit.
+  This removes one of Apple's hardening limits from translated programs. Seen in the compiled code at both places. tests/test_single_jit.py.
+- The translator itself still interprets in WebContent (cow-defeatured); the page engine is native Intel code, so this matters less. Not changed.
+- Safari's own measurements at 1200x800: scrolling and 30 moving blurred discs 60 pictures/s; canvas 42 (WebKit.GPU 211% CPU); WebGL missing; VP9 "not smooth", no AV1,
+  nothing "power efficient": video is decoded by the processor.
+- The trustd/mediaremoted loop stopped by itself before 12:05; it starts after boot. Cause open.
+- Tests: 204 run, 3 failures (test_account, test_isolate), 85 errors, 10 skipped: the old ones. Files: build/safari-test.
+
+## 2026-12-22 12:12 (Pacific) Safari JavaScript fix WORKS (kernel surface-mount-rhtgpar0, started about 12:09); owner: "better"
+- Loop in a Safari page: 5124 -> 222 ms. Every page process looked at (3) now has its 1 GB JIT area. The object/sort/JSON test did not change (701 -> 733 ms).
+- Measured 2 minutes after the start with load 54: scrolling 60/s; canvas 38 (42 before); one 2.8 s freeze during the blur test and 0.5 s while idle, not seen
+  before. Start-up load is a likely reason, not proven: repeat when quiet. Touch receiving, no swap used.
+- Still open: video decoded by the processor, WebGL missing. The USB "Backup" is still surface-mount-ecav06pg.
+
+## 2026-12-22 12:20 (Pacific) Hardware video decoder: started (owner: "connect the video decoder")
+- What is there already: Mesa's H.264 decode commands for this chip are in our library (_anv_h264_decode_video), with a debug switch "video-decode"; macOS loads decoders
+  from /Library/Video/Plug-Ins (VideoToolbox names that folder), so nothing of Apple's has to change. Missing: the kernel side and a plug-in between the two.
+- **Step 1, written:** the video engine (VCS0, 0x1c0000) in rootprobe/blade_gpu.inc + gpu/engine.h (gpu_run_video) + gpu/drm_core.h. Numbers checked against Linux 6.12's
+  i915. It is woken only when a program asks for a decode queue; it then stays awake (power: to do). Its lists run in the same order as the others, one at a time,
+  so a hung video list stops the desktop for up to 2 s; after 3 hangs video is refused, the desktop's count is separate. blade-video=0/1/2: off, on request (default), listed for all.
+- Tests: tests/test_gpu_video.py (commands, who gets a queue): pass. Check on the chip: build/video-check (gpucheck/video_check.c), for the owner to run. NOT yet run.
+- Next: 2. decode one H.264 picture off screen and compare with macOS's own decoder; 3. the plug-in; 4. HEVC/VP9.
+- Built and staged: kernel surface-mount-egge8e28 (12:2x), 1350 setting kept, NOT yet run.
+- Tests for egge8e28: 206 run, 3 old failures (test_account x2, test_isolate), 85 errors, 10 skipped. A fourth, the screen-register check, did not know the video
+  engine's block; it now allows exactly that block (0x1c0000-0x1c3fff) and passes. The driver core under the real Mesa (tests/gpu/run.sh) still needs Arch: not run.
+- egge8e28 runs since 12:21:04 (Pacific), desktop normal, no graphics hang in the log up to 12:23:26. Result of video-check: not seen yet. screen_log.sh now also copies blade-video lines.
+
+## 2026-12-22 12:24 (Pacific) Step 1 WORKS: the chip's video engine runs our lists (kernel surface-mount-egge8e28)
+- Log: boxes off 0xe00fa (box 0 and 2 are there), awake at once, lists finish in 11 us each, idle reported, no hang. The program's own printout was not pasted by the owner.
+- 12:35: Mesa offers a video queue here with ANV_DEBUG=video-decode and the engine listed: H.264, HEVC, AV1, VP9 (0xf), 4096x4096. No rebuild of Mesa needed so far.
+  For tests the engine is added to the list by build/list_engine.dylib (video/list_engine.c); the kernel stays at blade-video=1.
+- **Step 2, written:** video/h264.h (parser, references, picture order; whole frames, 8 bit 4:2:0), video/decode.c (Vulkan), video/decode_check.c (pixel by pixel against
+  macOS's decoder). Clips made with Apple's encoder: 640x368 60 pictures, 1920x1080 40, with B pictures and 5-8 slices; the parser reads both. tests/test_h264.py passes
+  (200000 random or damaged pieces). **The chip has not decoded a picture yet:** tools/decode_test.sh, for the owner to run.
+- decode_test stopped twice before any decoding: (1) macOS drops DYLD_INSERT_LIBRARIES when perl is started with it; (2) ANV_DEBUG is read once per loaded library, and
+  macOS's decoder had loaded Metal's copy first. **For the plug-in: it needs its own copy of libvulkan_intel.dylib** (another file), as programs have Metal loaded already.
+
+## 2026-12-22 12:33 (Pacific) Step 2 WORKS: the chip decodes H.264, every pixel equal to macOS's own decoder (kernel surface-mount-egge8e28)
+- tools/decode_test.sh, run by the owner: 640x368 60 pictures and 1920x1080 40 pictures (I, P, B, 5-8 slices): 0 bytes differ, no hang, laptop fine.
+- Time for a 1920x1080 picture, copy to normal memory included, one at a time: chip 1.98 ms, macOS's software decoder 5.11 ms (640x368: 0.35 and 1.05 ms).
+- Not tested: other encoders' streams (web video), long references, missing frames, size changes, 4K, HEVC, VP9, AV1, use while the desktop is busy.
+- Next, step 3: the plug-in for VideoToolbox.
+
+## 2026-12-22 Step 3, the plug-in: built and chosen by macOS, not yet run on the chip through it
+- tools/build_video.sh -> build/video-plugin/BladeVideo.bundle (video/plugin/BladeVideo.c). Own copy of Mesa plus video/plugin/adapter.c, which shows the video engine to that copy
+  only: **no new kernel, no change for the desktop**. If the plug-in refuses, macOS falls back to its own decoder by itself (seen).
+- macOS sends H.264 and VP9 to VTDecoderXPCService (may load outside plug-ins, may read /Library/Video/Plug-Ins, already has our graphics open), unless the program has the permission
+  com.apple.developer.videotoolbox.client-sandboxed-decoder. **WebKit.GPU (Safari) has it, so Safari decodes by itself** and its sandbox forbids reading
+  /Library/Video/Plug-Ins and running code from /Library/GPUBundles. BladeMetal is not loaded there; a likely reason for missing WebGL (not proven).
+  Safari therefore needs a further step, probably in our kernel (a narrow exception for these two folders).
+- VTRegisterVideoDecoder needs VTRating > 200 to win over Apple's. Test: tools/plugin_test.sh (owner), result build/plugin-test.txt; BLADE_VIDEO_LOOK=1 stops before any work.
+- 12:51: first run through macOS's video system: started, 60 of 60 pictures of the small clip, same sum as macOS's decoder, 0.85 ms each (macOS 1.07). The test said FAIL only because
+  the plug-in did not list the property "using hardware"; added, and the test now judges by who started. 1920x1080 through the plug-in: still to run.
+- 12:52: ALL PASS through macOS's video system in the test program, "decoded by THE CHIP": 640x368 (0.86 ms, macOS 1.09) and 1920x1080 (6.00 ms, macOS 7.80; includes the test's own sum over
+  every pixel). Next: `tools/plugin_test.sh films` (six real films from macOS, other encoders and odd sizes; build/clips), then `tools/install_video.sh` (refuses without that pass,
+  takes the plug-in out again if macOS does not use it; tried on a pretend folder only).
+
+## 2026-12-22 12:54 Step 3: films ALL PASS, but NOT installed: macOS did not load the plug-in from the folder
+- tools/plugin_test.sh films: ALL PASS (six real films, plug-in c8480f79bc45e32d), given to macOS by the test program itself.
+- tools/install_video.sh: the helper went on using the processor, so the installer removed the plug-in again (build/install-video.txt). /Library/Video/Plug-Ins is empty.
+  The same happens in the test program when it names a folder (VTRegisterVideoDecoderBundleDirectory), so it can be studied without installing.
+- **Why the folder is ignored (very likely):** VideoToolbox gives /Library/Video/Plug-Ins to CoreMedia with option bit 0, which goes with kFigRegistryAppleCodeSignRequirement ("anchor apple", or
+  Apple-issued with an identifier com.apple.*). Our bundle is signed by nobody. Read from the code; the place of the check itself was not found. The installer cannot work as it is.
+  Other way in: BladeMetal.bundle is already loaded in the helper and could register the decoder with VTRegisterVideoDecoderWithInfo, as the test program does (untested there).
+- **Safari draws without our driver (proven by the log):** `com.apple.WebKit.GPU deny(1) file-map-executable /Library/GPUBundles/BladeMetal.bundle/Contents/MacOS/BladeMetal`.
+  Its rules allow reading that folder, not running code from it. So Safari's graphics process has no Metal: a likely cause of the lag and of WebGL = null.
+  Idea: our kernel allows running code from /Library/GPUBundles (root-owned files only) for WebKit.GPU only. Not written; ask the owner first. Opening BladeGPU may be refused next.
+
+## 2026-12-22 13:01 Kernel surface-mount-x_i0ezr8 staged, not yet started: Safari's graphics program may use our driver
+- rootprobe/darwin27/safari_gpu.inc: only com.apple.WebKit.GPU (Apple's platform binary) may run root's files in /Library/GPUBundles/BladeMetal.bundle/Contents and open the BladeGPU service.
+  Log lines "blade-safari: runs ..." / "may not run ...". tests/test_safari_gpu.py: 16 cases. Tests: 209 run, the same 3 failures and 85 errors as before.
+- To check after the restart: BladeMetal loaded in WebKit.GPU, sandbox denials, WebGL and the speed page (build/safari-test). Next obstacle could be the sandbox's filter on method numbers.
+- The owner agreed to the exceptions and to register the video decoder from the graphics driver afterwards (step 2, not begun).
+
+## 2026-12-22 13:04 surface-mount-x_i0ezr8 runs: BladeMetal loads in Safari's graphics program, but found no GPU
+- Cause: Mesa's door to the kernel opens /dev/null (read and write) only for a file number; Safari's sandbox forbids it. Shown with Safari's own rules around build/video-caps.
+- Fix in the driver, not in the rules: gpu_payload.for_safari opens /usr/lib read-only. Under Safari's rules: 0 devices before, 1 after. In every later kernel build.
+- tools/install_driver.sh puts that one file in place without a new kernel (tries it on the chip first, --undo). Owner to run. Open: the sandbox's filter on method numbers.
+
+## 2026-12-22 13:13 SAFARI DRAWS WITH THE GPU (kernel surface-mount-x_i0ezr8 + driver file 195b53219ca2, installed by the owner)
+- com.apple.WebKit.GPU has the driver loaded and BladeGPU open. About 45 s of processor time in the first half minute (setup), then 1-3%.
+- Speed page (build/safari-test/after-gpu.txt; before -> now): canvas 38 -> 60 fps, WebGL none -> WebGL 1.0, JavaScript objects 733 -> 442 ms, loop 222 -> 185 ms, scroll 60 -> 60,
+  longest pause in any part 60 ms (2.8 s once, soon after a start). One run each; the earlier run was with other load, so the JavaScript gain is not surely from this.
+- Still: 915 refused sigaltstack calls in 6 minutes and a refused texture log (harmless, cost unknown); H.264 "efficient: false", as video is still decoded by the processor.
+- Next (agreed): register the H.264 decoder from BladeMetal, in Safari and in the shared helper.
+
+## 2026-12-22 13:19 H.264 in Safari through our driver: built and rehearsed, not yet run on the chip or installed
+- BladeMetal offers the decoder (BladeVideo_Register, rating 400) only in com.apple.WebKit.GPU and VTDecoderXPCService (tools/metal_bundle.py, "bladeVideoOnce"). Without that addition the
+  rebuilt driver is byte for byte the installed one. The video files are not in the kernel's payload; a later kernel's driver has the hook and does nothing without them.
+- The switch for Mesa is private now (video/plugin/system.c gives the decoder's copy its own getenv); setenv is gone. After a chip failure the decoder refuses until the program ends.
+- video/safari_box.c puts a test program under Safari's own rules (without the method-number filter): the decoder loads, finds the engine, and refusing falls back to macOS's decoder.
+- tools/install_safari_video.sh: eight clips on the chip under those rules, then five files, then metal-check; undoes itself on failure, --undo. Owner to run.
+- Trap: a signed file built again in place is killed ("Code Signature Invalid"): remove it first.
+
+## 2026-12-22 13:22 SAFARI DECODES H.264 ON THE CHIP (installed by the owner with tools/install_safari_video.sh; same kernel, no restart)
+- Installer: eight clips under Safari's rules, every pixel equal; metal-check fine. In Safari (13:21): "the chip decodes 1600x600" from WebKit.GPU, libblade_video.dylib loaded there.
+- Test pages build/safari-test/video (Siri film 1600x600, 30 a second): 357 pictures shown in 12 s, picture moves, no error, 25 of them more than 50 ms after the one before.
+  Safari's graphics program 11% of a core. mediaCapabilities 1080p: H.264 efficient true (was false); VP9 smooth but not efficient; HEVC not efficient.
+- **WindowServer takes 63% of a core while this one video plays**, not compared with before; next thing to look at. The shared helper (QuickTime) was not seen using the chip yet.
+- Untested: YouTube and other sites' H.264 (streams in pieces, size changes, seeking), 1080p and 4K in Safari, long play. Next format: VP9.
+- 13:26 WindowServer, screen 2400x1600: 67% of a core while the film plays, the same at 800 and at 200 wide; 17% when it is stopped. So a fixed price per screen change, not per pixel.
+  tools/look_windowserver.sh (sudo, sample) shows where the time goes; owner to run.
+
+## 2026-12-22 13:40 WindowServer's load: cause found, kernel surface-mount-agunwpq7 built and staged (FLAT f10a09ec), NOT STARTED
+- **Corrects 13:26:** the film at two sizes had the same source, so it did not show "not per pixel". A 200x75 box changing colour in Safari (2400x1600 screen): 30 a second 67% of a core,
+  60 a second 106%, nothing moving 17%: about 15 ms of processor time for each new picture. The film (30 a second) 69%: video is not the cause.
+- **Where (exact thread times, ps -M, 60 a second):** eight helper threads take about 85% of it, mostly in the kernel, with about 33,000 thread switches a second. `sample`: they run
+  CoreDisplay DisplayPipe::AddEOTF > dispatch_apply > CombineLUTs > Display::CurrentHeadroom (one lock), under BuildTransactions, for every picture.
+- The rounds are the length of macOS's gamma table: 256, CoreDisplay's _get_gamma_count default when the framebuffer has no IOFBGammaCount (CGDisplayGammaTableCapacity says 256).
+  Not the 1024 in our pipe's capabilities. Our pipe ignores the table (selector 11 only answers success).
+- **Change (tools/metal_bundle.py, PANEL):** IOFBGammaCount = 16 (blade-gamma=N, 0 leaves it out). "blade-wsaa: N" in the log: the state WindowServer reports, 40 lines at most.
+- Open: why the table is made anew each time. Suspect, NOT shown: DisplayPipe::Commit marks all colours as changed while the framebuffer's WSAA state is 2 to 4 (changing over).
+- **The first build of it, surface-mount-q5q9rygj, was FAULTY and never offered:** tools/gpu_payload.py changed Mesa (for_safari) after its signature was renewed, so the kernel would have put
+  a graphics driver with a stale signature into macOS (possibly no picture). Now for_safari comes first, and build() stops unless codesign --verify passes for every program file.
+  It lies in build/faulty/. The kernels from before for_safari (up to x_i0ezr8) do not have the fault.
+- The driver's files unpacked out of the finished kernel: all signatures good; all are the installed ones, except Mesa, which differs in the signature only. The decoder's four files are not touched.
+- Going back to x_i0ezr8 or older rewrites the driver with their own files: Safari then draws and decodes on the processor until install_driver.sh and install_safari_video.sh are run again.
+- Tests: 211 run, 3 failures, 85 errors, 10 skipped (the same old ones). After the start: tools/ws_load.sh (before: 67 / 106 / 17%), sudo bash tools/screen_log.sh.
+- A tool to read WindowServer's memory was refused by the permission check; not used.
+
+## 2026-12-22 13:46 WORKS: WindowServer's load is less than half (kernel surface-mount-agunwpq7, installed by the owner, running)
+- IOFBGammaCount 16 is live. tools/ws_load.sh, before -> now (a few minutes after the start, two runs): box 30 a second 67 -> 40, 30%; box 60 a second 106 -> 44, 48%; nothing moving 17 -> 2, 9%.
+  The film: 69 -> 29%; 351 pictures in 12 s, 16 late by more than 50 ms (before 357 and 25); decoded by the chip.
+- `codesign --verify` on BladeMetal inside the bundle complains of missing resources; the file is the built one and passes by itself. Harmless.
+- metal-check, started by me two minutes after the start (load 38), printed no result; probably cut off by my 60 s limit, not shown. To be run once more by the owner.
+- blade-wsaa lines not read yet (sudo bash tools/screen_log.sh).
+
+## 2026-12-22 13:55 VP9 on the chip: decoder written, NOT yet run on the chip
+- video/vp9.h (headers), decode.c (blade_decoder_vp9), vp9_check.c, tests/test_vp9.py (passes), tools/vp9_test.sh (the owner's chip test).
+- Clips and the right pixels were made by Safari itself (makevp9.html, refvp9.html); macOS gives ordinary programs no VP9 decoder (-12906).
+- Found by reading Mesa 26.3.1 and libvpx: VP9 needs 19 memory areas (we allowed 16); no old motion data after a key picture.
+- Known limits: profile 0 (8 bits, no HDR); size changes only at a key picture. Mesa picks the loop filter's step from the picture's level, not each segment's: could be slightly wrong in some films.
+- Next: chip test, then the plug-in for Safari (how WebKit picks a VP9 decoder is still to be read), then real sites.
+
+## 2026-12-22 WORKS in our check program: VP9 on the chip (owner's run 13:52)
+- tools/vp9_test.sh: ALL PASS. 238 VP9 pictures on four clips (640x368, the same with hidden key pictures, 322x242, 1920x1080), every pixel equal to Safari's own decoder; 1080p 1.1 ms each with the copy. H.264 still right.
+- Plug-in: BladeVideo.dylib now offers VP9 too. Checked without chip work: macOS asks ours before another VP9 decoder and falls back to that one when ours refuses (10 bits, over 4096).
+  macOS asks nobody for VP9 until the program calls VTRegisterSupplementalVideoDecoderIfAvailable, which WebKit does itself.
+- tools/install_vp9.sh (--undo) made and rehearsed on a copy; NOT yet run: VP9 through macOS's video system on the chip, in Safari, and on YouTube are untested.
+- Tests: 212 run, 3 failures, 85 errors, 10 skipped (the same old ones; test_vp9 is new and passes).
+
+## 2026-12-22 13:58 WORKS: YouTube's VP9 decoded by the chip in Safari
+- Owner ran tools/install_vp9.sh (six clips equal under Safari's rules, installed) and says YouTube works. Log of Safari's graphics program: "the chip decodes VP9 854x480", then 1280x720; no failed picture, no refusal, no crash report of Safari.
+- Not shown yet: 1080p and more on YouTube, processor load and late pictures during YouTube, long play, other sites. HDR and over 4096 go to Safari's own decoder (the HDR refusal was tested in the check program only).
+- Trap: in zsh `log` is a built-in; use /usr/bin/log.
+
+## 2026-12-22 14:01 YouTube at 1080p, measured (kernel agunwpq7)
+- The log: "the chip decodes VP9 1920x1080", no failed picture. Average of 24 s: WindowServer 32%, all WebKit programs together 12% of one core; the whole processor 75% idle. Memory 70% free, no swap. Late pictures not counted.
+- Not from the video: trustd 48%, mediaremoted 42%, mediaremoteagent 14% and the log programs about 15%: the old loop of refused connections (400 a second) is back, 19 minutes after the start. tools/look_loop.sh saves the log to find the cause.
+
+## 2026-12-22 The trustd/mediaremoted loop: cause found, nothing changed yet
+- mediaremoteagent connects to mediaremoted's com.apple.mediacontrol.xpc about 400 times a second. mediaremoted (Swift, near 0x1003b5f48) asks MSVBundleIDForAuditToken for the caller's bundle id;
+  nil -> reject("Client has no bundle identifier"). The function looks at the entitlement com.apple.application-identifier, then the Info.plist in the signature. The agent has neither (only "application-identifier"),
+  so nil. Each question makes trustd check the signature again (about 8 ms).
+- The Intel and ARM versions of that function ask for the same key, the signature checks pass: not the translator. Whether a real Mac loops too is not known; a web search found no report.
+- To try (owner): launchctl bootout gui/501/com.apple.mediaremoteagent (until the next login). If good: launchctl disable gui/501/com.apple.mediaremoteagent. No Apple file changed.
+- build/loop.logarchive was deleted after reading.
+- 14:03-14:09, tried: helper stopped (bootout, by the owner): trustd and mediaremoted 90% -> 0. But the owner then reports: play/pause key does nothing, and Control Centre's button plays but does not pause (volume keys work).
+  Whether these worked before is not known for the key. bootstrap alone only registers the helper; I started it with launchctl kickstart (14:08:40): running, and the loop is back. So the helper is the loop's trigger. Do NOT make the stop permanent until pause is explained.
+
+## TO DO LATER (owner, 2026-12-22 14:14: "skip this, add it on the list")
+1. **Play/pause key does nothing.** build/media-keys showed that the key arrives (page 12, code 0xcd), so keyboard and driver are fine. macOS's program for it, com.apple.rcd (ARM only, on demand
+   through com.apple.rcdevent.matching), had never been started (runs = 0). Next: who should send that event, and why it does not.
+2. **Control Centre's Now Playing button plays but does not pause** (reported while mediaremoteagent was stopped; with it running again the owner has not said). Test after a restart.
+3. **trustd/mediaremoted loop, about one core** while mediaremoteagent runs. Cause above. Stopping the helper ends the loop, but not to be made permanent before 2 is answered.
+- Terminal has Input Monitoring permission for the test: remind the owner to switch it off.
+
+## 2026-12-22 Battery status: driver built, NOT yet run (kernel surface-mount-40w9q1a8, staged in build/trial-26C91)
+- Before: macOS saw no battery at all. The controller driver in use (BigSurface-SLS1 1.1.1) serves only keyboard and touchpad; the older BigSurface's battery part needs Lilu and VirtualSMC, which we do not load.
+- New: battery/kext (BladeBattery), an IOPMPowerSource beside the keyboard on SurfaceSerialHubDriver. Every 5 s it asks the controller (group 2, target 1, instance 1): 0x01 present, 0x03 state/rate/left/voltage, 0x0d charger;
+  0x02 (design, full, cycles) every 5 min. Layouts from Linux's surface_battery.c. Questions only: nothing that changes charging. No good answer = no battery shown; a minute without answers = "not installed".
+  Boot argument blade-battery=0 keeps it away. Not in Recovery kernels. Built by tools/battery_kext.py; copy of the old root_mount.py in build/root_mount.py.before-battery.
+- Checked: the driver's call lands on getResponse in the finished file; graphics files are the same as agunwpq7's. Tests: 222 run, 3 failures, 85 errors, 10 skipped (the 10 new ones pass, the rest as before).
+- Unknown until run: every number, menu bar, charger plug/unplug. This kernel refuses sleep, so at an empty battery macOS cannot put the laptop to sleep: it would just go off.
+- Look: pmset -g batt; ioreg -rn BladeBattery -w0; log lines "blade-battery:".
+
+## 2026-12-22 14:24 CRASH at start of kernel surface-mount-40w9q1a8 (battery); cause fixed, new kernel ycn_8uh8 NOT yet run
+- Photo: kernel trap while the start-up text ran; the panic screen showed only the message's template, no address. The owner started the USB's kernel (agunwpq7) and is back on the desktop.
+- Cause, from Apple's source and the finished file (not from the address): IOKit calls init(OSDictionary *), IOPMPowerSource makes its lists only in init(void). BladeBattery overrode neither, so `properties` was null and the
+  first setPSProperty() trapped. Fix: BladeBattery::init(personality) calls IOPMPowerSource::init(), then IOService::init(personality). In the finished kernel vtable slot 0x268 was IOService::init, now BladeBattery's.
+- rootprobe/surface_marks.c: the panic screen is cleared first and shows the real message (address, registers) and up to 16 return addresses. Splitting tried in a program; the screen itself is untested.
+- tools/install_main.sh no longer keeps a kernel listed in build/faulty as "the one before" (--undo would bring the crash back). 40w9q1a8 is in build/faulty.
+- Tests: 224 run, 3 failures, 85 errors, 10 skipped (same old ones).
+
+## 2026-12-22 14:38 WORKS: battery status (kernel surface-mount-ycn_8uh8, on the laptop's drive)
+- Owner: "done working". Log 14:35:31: 96%, charging, 3943 of 4127 mAh (new 4948), 12950 mV, 728 mA, 791 cycles. Charger pulled: powerd says Battery Power at 14:36:39; 14:37:53: 94%, -1886 mA (about 23 W), 1:33 left.
+- So the missing init(void) was the cause of the crash. The new crash screen has not been needed, so it is untested.
+- Not shown yet: charger back in, 100%, low-battery warning, an empty battery, lid closed on battery. Sleep is still refused by this kernel: at empty the laptop would just go off.
+- The USB's first choice is still agunwpq7 (no battery) until tools/backup_efi.sh is run.
+
+## 2026-12-22 14:55 Apps that crash: Maps, Find My, Weather, Journal have one cause; kernel surface-mount-d3ut_i53 built, NOT yet run
+- Cause (reproduced, read from hao's own fault message on stderr): VectorKit, md::MercatorCameraContext's constructor +0x5d7, `movapd 0x328(%r14), %xmm2` with an address that ends in 8. Intel answers #GP to old-style SSE
+  instructions on addresses that are no multiple of 16; Rosetta does not mind (inferred), so Apple's Intel library keeps the fault. hao repairs this in its IntelCommpage kext, which we do not have.
+- Fix: rootprobe/sse (decoder and instruction list from hao, MIT licence kept): user_trap's general-protection case carries out that one instruction and goes on. trap.c is compiled again by root_mount.trap_object;
+  tools/sse_thunks.py makes the arithmetic routines. Refused as before: debugger watchpoints, single step, unmasked float exceptions, addresses from rsp, AVX. Boot argument blade-sse=0: off.
+  Log: "blade-sse: NAME: address not a multiple of 16 at ..." once per place, 16 places.
+- Checked: 221 instruction forms x 18 values equal to the chip's own results in a program (tests/test_sse_repair.py); the kernel part (saving and putting back the vector registers) is untested until it runs.
+- Tests: 226 run, 3 failures, 85 errors, 10 skipped (the same old ones).
+- Sweep, each app open for 8 s in the background: the others opened and did not crash (their windows were NOT looked at). Left out: FaceTime, Photo Booth, Phone, Messages, Mail, Home, iPhone Mirroring, Siri, Automator, Script Editor and a few tools.
+- **Shortcuts** does not start: AMFI "Hardened Runtime relaxation entitlements disallowed on System Extensions". Its networkextension entitlement together with the starter's allow-jit and disable-library-validation. Next.
+- **corespotlightd / managedcorespotlightd**: an unknown selector in -[SPCoreSpotlightTask _makeSIQueryWithQueryString:queryContext:], then _Unwind_RaiseException calls an unconverted pointer (0x20019008070c10).
+  The unwind pointers of all cache libraries (2346) are right in an ordinary process, so not our cache mapping. Open.
+- The Razer's list of failing apps was not found in this project.
+
+## 2026-12-22 14:57 WORKS: Maps, on kernel surface-mount-d3ut_i53
+- Owner: "it workes". Log 14:55:50: "blade-sse: Maps: address not a multiple of 16 at ... carried out" at 16 places (the log's limit, so other programs do not appear). No crash report of Maps, Find My, Weather or Journal since this start.
+- Not confirmed one by one: Find My, Weather, Journal. corespotlightd and Shortcuts are open as above.

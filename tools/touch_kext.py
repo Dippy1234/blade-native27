@@ -1,6 +1,7 @@
 """Builds BladeTouch (touch/kext): the Surface's screen as a real touch screen for macOS 27's direct touch.
 WindowServer ties a touch screen to a display by the display's UUID. It is read from build/surface-install/display-uuid
-(not in git: it belongs to one screen). It comes from CGDisplayCreateUUIDFromDisplayID on the Surface."""
+(not in git: it belongs to one screen). It comes from CGDisplayCreateUUIDFromDisplayID on the Surface.
+macOS 27.3.1 (26C91) names the same screen FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF, so a kernel for it carries that."""
 import os,plistlib,shutil,subprocess,sys,uuid
 from pathlib import Path
 from inspect_macho import inspect,require
@@ -8,6 +9,12 @@ from inspect_macho import inspect,require
 KEXTS=Path.home()/'xnulinux/x86/kexts'
 UUID=Path('build/surface-install/display-uuid')
 IDENT='local.blade.BladeTouch'
+NAMELESS={'26C91':'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF'}      # macOS builds that give our screen this ID
+
+def display_id():
+    about=os.environ.get('BLADE_OS_PLIST')
+    build=plistlib.loads(Path(about).read_bytes())['ProductBuildVersion'] if about else ''
+    return NAMELESS.get(build) or str(uuid.UUID(UUID.read_text().strip())).upper()
 
 def info(display):
     family={'CFBundleIdentifier':'com.apple.iokit.IOHIDFamily','IOClass':'IOHIDEventDriver','IOProviderClass':'IOHIDInterface',
@@ -23,7 +30,7 @@ def info(display):
 
 def kext(folder):
     """Returns its row for collection_probe.build(own=...)."""
-    display=str(uuid.UUID(UUID.read_text().strip())).upper()
+    display=display_id()
     source=Path(folder)/'BladeTouch.source'
     shutil.copytree('touch/kext',source)
     about=info(display)

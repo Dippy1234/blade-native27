@@ -14,7 +14,7 @@ class InstallMain(unittest.TestCase):
             (self.stick.parent/'BOOT'/f if f=='BOOTX64.EFI' else self.stick/f).write_bytes(f.encode());rows+=f'{sha(f.encode())}  {f}\n'
         (menu/'SUMS').write_text(rows);(self.main/'MAC.EFI').write_bytes(b'old loader');(self.main/'FLAT.BIN').write_bytes(b'old kernel');(self.main.parent/'BOOT/BOOTX64.EFI').write_bytes(b'picker')
     def run_it(self,*a,**e):
-        r=subprocess.run(['bash','tools/install_main.sh',*a],env={**os.environ,'BLADE_TEST':str(self.d),**e},capture_output=True,text=True);return r.returncode,r.stdout+r.stderr
+        r=subprocess.run(['bash','tools/install_main.sh',*a],env={**os.environ,'BLADE_TEST':str(self.d),'BLADE_TEST_MARK':'kernel',**e},capture_output=True,text=True);return r.returncode,r.stdout+r.stderr
     def files(self):return (self.main/'MAC.EFI').read_bytes(),(self.main/'FLAT.BIN').read_bytes(),(self.main.parent/'BOOT/BOOTX64.EFI').read_bytes()
     OLD=(b'old loader',b'old kernel',b'picker');NEW=(b'new loader',b'new kernel'*999,b'picker')
     def test_install_again_undo(self):
@@ -27,5 +27,17 @@ class InstallMain(unittest.TestCase):
         (self.d/'build/trial-26C91/FLAT.BIN').write_bytes(b'x');self.assertNotEqual(self.run_it()[0],0);self.assertEqual(self.files(),self.OLD)
     def test_failed_copy(self):
         code,out=self.run_it(BLADE_TEST_FAIL='1');self.assertNotEqual(code,0);self.assertIn('old kernel is back',out);self.assertEqual(self.files(),self.OLD)
+    def test_undo_takes_the_newest_that_fits(self):              # 2026-12-22: the highest name was 27.2.1's, after that system was deleted
+        for name,flat,when in (('main-backup-20261222-183103',b'removed system',100),('main-backup-20261222-113810',b'kernel A',200),('main-backup-20261222-114905',b'kernel B',300),('main-backup-20261222-110000',b'removed too',400)):
+            b=self.d/'build'/name;b.mkdir();(b/'MAC.EFI').write_bytes(b'm');(b/'FLAT.BIN').write_bytes(flat);(b/'COMPLETE').write_bytes(b'')
+            (b/'SUMS').write_text(''.join(f'{hashlib.sha256(x).hexdigest()}  {n}\n' for n,x in (('MAC.EFI',b'm'),('FLAT.BIN',flat))));os.utime(b/'COMPLETE',(when,when))
+        code,out=self.run_it('--undo');self.assertEqual(code,0,out);self.assertEqual(self.files()[1],b'kernel B')
+    def test_a_kernel_that_crashes_is_not_kept(self):           # 2026-12-22: --undo would have brought the crash back
+        import hashlib,json
+        bad=self.d/'build/faulty/x';bad.mkdir(parents=True)
+        (bad/'trial.json').write_text(json.dumps({'flat':hashlib.sha256((self.main/'FLAT.BIN').read_bytes()).hexdigest()}))
+        code=self.run_it()
+        self.assertEqual(code[0],0,code);self.assertEqual(list((self.d/'build').glob('main-backup-*')),[])
+        self.assertNotEqual(self.files()[:2],self.OLD[:2])
     def test_no_backup(self):self.assertNotEqual(self.run_it('--undo')[0],0);self.assertEqual(self.files(),self.OLD)
 if __name__=='__main__':unittest.main()

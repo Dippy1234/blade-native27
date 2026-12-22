@@ -7,7 +7,7 @@ export DYLD_SHARED_CACHE_DIR=/System/Volumes/Preboot/Cryptexes/OS/System/Library
 log="${BLADE_LOG:-/private/var/db/blade-boot.log}"
 out="${BLADE_OUT:-$(cd "$(dirname "$0")/.." && pwd)/build/screen-log.txt}"
 [ -r "$log" ] || { echo "ERROR: the driver's log is not there ($log)"; exit 1; }
-LC_ALL=C grep -aE 'xnudisplaypipe:|XnuDisplay:|xnucpumetal:|blade-gpu-holds|blade-pipe:|blade-beat|blade-supply:|blade-flip:|blade-pointer:' "$log" > "$out"
+LC_ALL=C grep -aE 'blade-gpu: |blade-video: |xnudisplaypipe:|XnuDisplay:|xnucpumetal:|blade-gpu-holds|blade-pipe:|blade-beat|blade-supply:|blade-flip:|blade-pointer:|blade-wsaa:|blade-color:' "$log" > "$out"
 [ -z "$SUDO_USER" ] || chown "$SUDO_USER" "$out"
 n=$(wc -l < "$out" | tr -d ' ')
 [ "$n" -gt 0 ] || { echo "ERROR: no screen lines in the log"; exit 1; }

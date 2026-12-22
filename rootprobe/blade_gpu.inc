@@ -2,7 +2,7 @@
  * BladeGPU: lets programs use the Intel graphics through the calls Mesa's Vulkan driver makes (gpu/drm_core.h). Nothing is
  * touched until the first program opens it. One list runs at a time; a list that does not end in 8 seconds is reported, the
  * engine is reset and its queue refused from then on. boot-args: blade-gpu=0 leaves it out; blade-gpu-clock=N: the clock while
- * there is work, in MHz (1000; 0 keeps the firmware's). 100 ms without work bring the firmware's clock back. Needs gpu_test.inc for the register access.
+ * there is work, in MHz (1000; blade-video=0: no video decoder, 1: for programs that ask, 2: listed for all; 0 keeps the firmware's). 100 ms without work bring the firmware's clock back. Needs gpu_test.inc for the register access.
  */
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOLocks.h>
@@ -12,7 +12,7 @@
 #include "gpu/drm-uapi/xe_drm.h"
 #include "gpu/engine.h"
 
-struct gpu_facts { uint64_t memory, subslices, units; uint32_t device, revision, clock; };
+struct gpu_facts { uint64_t memory, subslices, units; uint32_t device, revision, clock, video; };
 struct gpu_pages { IOMemoryDescriptor *memory; uint8_t *at; uint64_t size; bool user; };
 static IOLock *blade_gpu_mutex, *blade_gpu_wait_lock;
 static int blade_gpu_event, blade_gpu_bell;
@@ -175,6 +175,9 @@ struct blade_gpu_engine { gpu_pages *pages; uint32_t address, slot, tail; bool r
 static uint32_t blade_gpu_slots[GPU_QUEUES / 32];
 static volatile uint32_t *blade_gpu_results, *blade_gpu_reports;
 static uint32_t blade_gpu_early_depth, blade_gpu_hangs;
+static volatile uint32_t *blade_gpu_video_reports;      // set once the video engine has been started
+static uint32_t blade_gpu_video_hangs;
+static bool blade_gpu_video_start(void);
 static bool blade_gpu_up, blade_gpu_tried;
 
 static void
@@ -194,6 +197,9 @@ gpu_queue_make(gpu_queue *q, uint64_t top)
 {
 	uint32_t slot = 0;
 
+	if (q->video && !blade_gpu_video_start()) {
+		return ENODEV;
+	}
 	while (slot < GPU_QUEUES && (blade_gpu_slots[slot / 32] >> (slot % 32) & 1)) {
 		slot++;
 	}
@@ -207,8 +213,8 @@ gpu_queue_make(gpu_queue *q, uint64_t top)
 	blade_gpu_slots[slot / 32] |= 1u << (slot % 32);
 	e->slot = slot;
 	e->address = GPU_WINDOW + 0x100000 + slot * GPU_STRIDE;
-	gpu_context_image((uint32_t *)(void *)(e->pages->at + 4096), GPU_BASE, top, e->address + GPU_CONTEXT_PAGES * 4096,
-	    GPU_RING_PAGES * 4096, 0, GPU_RENDER);
+	gpu_context_image((uint32_t *)(void *)(e->pages->at + 4096), q->video ? GPU_VIDEO_BASE : GPU_BASE, top, e->address + GPU_CONTEXT_PAGES * 4096,
+	    GPU_RING_PAGES * 4096, 0, q->video ? GPU_VIDEO : GPU_RENDER);
 	blade_gpu_flush(e->pages->at, e->pages->size);
 	blade_gpu_global(e->address, e->pages);
 	q->engine = e;
@@ -251,6 +257,56 @@ blade_gpu_settings(void)
 	g.write(GPU_BASE + 0x9c, GPU_MASKED_OFF(1u << 8));
 	g.write(GPU_BASE + 0x80, GPU_WINDOW + 4096);
 	(void)g.read(GPU_BASE + 0x80);
+}
+
+// The video engine. Woken and set up when the first program asks for it, and left awake; nothing here touches the render engine.
+static void
+blade_gpu_video_settings(void)
+{
+	blade_gpu &g = blade_gpu_chip;
+
+	for (const gpu_setting &s : gpu_video_settings) {
+		const uint32_t at = GPU_VIDEO_BASE + s.at;
+		g.write(at, s.clear == ~0u ? s.set : (g.read(at) & ~s.clear) | s.set);
+	}
+	for (uint32_t i = 0; i < 12; i++) {             // no further registers for a program's own list
+		g.write(GPU_VIDEO_BASE + 0x4d0 + i * 4, GPU_VIDEO_BASE + 0x94);
+	}
+	g.write(GPU_VIDEO_BASE + 0x80, GPU_WINDOW + 2 * 4096);
+	(void)g.read(GPU_VIDEO_BASE + 0x80);
+}
+
+static bool
+blade_gpu_video_start(void)
+{
+	blade_gpu &g = blade_gpu_chip;
+	static bool tried;
+
+	if (tried || !blade_gpu_up) {
+		return blade_gpu_video_reports != nullptr && blade_gpu_video_hangs < 3;
+	}
+	tried = true;
+	const uint32_t off = g.read(GPU_VIDEO_FUSE);
+	blade_say("blade-video: first use, boxes off %#x; next, wake it\n", off);
+	if ((off & 1) || !blade_gpu_wake(g, GPU_VIDEO_WAKE, GPU_VIDEO_AWAKE)) {
+		blade_say("blade-video: not there or does not wake, not used\n");
+		return false;
+	}
+	if (g.read(GPU_VIDEO_BASE + 0x3c) & 1) {
+		blade_say("blade-video: the engine is in use, not used\n");
+		return false;
+	}
+	gpu_pages *own = gpu_pages_make(4096);          // kept
+	if (!own) {
+		return false;
+	}
+	blade_gpu_flush(own->at, own->size);
+	blade_gpu_global(GPU_WINDOW + 2 * 4096, own);
+	blade_gpu_video_settings();
+	blade_gpu_video_reports = (volatile uint32_t *)(void *)own->at;
+	blade_say("blade-video: ready, mode %#x status %#x scaler %#x\n", g.read(GPU_VIDEO_BASE + 0x29c), g.read(GPU_VIDEO_BASE + 0x80),
+	    g.read(GPU_VIDEO_BASE + 0x890));
+	return true;
 }
 
 // The clock: units of 50 MHz in the limits, a third of that in the request.
@@ -343,6 +399,8 @@ blade_gpu_start(void)
 	blade_gpu_about.memory = mem_cap;
 	blade_gpu_about.device = BLADE_GPU_ID;
 	blade_gpu_about.revision = 1;
+	blade_gpu_about.video = 1;
+	PE_parse_boot_argn("blade-video", &blade_gpu_about.video, sizeof(blade_gpu_about.video));
 	blade_gpu_about.subslices = g.read(0x913c) & 0x3f;
 	for (int i = 0; i < 8; i++) {                   // one bit of the fuse is two units, set when they are off
 		blade_gpu_about.units |= fuse >> i & 1 ? 0 : 3ull << (2 * i);
@@ -375,43 +433,63 @@ static void
 blade_gpu_tell(const char *what, const gpu_job *job)
 {
 	blade_gpu &g = blade_gpu_chip;
-	const uint32_t b = GPU_BASE;
+	const bool video = job->queue->video;
+	const uint32_t b = video ? GPU_VIDEO_BASE : GPU_BASE;
+	const volatile uint32_t *reports = video ? blade_gpu_video_reports : blade_gpu_reports;
 
-	blade_say("blade-gpu: %s: list %llu at %#llx\n", what, job->fence, job->address);
+	blade_say("blade-gpu: %s: %slist %llu at %#llx\n", what, video ? "VIDEO " : "", job->fence, job->address);
 	blade_say("blade-gpu: head %#x tail %#x ctl %#x at %#x %08x ipeir %#x ipehr %#x eir %#x instdone %#x execlist %#x %#x fault %#x %#x %#x\n",
 	    g.read(b + 0x34), g.read(b + 0x30), g.read(b + 0x3c), g.read(b + 0x5c), g.read(b + 0x74), g.read(b + 0x64), g.read(b + 0x68),
 	    g.read(b + 0xb0), g.read(b + 0x6c), g.read(b + 0x234), g.read(b + 0x238), g.read(0xcec4), g.read(0xceb8), g.read(0xcebc));
 	blade_say("blade-gpu: batch %#x %08x seen %u %u reports", g.read(b + 0x168), g.read(b + 0x140), blade_gpu_results[0], blade_gpu_results[1]);
 	for (int i = 0x10; i < 0x30; i += 4) {
-		blade_say(" %x %x %x %x", blade_gpu_reports[i], blade_gpu_reports[i + 1], blade_gpu_reports[i + 2], blade_gpu_reports[i + 3]);
+		blade_say(" %x %x %x %x", reports[i], reports[i + 1], reports[i + 2], reports[i + 3]);
 	}
 	blade_say("\n");
 }
 
 static void
-blade_gpu_reset(void)
+blade_gpu_reset(bool video)
 {
 	blade_gpu &g = blade_gpu_chip;
+	const uint32_t base = video ? GPU_VIDEO_BASE : GPU_BASE;
+	uint32_t which = video ? GPU_VIDEO_RESET : 1u << 1;     // the one engine alone
 	int ready = 0, done = 0;
+	bool scaler = false;
 
-	g.write(GPU_BASE + 0xd0, GPU_MASKED_ON(1));     // may I?
-	for (; ready < 1000 && !(g.read(GPU_BASE + 0xd0) & 2); ready++) {
+	g.write(base + 0xd0, GPU_MASKED_ON(1));         // may I?
+	for (; ready < 1000 && !(g.read(base + 0xd0) & 2); ready++) {
 		IODelay(10);
 	}
-	g.write(0x941c, 1u << 1);                       // the render engine alone
-	for (; done < 5000 && (g.read(0x941c) & 2); done++) {
+	if (video && (g.read(base + 0x890) & 1)) {      // it holds the scaler: both or neither
+		scaler = true;
+		g.write(base + 0x88c, g.read(base + 0x88c) | 1);
+		for (int i = 0; i < 100 && !(g.read(base + 0x890) & 2); i++) {
+			IODelay(10);
+		}
+		which |= g.read(base + 0x890) & 1 ? GPU_SCALER_RESET : 0;
+	}
+	g.write(0x941c, which);
+	for (; done < 5000 && (g.read(0x941c) & which); done++) {
 		IODelay(10);
 	}
-	g.write(GPU_BASE + 0xd0, GPU_MASKED_OFF(1));
-	blade_say("blade-gpu: engine reset, asked %d, took %d\n", ready * 10, done * 10);
-	blade_gpu_settings();
+	if (scaler) {
+		g.write(base + 0x88c, g.read(base + 0x88c) & ~1u);
+	}
+	g.write(base + 0xd0, GPU_MASKED_OFF(1));
+	blade_say("blade-gpu: %sengine reset, asked %d, took %d\n", video ? "VIDEO " : "", ready * 10, done * 10);
+	if (video) {
+		blade_gpu_video_settings();
+	} else {
+		blade_gpu_settings();
+	}
 }
 
 static uint32_t
-blade_gpu_report(uint32_t at)
+blade_gpu_report(const volatile uint32_t *reports, uint32_t at)
 {
-	blade_gpu_flush((void *)(uintptr_t)(blade_gpu_reports + at), 4);
-	return blade_gpu_reports[at];
+	blade_gpu_flush((void *)(uintptr_t)(reports + at), 4);
+	return reports[at];
 }
 
 // Runs one list to its end. No lock. False: it hung.
@@ -422,7 +500,10 @@ blade_gpu_job(const gpu_job *job)
 	blade_gpu_engine *e = (blade_gpu_engine *)job->queue->engine;
 	uint32_t *ring = (uint32_t *)(void *)(e->pages->at + GPU_CONTEXT_PAGES * 4096);
 	uint32_t *image = (uint32_t *)(void *)(e->pages->at + 4096);
-	const uint32_t size = GPU_RING_PAGES * 4096, before = blade_gpu_report(0x2f);
+	const bool video = job->queue->video;
+	const uint32_t base = video ? GPU_VIDEO_BASE : GPU_BASE;
+	const volatile uint32_t *reports = video ? blade_gpu_video_reports : blade_gpu_reports;
+	const uint32_t size = GPU_RING_PAGES * 4096, before = blade_gpu_report(reports, 0x2f);
 	static uint32_t runs;
 	static bool told;
 
@@ -431,7 +512,8 @@ blade_gpu_job(const gpu_job *job)
 		blade_gpu_flush((uint8_t *)ring + e->tail, size - e->tail);
 		e->tail = 0;
 	}
-	uint32_t words = gpu_run(ring + e->tail / 4, job->address, GPU_WINDOW, job->fence, !e->ran, blade_gpu_early_depth);
+	uint32_t words = video ? gpu_run_video(ring + e->tail / 4, job->address, GPU_WINDOW, job->fence) :
+	    gpu_run(ring + e->tail / 4, job->address, GPU_WINDOW, job->fence, !e->ran, blade_gpu_early_depth);
 	blade_gpu_flush((uint8_t *)ring + e->tail, words * 4);
 	e->tail = (e->tail + words * 4) % size;
 	image[CTX_TAIL] = e->tail;
@@ -439,12 +521,12 @@ blade_gpu_job(const gpu_job *job)
 	blade_gpu_flush(image, 4096);
 	OSSynchronizeIO();
 
-	uint64_t descriptor = gpu_descriptor(e->address, GPU_RENDER, (++runs & 0x3ff) + 1);
-	g.write(GPU_BASE + 0x510, (uint32_t)descriptor);
-	g.write(GPU_BASE + 0x514, (uint32_t)(descriptor >> 32));
-	g.write(GPU_BASE + 0x518, 0);
-	g.write(GPU_BASE + 0x51c, 0);
-	g.write(GPU_BASE + 0x550, 1);
+	uint64_t descriptor = gpu_descriptor(e->address, video ? GPU_VIDEO : GPU_RENDER, (++runs & 0x3ff) + 1);
+	g.write(base + 0x510, (uint32_t)descriptor);
+	g.write(base + 0x514, (uint32_t)(descriptor >> 32));
+	g.write(base + 0x518, 0);
+	g.write(base + 0x51c, 0);
+	g.write(base + 0x550, 1);
 
 	const uint64_t start = gpu_now();
 	volatile uint64_t *seen = (volatile uint64_t *)(volatile void *)blade_gpu_results;
@@ -454,7 +536,7 @@ blade_gpu_job(const gpu_job *job)
 			break;
 		}
 		uint64_t spent = gpu_now() - start;
-		if (spent > 8000000000ull) {
+		if (spent > (video ? 2000000000ull : 8000000000ull)) {  // the desktop waits meanwhile
 			return false;
 		}
 		if (spent < 250000) {
@@ -470,13 +552,18 @@ blade_gpu_job(const gpu_job *job)
 	// The context is ours again only when the engine reports that it went idle: it still writes the registers back.
 	uint32_t idle = 0, at = 0;
 	for (; idle < 1000; idle++) {
-		at = blade_gpu_report(0x2f);
-		if (at != before && at < 12 && (blade_gpu_report(0x10 + at * 2) >> 15 & 0x7ff) == 0x7ff) {
+		at = blade_gpu_report(reports, 0x2f);
+		if (at != before && at < 12 && (blade_gpu_report(reports, 0x10 + at * 2) >> 15 & 0x7ff) == 0x7ff) {
 			break;
 		}
 		IODelay(2);
 	}
 	e->ran = true;
+	static uint32_t videos;
+	if (video && videos < 8) {
+		videos++;
+		blade_say("blade-video: list %llu finished in %llu us, idle after %u us, report %u to %u\n", job->fence, (gpu_now() - start) / 1000, idle * 2, before, at);
+	}
 	if (idle == 1000 && !told) {
 		told = true;
 		blade_gpu_tell("no word that it went idle", job);
@@ -548,7 +635,8 @@ blade_gpu_worker(void *, wait_result_t)
 			}
 			continue;
 		}
-		bool refuse = job.queue->banned || blade_gpu_hangs >= 8;
+		const bool video = job.queue->video;
+		bool refuse = job.queue->banned || (video ? blade_gpu_video_hangs >= 3 : blade_gpu_hangs >= 8);
 		gpu_unlock();
 		if (job.fence == 1) {
 			blade_say("blade-gpu: next, the first list\n");
@@ -573,9 +661,9 @@ blade_gpu_worker(void *, wait_result_t)
 			busy = longest = lists = 0;
 		}
 		if (!good && !refuse) {
-			blade_gpu_hangs++;
+			(video ? blade_gpu_video_hangs : blade_gpu_hangs)++;
 			blade_gpu_tell("HUNG", &job);
-			blade_gpu_reset();
+			blade_gpu_reset(video);
 			((blade_gpu_engine *)job.queue->engine)->ran = true;
 		}
 		gpu_lock();
@@ -606,6 +694,8 @@ public:
 	using IOService::callPlatformFunction;
 };
 OSDefineMetaClassAndStructors(BladeGPU, IOService);
+extern "C" bool blade_is_gpu_service(void *object);                          // for the one exception in darwin27/safari_gpu.inc
+extern "C" bool blade_is_gpu_service(void *object) { return OSDynamicCast(BladeGPU, (OSObject *)object) != nullptr; }
 static BladeGPU *blade_gpu_service;
 
 // Named as Apple's: sandboxes let programs that draw open a user client of this name on an IOAccelerator (metal/kext).

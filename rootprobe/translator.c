@@ -91,6 +91,16 @@ blade_tr_vnode(const struct blade_tf_entry *e, vnode_t parent, vnode_t own, vnod
 	lck_mtx_lock(&blade_tr_lock);
 	if (n->vp != NULLVP) {
 		error = own != NULLVP && n->own != own ? ESTALE : vnode_getwithref(n->vp);
+		if (!error && own != NULLVP) {          /* the system volume's number changes during the start: mount ran before that */
+			struct vnode_attr now;
+			VATTR_INIT(&now);
+			VATTR_WANTED(&now, va_fsid);
+			VATTR_WANTED(&now, va_fileid);
+			if (vnode_getattr(own, &now, vfs_context_kernel()) == 0) {
+				n->fsid = now.va_fsid;
+				n->fileid = now.va_fileid;
+			}
+		}
 		if (!error) {
 			*vpp = n->vp;
 		}

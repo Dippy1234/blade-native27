@@ -16,6 +16,7 @@ require(f'"{new["volume"]}"' in binding and '#define BLADE_INTERNAL_ROOT 1' in b
 W.paired=lambda system:folder
 require(W.INTERNAL_ARGS.count(' blade-setup-done=1')==1)
 W.INTERNAL_ARGS=' -v'+W.INTERNAL_ARGS.replace(' blade-setup-done=1','')+f' blade-translator=1 blade-cryptexes={new["build"]} blade-log=MenuBarAgent,containermanager,secinitd'
+W.INTERNAL_ARGS+=' blade-gpu-clock=1350'            # the owner's wish, 2026-12-22; above the chip's own limit the driver would stay at 200 MHz
 out=Path('build/trial-26C91')
 if out.exists():shutil.rmtree(out)
 out.mkdir()

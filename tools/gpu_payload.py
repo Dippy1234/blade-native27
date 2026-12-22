@@ -3,7 +3,7 @@
 rootprobe/darwin27/gpu_files.inc writes them to the Data volume once for each new version. The install step itself
 writes only the boot partition.
 """
-import hashlib,struct,subprocess,sys,zlib
+import hashlib,re,struct,subprocess,sys,zlib
 from pathlib import Path
 from inspect_macho import require
 import metal_bundle
@@ -75,15 +75,52 @@ def for_chip(data,surface):
     require(data.count(old)==1 and data.count(BLADE_CHIP.to_bytes(4,'little'))==1)
     return data.replace(old,CHIP+SURFACE_CHIP.to_bytes(4,'little')) if surface else data
 
+# Mesa 26.3.1 gives every program about ten pools of 2 MB, and slabs of 2 MB for small buffers, on chips of our age. 38 programs held
+# some 800 MB that way (2026-12-22). Offsets in our build, which has its code at file offset 0 onwards:
+#   anv_state_pool_init     the 2 MB minimum is for version 110 and up; ours is 120, now 127 and up: a pool starts with what it asks for
+#   anv_device_alloc_bo     a buffer of 1 MB or more is rounded up to 2 MB steps. Now from 2 MB. NEEDED with the first one: a pool grows by
+#                           doubling at fixed addresses, and its 1 MB piece at 1 MB would otherwise reach over the piece at 2 MB
+#   anv_bo_vma_alloc_or_close   the same limit for 2 MB steps in the address
+#   anv_slab_alloc          slabs of at least 256 KB. Slabs and pools are never taken from slabs (flags 0x400000 and 0x20)
+POOLS=((0x9d4c,'8379086e440f4ce0','8379087f440f4ce0'),
+       (0xb591,'4981fd000010007226','4981fd000020007226'),
+       (0xc39c,'49817e4000001000720e','49817e4000002000720e'),
+       (0x7349c,'3d01002000ba000020000f43d0','3d01000400ba000004000f43d0'))
+
+def small_pools(data):
+    data=bytearray(data)
+    for at,old,new in POOLS:
+        old,new=bytes.fromhex(old),bytes.fromhex(new)
+        require(len(old)==len(new) and data[at:at+len(old)]==old)
+        data[at:at+len(new)]=new
+    return bytes(data)
+
+def for_safari(data):
+    """Mesa's door to the kernel opens /dev/null for reading and writing, only to have a file number to go by. Safari's graphics program
+    (com.apple.WebKit.GPU) may not, and so found no GPU. It may read /usr/lib, as every program may: open that, for reading."""
+    data=bytearray(data);code=b'\xbe\x02\x00\x00\x01\x31\xc0\xe8'                    # mov esi, O_RDWR|O_CLOEXEC; xor eax, eax; call open
+    text=data.find(b'/dev/null\0');require(text>0 and data.count(b'/dev/null\0')==1)
+    places=[m.start() for m in re.finditer(re.escape(code),data) if data[m.start()-7:m.start()-4]==b'\x48\x8d\x3d'
+            and m.start()+struct.unpack_from('<i',data,m.start()-4)[0]==text]
+    require(len(places)==1)
+    data[places[0]+1]=0;data[text:text+10]=b'/usr/lib\0\0'
+    return bytes(data)
+
+def signed(*files):
+    """macOS stops a program that loads a file changed after it was signed, and the whole desktop loads these. A build with one is no build."""
+    if sys.platform!='darwin':return
+    for f in files:require(subprocess.run(['/usr/bin/codesign','--verify',f]).returncode==0)
+
 def build(folder,surface=False):
     """Compiles and packs. Returns the object to link."""
     driver,check=folder/'libvulkan_intel.dylib',folder/'gpu-check'
-    driver.write_bytes(for_chip(MESA.read_bytes(),surface))
+    driver.write_bytes(for_safari(for_chip(small_pools(MESA.read_bytes()),surface)))     # before the signature is renewed (strip, fixnulls.py)
     started=[metal_bundle.start_plugin(folder),metal_bundle.start_check(folder)]
     subprocess.run(['llvm-strip','-x',driver],check=True)
     print(clear_missing(driver))
     subprocess.run([CLANG,'-O2','-Wall','-Wextra','-Werror','-Ibuild/mesa/src/include','-framework','IOKit','-o',check,'gpucheck/gpu_check.c'],check=True)
     require(all([p.wait()==0 for p in started]))
+    signed(driver,check,folder/'BladeMetal',folder/'metal-check',*(Path('private/metal')/n for n in metal_bundle.LIBRARIES))
     bundle=metal_bundle.BUNDLE
     files=[(DRIVER,0o755,driver.read_bytes()),
            *((f'{bundle}/Frameworks/{n}',0o755,metal_bundle.library(n)) for n in metal_bundle.LIBRARIES),

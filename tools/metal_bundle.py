@@ -16,6 +16,23 @@ LIBRARIES={'libxnu_m2v.dylib':'d5504781b28c8d7a','libvulkan.1.dylib':'244e2bc987
 PLUGIN=(('/Frameworks/libvulkan_virtio.dylib','/Frameworks/libvulkan_intel.dylib',1),
         ('IOServiceMatching("XnuDrm")','IOServiceMatching("BladeGPU")',1),
         ('IOServiceMatching("XnuCpuMetalAccelerator")','IOServiceMatching("BladeMetalAccelerator")',3))
+# The video decoder on the chip (video/plugin): offered to macOS in the two programs that decode for others, Safari's graphics program and the
+# shared helper. Behind the device and on another thread, as VideoToolbox may be loading us. Without the file (it is no part of the kernel): nothing.
+PLUGIN+=(('    std::string loader = contentsDir.empty() ? "libvulkan.1.dylib" : (contentsDir + "/Frameworks/libvulkan.1.dylib");\n',r"""    static dispatch_once_t bladeVideoOnce;
+    dispatch_once(&bladeVideoOnce, ^{
+        const char *me = getprogname();
+        if (contentsDir.empty() || !me || (strcmp(me, "com.apple.WebKit.GPU") && strcmp(me, "VTDecoderXPCService"))) return;
+        const std::string video = contentsDir + "/Frameworks/BladeVideo.dylib";
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if (access(video.c_str(), R_OK)) return;
+            void *lib = dlopen(video.c_str(), RTLD_NOW | RTLD_LOCAL);
+            auto offer = lib ? (int (*)(void))dlsym(lib, "BladeVideo_Register") : nullptr;
+            const int r = offer ? offer() : -1;
+            os_log(OS_LOG_DEFAULT, "blade-video: offered in %{public}s: %d %{public}s", getprogname(), r, offer ? "" : (dlerror() ?: "?"));
+        });
+    });
+    std::string loader = contentsDir.empty() ? "libvulkan.1.dylib" : (contentsDir + "/Frameworks/libvulkan.1.dylib");
+""",1),)
 # CoreDisplay (26B131) keeps "this colour step is done by the GPU" from one picture to the next: after one picture that fell
 # back, all the later ones get an extra pass over the whole screen, until the screen's colour space changes. WindowServer
 # logs that state (blade-pipe:), and gives the steps back to the display as CoreDisplay itself does after such a change
@@ -566,6 +583,11 @@ PANEL+=(('	SInt32 fValue = 768;\n	bool fSaid = false;\n	void publish();\n',
     ('	// Boot display marker; IOGraphics/AppleDisplay populates IOFBConfig and display properties itself.\n	setProperty("AAPL,boot-display", kOSBooleanTrue);\n',
      """	// Boot display marker; IOGraphics/AppleDisplay populates IOFBConfig and display properties itself.
 	setProperty("AAPL,boot-display", kOSBooleanTrue);
+	// The steps of macOS's gamma table, 256 when nothing is said. CoreDisplay works the table out anew for every picture, each step
+	// on up to eight threads that wait for one lock (AddEOTF: most of WindowServer's processor time), and this pipe throws it away.
+	uint32_t steps = 16;
+	PE_parse_boot_argn("blade-gamma", &steps, sizeof(steps));
+	if (steps >= 2 && steps <= 1024) setProperty(kIOFBGammaCountKey, (uint64_t)steps, 32);
 	uint32_t hidpi = 1;
 	PE_parse_boot_argn("blade-hidpi", &hidpi, sizeof(hidpi));
 	if (hidpi) {
@@ -591,6 +613,19 @@ PANEL+=(('	SInt32 fValue = 768;\n	bool fSaid = false;\n	void publish();\n',
 		fScaledOwn = fScaledCount;
 		setProperty("BladePanelSize", (uint64_t)fVideo.v_width << 16 | fVideo.v_height, 32);
 	}
+""",1),
+    # What WindowServer says of itself: 1 running; 2 to 4 changing over, and then CoreDisplay does all of its colour work for every picture.
+    ("""	case 0x77736161u: // 'wsaa' (kIOWSAA)
+		return kIOReturnSuccess;
+""","""	case 0x77736161u: // 'wsaa' (kIOWSAA)
+		if (attribute == 0x77736161u) {
+			static uint32_t said;
+			if (said < 40) {
+				said++;
+				IOLog("blade-wsaa: %x\\n", (unsigned)value);
+			}
+		}
+		return kIOReturnSuccess;
 """,1),
     ("""bool XnuAppleIntelFramebuffer::sizeOf(IODisplayModeID mode, uint32_t *w, uint32_t *h) const
 {
@@ -887,7 +922,7 @@ def changed(path,pairs):
 # spare ones ready. On 16 GB that was about 300 MB for each small program. Memory::new, the five places with that 64 MB: (offset in
 # the file, bytes before it). Its other tests for "64 MB or more" stay, so there are no spares. A request over half a block still
 # gets a block of its own size.
-BLOCK=16<<20
+BLOCK=4<<20                         # 16 MB until 2026-12-22; the library itself goes down to 1 MB
 BLOCK_SITES=((0x18115c1,'4881fe'),(0x18115f0,'4881fe'),(0x18115f9,'be'),(0x181166c,'4881ff'),(0x1811675,'bf'))
 
 def small_blocks(data):

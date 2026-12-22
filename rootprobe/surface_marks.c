@@ -226,6 +226,36 @@ kernel_debug_string_early(const char *message)
 	blade_kdse_orig(message);
 }
 
+extern int vsnprintf(char *, __SIZE_TYPE__, const char *, va_list);
+
+/* The panic message with its real values, in pieces that fit one column: it breaks at line ends and after commas. */
+static void
+blade_panic_text(const char *text)
+{
+	while (*text) {
+		char piece[49];
+		unsigned n = 0, comma = 0;
+		while (text[n] && text[n] != '\n' && n < 48) {
+			piece[n] = text[n];
+			n++;
+			if (piece[n - 1] == ',') {
+				comma = n;
+			}
+		}
+		if (n == 48 && text[n] && text[n] != '\n' && text[n] != ',' && comma) {
+			n = comma;
+		}
+		piece[n] = 0;
+		if (n) {
+			blade_write(piece, 0x00ff8080);
+		}
+		text += n;
+		while (*text == '\n' || *text == ' ' || (n == 48 && *text == ',')) {
+			text++;
+		}
+	}
+}
+
 #undef panic
 void
 panic(const char *str, ...)
@@ -239,15 +269,38 @@ panic(const char *str, ...)
 	unsigned stride, width, height;
 	volatile uint32_t *s = blade_screen(&stride, &width, &height);
 	if (s) {
-		for (unsigned y = 0; y < 24; y++) {
+		for (unsigned y = 0; y < height; y++) {         // the old text goes too: it made the message unreadable
 			for (unsigned x = 0; x < width; x++) {
-				s[y * stride + x] = 0x00e00000;
+				s[y * stride + x] = y < 24 ? 0x00e00000 : 0;
 			}
 		}
 		__asm__ volatile ("wbinvd" ::: "memory");
+		blade_line = 0;
 	}
 	blade_write("PANIC:", 0x00ff4040);
 	blade_write(str, 0x00ff4040);
+	{
+		static char text[1200];
+		va_list values;
+		va_start(values, str);
+		vsnprintf(text, sizeof(text), str, values);
+		va_end(values);
+		blade_panic_text(text);
+		// Who called whom, from the saved frame pointers; the kernel is never moved, so these addresses can be looked up.
+		uint64_t *frame = __builtin_frame_address(0);
+		for (unsigned i = 0; i < 16 && (uint64_t)frame >= HIGH && !((uint64_t)frame & 7); i++) {
+			uint64_t *next = (uint64_t *)frame[0], back = frame[1];
+			char line[24] = "from ";
+			for (unsigned k = 0; k < 16; k++) {
+				line[5 + k] = "0123456789abcdef"[(back >> (60 - 4 * k)) & 15];
+			}
+			blade_write(line, 0x00ffff80);
+			if (next <= frame) {
+				break;
+			}
+			frame = next;
+		}
+	}
 	{   // Raw processor answers and the kernel's own record of them, for the CPU checks.
 		uint32_t r[13];
 		uint32_t a, b, c, d;

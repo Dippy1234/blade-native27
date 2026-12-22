@@ -11,7 +11,7 @@ enum {  // words of the register image, value slots
 	CTX_CONTROL = 3, CTX_HEAD = 5, CTX_TAIL = 7, CTX_START = 9, CTX_RING_CTL = 11, CTX_PML4_HIGH = 49, CTX_PML4_LOW = 51,
 	CTX_WORDS = 1024
 };
-enum { GPU_RENDER = 0, GPU_COPY = 3 };  // engine classes
+enum { GPU_RENDER = 0, GPU_VIDEO = 1, GPU_COPY = 3 };  // engine classes
 
 static inline void
 gpu_context_image(uint32_t *image, uint32_t base, uint64_t pml4, uint32_t ring, uint32_t ring_size, uint32_t tail, int engine)

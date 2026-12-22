@@ -100,3 +100,61 @@ gpu_run(uint32_t *to, uint64_t list, uint32_t result, uint64_t fence, bool fresh
 	}
 	return at;
 }
+
+// ---- the video engine (first decoder box): numbers from Linux 6.12's i915 (intel_gt_regs.h, intel_engine_regs.h, gen8_engine_cs.c)
+enum {
+	GPU_VIDEO_BASE = 0x1c0000, GPU_VIDEO_WAKE = 0xa540, GPU_VIDEO_AWAKE = 0xd50, GPU_VIDEO_FUSE = 0x9140, GPU_VIDEO_RESET = 1 << 5,
+	GPU_SCALER_RESET = 1 << 17, GPU_VIDEO_AUX = 0x4218
+};
+
+// Its own settings, from its base. The first is one of the chip's known faults (Wa_14011060649), the second reads commands cached.
+static const struct gpu_setting gpu_video_settings[] = {
+	{0x3f10, 1u << 22, 1u << 22}, {0xc4, ~0u, 0x3fff0306}, {0x98, ~0u, 0xffffffff}, {0x29c, ~0u, GPU_MASKED_ON(1u << 3)},
+	{0x9c, ~0u, GPU_MASKED_OFF(1u << 8)},
+};
+
+// One list on the video engine: forget old translations and contents, run, write everything back, then store `fence` at `result`.
+// No 3D commands exist here. `list` 0: nothing to run. `result` + 64 is scratch. Both global. Returns words, always even.
+static inline uint32_t
+gpu_run_video(uint32_t *to, uint64_t list, uint32_t result, uint64_t fence)
+{
+	uint32_t at = 0;
+
+	to[at++] = 0x08u << 23 | 1;                             // arbitration on
+	to[at++] = 0x05u << 23 | 1u << 8 | 1;                   // do not read ahead past what follows
+	to[at++] = 0x26u << 23 | 1u << 18 | 1u << 14 | 1u << 7 | 2;     // forget: translations, video caches
+	to[at++] = (result + 64) | 4;
+	to[at++] = 0;
+	to[at++] = 0;
+	to[at++] = 0x11020001;                                  // forget the compression map, and wait for it
+	to[at++] = GPU_VIDEO_AUX;
+	to[at++] = 1;
+	to[at++] = 0x0e01c003;
+	to[at++] = 0;
+	to[at++] = GPU_VIDEO_AUX;
+	to[at++] = 0;
+	to[at++] = 0;
+	to[at++] = 0x05u << 23 | 1u << 8;
+	if (list) {
+		to[at++] = 0x31u << 23 | 1u << 8 | 1;
+		to[at++] = (uint32_t)list;
+		to[at++] = (uint32_t)(list >> 32);
+	}
+	to[at++] = 0x26u << 23 | 2;                             // wait for the work and write it back
+	to[at++] = 0;
+	to[at++] = 0;
+	to[at++] = 0;
+	to[at++] = 0x20u << 23 | 1u << 22 | 2;                  // the upper half first: the lower one says that it is done
+	to[at++] = result + 4;
+	to[at++] = 0;
+	to[at++] = (uint32_t)(fence >> 32);
+	to[at++] = 0x26u << 23 | 1u << 14 | 2;
+	to[at++] = result | 4;
+	to[at++] = 0;
+	to[at++] = (uint32_t)fence;
+	to[at++] = 0x08u << 23 | 1;
+	if (at & 1) {
+		to[at++] = 0;
+	}
+	return at;
+}

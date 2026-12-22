@@ -1,12 +1,13 @@
 #!/bin/bash
 export DYLD_SHARED_CACHE_DIR=/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld    # quiets "open() failed due to 2"
-# Makes the laptop start macOS 27.3.1 without the USB stick. Run it in 27.2.1, with the BLADE stick plugged in.
+# Makes the laptop start macOS 27.3.1 without the USB stick. Run it in 27.2.1 or 27.3.1, with the BLADE stick plugged in.
+#   sudo bash tools/install_main.sh --check  looks only
 #   sudo bash tools/install_main.sh          sudo bash tools/install_main.sh --undo    the kernel that was there before
 # Writes two files, MAC.EFI and FLAT.BIN, on the laptop's start-up partition (disk0s1), which has room for one kernel only: 27.2.1 then starts
 # from the stick. So the stick is read and checked first. The macOS volumes, the start-up picker and the firmware settings are not touched.
 set -euo pipefail
 stop() { echo; echo "STOPPED: $1"; exit 1; }
-root="$(cd "$(dirname "$0")/.." && pwd)"; mode="${1:-}"; case "$mode" in ""|--undo) ;; *) stop "unknown option $mode";; esac
+root="$(cd "$(dirname "$0")/.." && pwd)"; mode="${1:-}"; case "$mode" in ""|--undo|--check) ;; *) stop "unknown option $mode";; esac
 test="${BLADE_TEST:-}"; build="${test:+$test/build}"; build="${build:-$root/build}"; new="$build/trial-26C91"; menu="$build/usb-menu"
 sum() { shasum -a 256 "$1" | cut -c1-64; }
 same() { [ -f "$1" ] && [ "$(sum "$1")" = "$2" ]; }
@@ -17,12 +18,12 @@ trap let_go EXIT
 open_part() {                                                   # open_part DEVICE rdonly|rw PRETEND-FOLDER
   if [ -n "$test" ]; then at="$test/$3"; return; fi
   at="$(mktemp -d /private/tmp/blade-main.XXXXXX)"
-  if [ "$2" = rdonly ]; then mount -t msdos -o rdonly,nobrowse "$1" "$at"; else mount -t msdos -o nobrowse "$1" "$at"; fi || { rmdir "$at"; at=""; stop "$1 does not open. Restart, and run this again."; }
+  if [ "$2" = rdonly ]; then /sbin/mount_msdos -o rdonly,nobrowse "$1" "$at"; else /sbin/mount_msdos -o nobrowse "$1" "$at"; fi || { rmdir "$at"; at=""; stop "$1 does not open. Restart, and run this again."; }
 }
 stick=""
 if [ -z "$test" ]; then
   [ "$(id -u)" -eq 0 ] || stop "run it with sudo"
-  [ "$(sw_vers -buildVersion)" = 26B131 ] || stop "run it in macOS 27.2.1"
+  case "$(sw_vers -buildVersion)" in 26B131|26C91) ;; *) stop "run it in macOS 27.2.1 or 27.3.1";; esac
   disk="$(diskutil info -plist disk0)"; part="$(diskutil info -plist disk0s1)"
   [ "$(field "$disk" Internal)" = true ] && [ "$(field "$part" Content)" = EFI ] && [ "$(field "$part" ParentWholeDisk)" = disk0 ] || stop "the laptop's start-up partition is not where it should be"
   want_group="$(plutil -extract group raw -o - "$new/trial.json")"
@@ -34,18 +35,25 @@ if [ -z "$test" ]; then
   diskutil unmount "$stick" >/dev/null 2>&1 || true; diskutil unmount disk0s1 >/dev/null 2>&1 || true
 fi
 efi_sum="$(plutil -extract efi raw -o - "$new/trial.json")"; flat_sum="$(plutil -extract flat raw -o - "$new/trial.json")"
-if [ "$mode" = "" ]; then
+if [ "$mode" != --undo ]; then
   echo "1. Checking the new kernel's files"
   same "$new/MAC.EFI" "$efi_sum" && same "$new/FLAT.BIN" "$flat_sum" || stop "the new files are damaged"
-  echo "2. Checking that 27.2.1 can start from the stick (only read)"
+  echo "2. Checking that the laptop can be started from the stick (only read)"
   open_part "$stick" rdonly stick
-  for f in BOOTX64.EFI MAC.EFI FLAT.BIN MODEL.EFI TEST.BIN; do
+  files="BOOTX64.EFI MAC.EFI FLAT.BIN MODEL.EFI TEST.BIN"; tool=usb_menu.sh
+  if [ -f "$build/stick-safe/SUMS" ]; then menu="$build/stick-safe"; files="BOOTX64.EFI MAC.EFI FLAT.BIN"; tool=backup_efi.sh; fi    # tools/backup_efi.sh was there
+  for f in $files; do
     p="$at/EFI/BLADE27/$f"; [ $f != BOOTX64.EFI ] || p="$at/EFI/BOOT/$f"
-    same "$p" "$(awk -v f=$f '$2==f{print $1}' "$menu/SUMS")" || stop "$f on the stick is not right. Run: sudo bash $root/tools/usb_menu.sh"
+    same "$p" "$(awk -v f=$f '$2==f{print $1}' "$menu/SUMS")" || stop "$f on the stick is not right. Run: sudo bash $root/tools/$tool"
   done
   let_go; from="$new"
+  if [ "$mode" = --check ]; then echo "The stick and the new kernel are fine. Nothing was changed."; exit 0; fi
 else
-  from="$(ls -d "$build"/main-backup-*/COMPLETE 2>/dev/null | tail -1)"; [ -n "$from" ] || stop "there is no backup"
+  from=""                                                       # the newest by time (names mix two time zones), and only one for the macOS that is on the drive
+  while IFS= read -r c; do
+    if LC_ALL=C grep -aq "${BLADE_TEST_MARK:-<string>26C91</string>}" "${c%/COMPLETE}/FLAT.BIN"; then from="$c"; break; fi
+  done < <(ls -t "$build"/main-backup-*/COMPLETE 2>/dev/null)
+  [ -n "$from" ] || stop "there is no backup of a 27.3.1 kernel. Nothing was changed."
   from="${from%/COMPLETE}"; efi_sum="$(awk '$2=="MAC.EFI"{print $1}' "$from/SUMS")"; flat_sum="$(awk '$2=="FLAT.BIN"{print $1}' "$from/SUMS")"
   same "$from/MAC.EFI" "$efi_sum" && same "$from/FLAT.BIN" "$flat_sum" || stop "the backup is damaged"
 fi
@@ -55,7 +63,12 @@ open_part /dev/disk0s1 rw main; to="$at/EFI/BLADE27"
 [ -f "$to/MAC.EFI" ] && [ -f "$to/FLAT.BIN" ] && [ -f "$at/EFI/BOOT/BOOTX64.EFI" ] || stop "this does not look like the laptop's start-up partition. Nothing was changed."
 if same "$to/MAC.EFI" "$efi_sum" && same "$to/FLAT.BIN" "$flat_sum"; then let_go; echo "DONE: it is there already."; exit 0; fi
 back=""
-if [ "$mode" = "" ]; then
+bad=""                                                           # a kernel known to crash (build/faulty) is not worth keeping: --undo would bring it back
+for j in "$build"/faulty/*/trial.json; do
+  if [ -f "$j" ] && same "$to/FLAT.BIN" "$(plutil -extract flat raw -o - "$j" 2>/dev/null || echo none)"; then bad=1; fi
+done
+if [ "$mode" = "" ] && [ -n "$bad" ]; then echo "4. The present kernel is the one that crashes: not kept. --undo gives the one before it."
+elif [ "$mode" = "" ]; then
   back="$build/main-backup-$(date +%Y%m%d-%H%M%S)"; echo "4. Backing up the present kernel to $back"
   mkdir "$back"; cp "$to/MAC.EFI" "$to/FLAT.BIN" "$back/"
   for f in MAC.EFI FLAT.BIN; do a="$(sum "$to/$f")"; [ "$(sum "$back/$f")" = "$a" ] || stop "the backup does not match. Nothing was changed."; echo "$a  $f" >> "$back/SUMS"; done
@@ -70,7 +83,7 @@ echo "5. Copying (do not switch off)"
 if ! write "$from" "$efi_sum" "$flat_sum"; then
   [ -n "$back" ] || stop "the copy failed. Start from the stick, and run this again."
   write "$back" "$(awk '$2=="MAC.EFI"{print $1}' "$back/SUMS")" "$(awk '$2=="FLAT.BIN"{print $1}' "$back/SUMS")" || stop "the copy failed, and so did putting the old kernel back. Start 27.2.1 from the stick, and tell Claude."
-  stop "the copy failed. The old kernel is back, and the laptop starts 27.2.1 as before."
+  stop "the copy failed. The old kernel is back, and the laptop starts as before."
 fi
 let_go
 echo "6. Reading it back"
@@ -78,4 +91,4 @@ open_part /dev/disk0s1 rdonly main; to="$at/EFI/BLADE27"
 same "$to/MAC.EFI" "$efi_sum" && same "$to/FLAT.BIN" "$flat_sum" || stop "the files read back are not right. Start from the stick, and run this again."
 let_go
 if [ "$mode" = --undo ]; then echo "DONE: the earlier kernel is back. The laptop starts it without the stick."
-else echo "DONE: the laptop now starts macOS 27.3.1 without the stick. 27.2.1 starts from the stick. Undo: sudo bash $root/tools/install_main.sh --undo"; fi
+else echo "DONE: the laptop now starts macOS 27.3.1 without the stick. The stick starts it too, if this fails. Undo: sudo bash $root/tools/install_main.sh --undo"; fi

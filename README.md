@@ -1,6 +1,6 @@
 # Blade Native 27: macOS 27 on the Surface Laptop Studio and the Razer Blade 15
 
-A source-built Apple XNU kernel (xnu-12377, Intel) that starts macOS 27.2.1 (26B131) directly on the hardware: no
+A source-built Apple XNU kernel (xnu-12377, Intel) that starts macOS 27 (27.2.1 and 27.3.1) directly on the hardware: no
 OpenCore, no Linux and no virtual machine underneath.
 
 ## Surface Laptop Studio (2021): macOS 27
@@ -28,10 +28,19 @@ Not tested: headphones and the headset microphone.
 Not yet: screen brightness, Bluetooth, full speed (the desktop still feels slow), USB sticks inside
 macOS 27 (FAT does not mount yet; Recovery reads them), Recovery on the internal drive, Software Update.
 
-**macOS 27.3.1 (26C91), trial of 22 December 2026:** it starts from the USB menu on Apple's unpatched system volume. Its programs are for Apple
-silicon only; a translator inside the kernel (made with [hao](https://github.com/lythka/hao)) runs them, and any other ARM program too. Working there: desktop, menu
-bar, Terminal, an ARM-only test program, Wi-Fi, Safari with web pages. Known faults: the Finder icon in the Dock is blank, Spotlight's
-service crashes. Program signature checks (AMFI) are off, so open only programs you trust. Software Update does not work on it.
+**macOS 27.3.1 (26C91), on the internal drive since 22 December 2026.** Apple's system volume is not patched and the Surface starts it without
+a stick. Its programs are for Apple silicon only; a translator inside the kernel (made with [hao](https://github.com/lythka/hao)) runs them, and
+any other ARM program too. Working there: desktop, menu bar, Wi-Fi, sound, microphone, touch, and:
+
+- **Battery status**: percentage, charging, time left (our BladeBattery driver, which only reads from the Surface's controller).
+- **Video on the graphics chip in Safari**: H.264 and VP9, YouTube at 1080p.
+- **Maps**: the kernel carries out the misaligned SSE instructions in Apple's map code that Intel chips refuse. Find My, Weather and
+  Journal crashed at the same place; they were not confirmed one by one.
+- The window server's load is about halved; memory use of the graphics driver is halved.
+
+Known faults on 27.3.1: Shortcuts does not start, Spotlight's helpers crash, the play/pause key does nothing, a media helper keeps about one
+core busy. Sleep is switched off, so an empty battery simply turns the laptop off. Not yet: brightness, Bluetooth, HEVC and AV1 video, WebGL,
+Software Update. Program signature checks (AMFI) are relaxed, so open only programs you trust.
 
 Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**. Handing the work to another AI
 assistant: **`docs/HANDOFF.md`** (state, rules, next steps).
@@ -65,10 +74,11 @@ This work stands on other people's projects and documentation. Thank you to all 
 **Projects this one builds on or learned from**
 - xnulinux by AFK-surf (XNU on Linux, the hosted Mac this project grew out of; its patches, XnuCpuMetal display and
   accelerator kexts and recipes): https://github.com/AFK-surf/xnulinux
-- hao by lythka (running arm64e macOS programs on Intel; sandbox headers, MIT licence in `rootprobe/darwin27/MIT.txt`):
+- hao by lythka (running arm64e macOS programs on Intel; sandbox headers, MIT licence in `rootprobe/darwin27/MIT.txt`; the misaligned SSE repair, `rootprobe/sse/LICENSE`):
   https://github.com/lythka/hao
 - metal2vulkan by steelbrain (Metal shaders translated to Vulkan): https://github.com/steelbrain/metal2vulkan
 - Mesa (Intel "anv" Vulkan driver, built for macOS here): https://gitlab.freedesktop.org/mesa/mesa
+- Linux's Surface battery driver by Maximilian Luz (the controller's battery commands and their layout): https://github.com/linux-surface/linux-surface
 - Linux kernel `xe` / DRM interface headers, Intel Corporation and others, MIT (`rootprobe/gpu/drm-uapi`):
   https://www.kernel.org
 - UniXNU: https://github.com/UniXNU/UniXNU , https://github.com/UniXNU/AdrenoMetal and https://unixnu.com

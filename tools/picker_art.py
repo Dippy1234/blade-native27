@@ -65,10 +65,10 @@ def text(words,size,colour='#ffffff'):
 
 PICTURES=[('drive',DRIVE),('gear',GEAR),('power',POWER),('restart',RESTART),
           ('mac',text('Macintosh HD',30)),('options',text('Options',30)),
-          ('safe',text('macOS 27.2.1',30)),('safenote',text('Safe copy',22,'#9a9a9a')),
+          ('safe',text('macOS 27.3.1',30)),('safenote',text('Backup',22,'#9a9a9a')),
           ('test',text('macOS 27.2.1',30)),('testnote',text('New sound (test)',22,'#9a9a9a')),
           ('model',text('macOS 27.2.1',30)),('modelnote',text('New sound, OLED name',22,'#9a9a9a')),
-          ('new',text('macOS 27.3.1',30)),('newnote',text('Trial',22,'#9a9a9a')),
+          ('new',text('macOS 27.3.1',30)),('newnote',text('Older',22,'#9a9a9a')),
           ('shutdown',text('Shut Down',22)),('restartlabel',text('Restart',22)),
           ('nostick',text('Plug in the BLADE stick for Options (Recovery)',22,'#9a9a9a')),
           ('starting',text('Starting ...',22,'#9a9a9a')),

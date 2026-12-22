@@ -20,7 +20,7 @@
 #include "drm-uapi/drm.h"
 #include "drm-uapi/xe_drm.h"
 
-struct gpu_facts { uint64_t memory, subslices, units; uint32_t device, revision, clock; };
+struct gpu_facts { uint64_t memory, subslices, units; uint32_t device, revision, clock, video; };
 struct gpu_pages { int fd; uint8_t *at; uint64_t size, physical; bool user; };
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake;
@@ -89,7 +89,7 @@ gpu_pages_free(gpu_pages *p)
 	if (!p->user) { munmap(p->at, p->size); close(p->fd); }
 	delete p;
 }
-static void gpu_facts(gpu_facts *f) { *f = {16ull << 30, 3, 0xffff, 0x9a60, 1, 19200000}; }
+static void gpu_facts(gpu_facts *f) { *f = {16ull << 30, 3, 0xffff, 0x9a60, 1, 19200000, 0}; }
 static void gpu_cycles(uint64_t *cycles, uint64_t *cpu, uint64_t *delta) { *cpu = gpu_now(); *cycles = *cpu * 12 / 625; *delta = 100; }
 struct gpu_queue;
 static int gpu_queue_make(gpu_queue *, uint64_t) { return 0; }

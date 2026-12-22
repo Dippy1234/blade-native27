@@ -25,7 +25,7 @@ struct gpu_queue {
 	int refs;
 	struct gpu_vm *space;        // none for a queue that only binds
 	uint64_t last;
-	bool banned;
+	bool banned, video;             // video: its lists go to the decoder
 	void *engine;
 };
 struct gpu_point { uint64_t point, fence; };
@@ -623,7 +623,7 @@ gpu_call_query(struct drm_xe_device_query *q)
 {
 	union {
 		uint64_t align[64];
-		struct { uint32_t n, pad; struct drm_xe_engine engine[1]; } engines;
+		struct { uint32_t n, pad; struct drm_xe_engine engine[2]; } engines;
 		struct { uint32_t n, pad; struct drm_xe_mem_region region[1]; } regions;
 		struct { uint32_t n, pad; uint64_t info[5]; } config;
 		struct { uint32_t n, pad; struct drm_xe_gt gt[1]; } gts;
@@ -641,6 +641,12 @@ gpu_call_query(struct drm_xe_device_query *q)
 		size = sizeof(a.engines);
 		a.engines.n = 1;
 		a.engines.engine[0].instance.engine_class = DRM_XE_ENGINE_CLASS_RENDER;
+		if (f.video > 1) {              // listed only on request: Mesa offers its programs one more kind of queue then
+			a.engines.n = 2;
+			a.engines.engine[1].instance.engine_class = DRM_XE_ENGINE_CLASS_VIDEO_DECODE;
+		} else {
+			size -= sizeof(a.engines.engine[1]);
+		}
 		break;
 	case DRM_XE_DEVICE_QUERY_MEM_REGIONS:
 		size = sizeof(a.regions);
@@ -958,13 +964,16 @@ gpu_call_queue(struct gpu_client *c, struct drm_xe_exec_queue_create *a)
 	struct gpu_vm *space = (struct gpu_vm *)gpu_find(c, a->vm_id, GPU_SPACE_OF);
 	struct drm_xe_engine_class_instance place;
 	struct gpu_queue *q;
+	struct gpu_facts f;
 	int error;
 
+	gpu_facts(&f);
 	if (a->width != 1 || !a->num_placements || (error = gpu_in(&place, a->instances, sizeof(place))) != 0) {
 		return EINVAL;
 	}
 	if (place.gt_id || (place.engine_class != DRM_XE_ENGINE_CLASS_VM_BIND &&
-	    (place.engine_class != DRM_XE_ENGINE_CLASS_RENDER || place.engine_instance))) {
+	    ((place.engine_class != DRM_XE_ENGINE_CLASS_RENDER && (place.engine_class != DRM_XE_ENGINE_CLASS_VIDEO_DECODE || !f.video)) ||
+	    place.engine_instance))) {
 		return EINVAL;
 	}
 	if (!space) {
@@ -974,7 +983,8 @@ gpu_call_queue(struct gpu_client *c, struct drm_xe_exec_queue_create *a)
 		return ENOMEM;
 	}
 	q->refs = 1;
-	if (place.engine_class == DRM_XE_ENGINE_CLASS_RENDER) {
+	q->video = place.engine_class == DRM_XE_ENGINE_CLASS_VIDEO_DECODE;
+	if (place.engine_class != DRM_XE_ENGINE_CLASS_VM_BIND) {
 		if ((error = gpu_queue_make(q, space->top->physical)) != 0) {
 			gpu_free(q, sizeof(*q));
 			return error;

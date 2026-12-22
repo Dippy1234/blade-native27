@@ -22,6 +22,8 @@ SURFACE_DISKS=('AppleDiskImages2','msdosfs','exfat','cd9660','udf')
 import trackpad_kexts
 import surface_kexts
 import touch_kext
+import sse_thunks
+import battery_kext
 import sound_kexts
 import surface_stage
 import wireless_kexts
@@ -456,6 +458,12 @@ DARWIN27_UNITS = {
 	}
 '''),
         ('int\nposix_spawn(proc_t ap,','#include "darwin27/spawn_attributes.inc"\nint\nposix_spawn(proc_t ap,'),
+        # single-jit (Safari's page processes) allows one area for code made at run time. In a translated program the translator has it, so
+        # Safari's JavaScript ran 17 times slower. Only programs started from the translator's slice (1 GiB into the file) are let off.
+        ('#define SINGLE_JIT_ENTITLEMENT "com.apple.security.cs.single-jit"\n',
+         '#define SINGLE_JIT_ENTITLEMENT "com.apple.security.cs.single-jit"\n'
+         '#define BLADE_TRANSLATED(p) ((p)->p_textoff == (off_t)0x40000000)\n'
+         '#define vm_map_single_jit(map) do { if (!BLADE_TRANSLATED(p)) { (vm_map_single_jit)(map); } } while (0)\n'),
         # The translator from the EFI (rootprobe/translator.c), only with blade-translator=1.
         ('struct execsw {\n','extern void blade_translator_start(void);\nextern void blade_translator_begin(struct image_params *imgp);\nextern int blade_translator_end(struct image_params *imgp);\nstruct execsw {\n'),
         ('encapsulated_binary:\n\t/* Limit','\tblade_translator_begin(imgp);\n\nencapsulated_binary:\n\t/* Limit'),
@@ -504,10 +512,14 @@ DARWIN27_UNITS = {
 	}
 #endif
 ''')],
+    'remaining/security__mac_file.c.o': [
+        ('int\nmac_file_check_mmap(struct ucred *cred, struct fileglob *fg, int prot,','#include "darwin27/safari_gpu.inc"\nint\nmac_file_check_mmap(struct ucred *cred, struct fileglob *fg, int prot,'),
+        ('\tMAC_CHECK(file_check_mmap, cred, fg, NULL, prot, flags, offset, &maxp);\n',
+         '\tMAC_CHECK(file_check_mmap, cred, fg, NULL, prot, flags, offset, &maxp);\n\terror = blade_driver_map(fg, prot, error);\n')],
     'remaining/security__mac_iokit.c.o': [
-        ('int\nmac_iokit_check_open_service(','#include "darwin27/iokit_deny.inc"\nint\nmac_iokit_check_open_service('),
+        ('int\nmac_iokit_check_open_service(','#include "darwin27/iokit_deny.inc"\nextern int blade_driver_open(void *service, int error);     /* safari_gpu.inc */\nint\nmac_iokit_check_open_service('),
         ('\tMAC_CHECK(iokit_check_open_service, cred, service, user_client_type);\n',
-         '\tMAC_CHECK(iokit_check_open_service, cred, service, user_client_type);\n\tblade_iokit_refused("iokit-open-service", user_client_type, error);\n'),
+         '\tMAC_CHECK(iokit_check_open_service, cred, service, user_client_type);\n\terror = blade_driver_open(service, error);\n\tblade_iokit_refused("iokit-open-service", user_client_type, error);\n'),
         ('\tMAC_CHECK(iokit_check_open, cred, user_client, user_client_type);\n',
          '\tMAC_CHECK(iokit_check_open, cred, user_client, user_client_type);\n\tblade_iokit_refused("iokit-open", user_client_type, error);\n')],
     'providers/security__mac_vfs.c.o': [
@@ -667,6 +679,31 @@ def lockdown_object(folder,build,objects):
     return obj
 
 
+def trap_object(folder,build,objects):
+    """Old-style SSE instructions on addresses that are no multiple of 16 are carried out by the kernel (rootprobe/sse)."""
+    source = Path('src/xnu/osfmk/i386/trap.c')
+    text = replace_once(source.read_text(),'void\nuser_trap(\n','#include "sse/blade_sse.inc"\n\nvoid\nuser_trap(\n')
+    text = replace_once(text,"""		exc = EXC_BAD_ACCESS;
+		code = EXC_I386_GPFLT;
+		subcode = err;
+""","""		if (err == 0 && is_saved_state64(saved_state) && blade_sse(thread, saved_state64(saved_state))) {
+			break;          /* carried out: go on behind it */
+		}
+		exc = EXC_BAD_ACCESS;
+		code = EXC_I386_GPFLT;
+		subcode = err;
+""")
+    local = folder/source.name
+    local.write_text(text)
+    obj = local.with_suffix('.o')
+    cc = json.loads((build/'entry/flags.json').read_text())
+    subprocess.run([*cc,'-include','meta_features.h','-std=gnu17','-Irootprobe','-I'+str(source.parent.resolve()),
+                    *APPLE,*NO_SSE,'-c',local,'-o',obj],check=True)
+    for variable in (False,True):
+        require(records(obj,True,variable)==records(objects/'intel/trap.o',True,variable))
+    return obj
+
+
 def acpi_archive(folder,build,objects,report,surface=False):
     source = Path('src/xnu/osfmk/i386/AT386/model_dep.c')
     original = source.read_text()
@@ -691,8 +728,9 @@ def acpi_archive(folder,build,objects,report,surface=False):
     result = folder/'intel-acpi.a'
     result.write_bytes(original_archive.read_bytes())
     compiled = [objects/name for name in report if name.startswith('intel/') and
-                name not in ('intel/model_dep.o','intel/machine_routines.o')]
+                name not in ('intel/model_dep.o','intel/machine_routines.o','intel/trap.o')]
     compiled.append(lockdown_object(folder,build,objects))
+    compiled.append(trap_object(folder,build,objects))
     if surface:
         # kernel_flags rebuilt cpuid.o from the Blade-only patch 0003 (model 0x8D). Use the same command on the
         # Surface copy (patch 0005, adds 0x8C), or the Surface stops at "Unsupported CPU" (seen 2026-12-21).
@@ -819,6 +857,9 @@ def main():
         args,source = recipe(build,build/'retry/bsd__vfs__kpi_vfs.c.o')
         members += [folder/'translator.o',translator_files.build(folder)]
         subprocess.run([*args,'-I'+str(Path(source).resolve().parent),'-Irootprobe',*APPLE,*NO_SSE,'-c','rootprobe/translator.c','-o',folder/'translator.o'],check=True)
+        members.append(folder/'sse.o')
+        (folder/'sse.S').write_text(sse_thunks.assembly(True))
+        subprocess.run(['clang','--target=x86_64-apple-macos26','-c',folder/'sse.S','-o',members[-1]],check=True)
         members.append(folder/'threads.o')
         compile_unit(build/'core/thread.json',Path('src/xnu/osfmk/kern/thread.c').resolve(),
                      Path('rootprobe/darwin27/threads.c').resolve(),members[-1],['-include',folder/'root_identity.h'])
@@ -842,7 +883,7 @@ def main():
     providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS) if options.surface else ())) \
         if options.desktop else ()
     collection = build_collection(kernel,folder/'collection',*(((*DARWIN27,*((*DISK_IMAGES,*MODEL) if options.surface and options.desktop else ())),providers) if options.launchd else ()),
-                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else sound_kexts.kexts(folder))] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
+                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [battery_kext.kext(folder),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
                                   wifi27=not options.recovery)
     config = folder/'binding.h'
     config.write_text(firmware_binding)

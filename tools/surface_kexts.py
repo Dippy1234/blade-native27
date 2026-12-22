@@ -39,6 +39,10 @@ def lighter_click():
 THC='SurfaceTHC050.kext'
 THC_ONE_FINGER=((0x23b4,'837dec0272'),(0x27cc,'837dc8027c'))   # sendContacts, gesture: cmpl $2,count ; jb / jl
 
+# The panel's SPI word is 0x0de3a3e8 in some starts and 0x0de323e8 in others (27.3.1, 2026-12-22): bit 15, which Linux's ithc
+# driver gives no meaning. SurfaceTHC refused the second. Now it compares the low byte: read modes and clock, all it relies on.
+THC_SPI=(0x156b,'817dc8e8a3e30d','807dc8e80f1f00')            # readPanel: cmpl $0xde3a3e8,spi  ->  cmpb $0xe8,spi ; nop
+
 def every_finger():
     target=PATCHED/THC
     if target.exists():shutil.rmtree(target)
@@ -48,6 +52,9 @@ def every_finger():
     for at,old in THC_ONE_FINGER:
         require(data[at:at+5]==bytes.fromhex(old))
         data[at+3]=1
+    at,old,new=THC_SPI
+    require(data[at:at+7]==bytes.fromhex(old) and data[at+7]==0x75)
+    data[at:at+7]=bytes.fromhex(new)
     program.write_bytes(data)
     return target
 

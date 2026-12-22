@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleExecutable</key><string>BladeVideo</string>
+<key>CFBundleIdentifier</key><string>local.blade.video</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleName</key><string>BladeVideo</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+<key>CMClassImplementations</key><array><dict>
+<key>CMClassID</key><string>com.apple.videotoolbox.videodecoder</string>
+<key>CMClassImplementationID</key><string>local.blade.video.h264</string>
+<key>CMClassImplementationName</key><string>Blade H.264 (Intel video engine)</string>
+<key>CMClassImplementationVersion</key><integer>1</integer>
+<key>CMExecutableArchitectures</key><array><string>x86_64</string></array>
+<key>CMFactoryFunction</key><string>BladeVideo_CreateInstance</string>
+<key>CMManufacturer</key><string>Blade Native 27</string>
+<key>CMMatchingInfo</key><dict><key>VTCodecType</key><string>avc1</string><key>VTRating</key><integer>400</integer><key>VTIsHardwareAccelerated</key><true/></dict>
+</dict></array>
+</dict></plist>
