@@ -16,11 +16,15 @@ Microsoft Surface Laptop Studio, i7-11370H, Intel Iris Xe (8086:9A49), 2 TB NVMe
 - **A start-up picker like a Mac's**: hold Option (Alt) while starting for Macintosh HD, Options (Recovery, from the
   stick), Shut Down and Restart; keys, touch or trackpad. Our own drawings.
 
-What works on the Surface (tested 21 December 2026): starting without the stick, the start-up picker, the whole 2 TB,
+What works on the Surface (tested 21 and 22 December 2026): starting without the stick, the start-up picker, the whole 2 TB,
 Apple's Recovery from the stick, install to the internal drive,
 login and desktop, keyboard and trackpad (BigSurface), Wi-Fi, **graphics acceleration** (our own kernel driver for the
-Iris Xe with Mesa: Metal), multi-finger touch-screen gestures, shut down and restart.
-Not yet: one-finger touch, screen brightness, Bluetooth, full speed (the desktop still feels slow), USB sticks inside
+Iris Xe with Mesa: Metal), the touch screen as a real touch screen (our BladeTouch driver, one finger and more), **speakers and the built-in
+microphone** (Realtek ALC274 through VoodooHDA), a USB menu with a safe copy of the kernel, shut down and restart.
+System Information shows Metal 4, but it is not complete: no ray tracing and no machine learning encoder.
+Known faults: WindowServer uses a lot of processor time and sometimes stops when it runs out of graphics resources (back to the login screen).
+macOS 27.3.1 reaches its first setup screens in a trial, but its menu bar process crashes there. Not tested: headphones and the headset microphone.
+Not yet: screen brightness, Bluetooth, full speed (the desktop still feels slow), USB sticks inside
 macOS 27 (FAT does not mount yet; Recovery reads them), Recovery on the internal drive, Software Update.
 
 Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**. Handing the work to another AI
@@ -68,6 +72,9 @@ This work stands on other people's projects and documentation. Thank you to all 
 - BigSurface by Xiashangning (keyboard, trackpad, Surface Aggregator; with VoodooSerial and VoodooInput):
   https://github.com/Xiashangning/BigSurface . The build lowers its click-pressure levels in a copy; the original is untouched.
 - SurfaceTHC 0.5.0 (touch screen)
+- VoodooHDA 3.6.8, CloverHackyColor's version (sound; BSD-2-Clause), built from its source with the changes in `tools/sound_kexts.py`:
+  https://github.com/CloverHackyColor/VoodooHDA
+- Looked at and not used: TGLDmic by labrouss (microphones on Intel's audio DSP): https://github.com/labrouss/TGLDmic
 
 **Drivers loaded on the Blade (not included here; the owner's own copies)**
 - Eric-AirportItlwm by Ersiter (Intel Wi-Fi for macOS 26/27, the Fix31 build): https://github.com/Ersiter/Eric-AirportItlwm

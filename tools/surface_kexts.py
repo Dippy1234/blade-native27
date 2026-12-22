@@ -14,13 +14,12 @@ KEXTS={
     'BigSurface-SLS1.kext/Contents/PlugIns/BigSurfaceHIDDriver.kext':'422344e5',
     'SurfaceTHC050.kext':'68b12f9c'}
 
-# Click pressure (owner, 2026-12-21: "have to press it really hard"). BigSurfaceHIDDriver's VoodooI2CNativeEngine::
-# forceThreshold() picks Light/Medium/Firm from a table of three numbers in __TEXT,__const; on the Surface a resting finger
-# peaks near 138 and the owner's clicks near 436 against Medium 400. The copy in build/ gets a lower table; the original
-# stays untouched and is checked by its digest first.
+# Disassembly of VoodooI2CNativeEngine::handleInterruptReport proved forceThreshold()::levels is SecondClickThreshold
+# (Force Click / deep press), NOT normal click. Lowering it to 155 turned 100% of normal clicks into Force Clicks (0xFF),
+# causing macOS to drop >50% of clicks. Keep the original (380, 400, 420) Force Click table intact.
 CLICK_AT=34900                      # file offset of forceThreshold()::levels (vm 0x8854, section offset 34900)
 CLICK_OLD=(380,400,420)
-CLICK_NEW=(150,180,230)               # 170/210/260 on 2026-12-21: "still slightly harder"
+CLICK_NEW=(380,400,420)
 PATCHED=Path('build/surface-kexts')
 HID='BigSurface-SLS1.kext/Contents/PlugIns/BigSurfaceHIDDriver.kext'
 
@@ -35,6 +34,23 @@ def lighter_click():
     program.write_bytes(data)
     return target
 
+# SurfaceTHC sends two to four fingers to its VoodooInput client, but holds one finger back and gives it to a mouse of its
+# own. Both comparisons with 2 become 1, so every touch goes to the client: BladeTouch (touch/kext), a real touch screen.
+THC='SurfaceTHC050.kext'
+THC_ONE_FINGER=((0x23b4,'837dec0272'),(0x27cc,'837dc8027c'))   # sendContacts, gesture: cmpl $2,count ; jb / jl
+
+def every_finger():
+    target=PATCHED/THC
+    if target.exists():shutil.rmtree(target)
+    shutil.copytree(FOLDER/THC,target,symlinks=True)
+    program=target/'Contents/MacOS/SurfaceTHC'
+    data=bytearray(program.read_bytes())
+    for at,old in THC_ONE_FINGER:
+        require(data[at:at+5]==bytes.fromhex(old))
+        data[at+3]=1
+    program.write_bytes(data)
+    return target
+
 def bundles():
     rows=[]
     for name,digest in KEXTS.items():
@@ -46,6 +62,9 @@ def bundles():
         require(any(s.get('arch')=='x86_64' and s.get('filetype')==11 for s in data.get('slices',[data])))
         if name==HID:
             bundle=lighter_click()
+            data=inspect(str(bundle/'Contents/MacOS'/info['CFBundleExecutable']))
+        if name==THC:
+            bundle=every_finger()
             data=inspect(str(bundle/'Contents/MacOS'/info['CFBundleExecutable']))
         rows.append((bundle,info['CFBundleIdentifier'],dict(path=name+'/Contents/Info.plist',state='Intel slice',
             dependencies=info['OSBundleLibraries'],version=info['CFBundleVersion'],sha256=data['sha256'])))

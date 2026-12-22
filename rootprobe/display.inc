@@ -36,6 +36,10 @@ static void blade_publish_display(bool metal)
 #ifndef BLADE_VM_DISK
     blade_pointer_calls pointer;
     if (metal && blade_pointer_start(&pointer)) nub->setProperty("BladePointer", (void *)&pointer, sizeof(pointer));   // the driver takes it away
+    blade_backlight_calls backlight;
+    if (metal && blade_backlight_start(&backlight)) nub->setProperty("BladeBacklight", (void *)&backlight, sizeof(backlight));
+    uint64_t (*vbl)(uint64_t, bool) = nullptr;
+    if (metal && blade_vbl_start(&vbl)) nub->setProperty("BladeVBL", (void *)&vbl, sizeof(vbl));
 #endif
     IODeviceMemory *memory = IODeviceMemory::withRange(video.v_baseAddr & ~3ULL,
         (IOByteCount)video.v_rowBytes * video.v_height);

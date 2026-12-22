@@ -65,10 +65,20 @@ def clear_missing(driver):
     require(int(said.split()[0])>9000)
     return said
 
-def build(folder):
+# Mesa asks libdrm which chip it is on. Our stand-in for that (xf86drm in the library) answers with the Blade's, 8086:9a60 (UHD, GT1),
+# in one place: movl $0x9a608086,0x5e(%rax). The Surface has 8086:9a49 (Iris Xe, GT2). fixnulls.py renews the signature after it.
+CHIP=bytes.fromhex('c7405e')
+BLADE_CHIP,SURFACE_CHIP=0x9a608086,0x9a498086
+
+def for_chip(data,surface):
+    old=CHIP+BLADE_CHIP.to_bytes(4,'little')
+    require(data.count(old)==1 and data.count(BLADE_CHIP.to_bytes(4,'little'))==1)
+    return data.replace(old,CHIP+SURFACE_CHIP.to_bytes(4,'little')) if surface else data
+
+def build(folder,surface=False):
     """Compiles and packs. Returns the object to link."""
     driver,check=folder/'libvulkan_intel.dylib',folder/'gpu-check'
-    driver.write_bytes(MESA.read_bytes())
+    driver.write_bytes(for_chip(MESA.read_bytes(),surface))
     started=[metal_bundle.start_plugin(folder),metal_bundle.start_check(folder)]
     subprocess.run(['llvm-strip','-x',driver],check=True)
     print(clear_missing(driver))

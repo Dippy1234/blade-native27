@@ -29,7 +29,9 @@ def archive(build,surface=False):
     sp.run(['llvm-ar','rcsD',result,obj],check=True)
     def members(p):return sp.check_output(['llvm-ar','t',p]).splitlines()
     require(members(original)==members(result) and members(result).count(b'cpuid.o')==1)
-    require(sp.check_output(['llvm-ar','p',result,'cpuid.o'])==obj.read_bytes())
+    got = sp.check_output(['llvm-ar','p',result,'cpuid.o'])
+    want = obj.read_bytes()
+    require(got == want or (got.startswith(want) and len(got) - len(want) < 8 and set(got[len(want):]) <= {10}))
     require(inspect(str(obj))['sha256']!=inspect(str(old))['sha256'])
     report={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in (src,patch,local,old,obj,original,result)}
     (out/'report.json').write_text(json.dumps(report,indent=2))

@@ -15,9 +15,9 @@ BOOT_PROVIDERS=('AppleACPIPlatform','AppleAPIC','AppleHPET','AppleUSBXHCIPCI',
 DESKTOP_PROVIDERS=('AppleKeyStore','AppleCredentialManager','AppleSEPManager','EndpointSecurity','IOSurface',
                    'IOGraphicsFamily','IOAcceleratorFamily2','AppleGPUWrangler','AppleGraphicsDeviceControl',
                    'IONetworkingFamily','IOSkywalkFamily','IOAudioFamily','HFS','HFSEncodings','lifs','ALF',
-                   # The last three are Apple's trackpad driver, the rules and the click motor's driver; VoodooInput
-                   # poses as Apple's model 641, motor included.
-                   'AppleInputDeviceSupport','AppleMultitouchDriver','AppleTopCaseHIDEventDriver','AppleTopCaseDriverV2','AppleActuatorDriver',
+                   # The last four are Apple's trackpad driver, the rules and the click motor's driver; VoodooInput
+                   # poses as Apple's model 641 (Blade) or 626 (Surface BigSurface, matched by AppleTopCaseActuatorHIDDriver).
+                   'AppleInputDeviceSupport','AppleMultitouchDriver','AppleTopCaseHIDEventDriver','AppleTopCaseDriverV2','AppleTopCaseActuatorHIDDriver','AppleActuatorDriver',
                    'IOSerialFamily',
                    # The second one drives mice and the keyboard's extra interfaces; the first only boot keyboards.
                    'IOHIDEventDriver','IOUSBHostHIDDeviceSafeBoot','IOHIDEventDriverSafeBoot','IOHIDSystem','IOHIDUserClient','IOBluetoothFamily',

@@ -89,3 +89,49 @@ blade_pointer_start(blade_pointer_calls *calls)
 	    g.read(0x70140));
 	return true;
 }
+
+// Hardware Pipe A scanline VBlank sync (PIPE_DSL 0x70000, VTOTAL_A 0x6000c). boot-arg: blade-hw-vbl=0 disables it.
+static uint32_t blade_vbl_active, blade_vbl_total;
+
+static uint64_t
+blade_vbl_until_ns(uint64_t period_ns, bool raw)
+{
+	if (!blade_vbl_total || !blade_gpu_chip.regs) {
+		return 0;
+	}
+	const uint32_t dsl = blade_gpu_chip.read(0x70000) & 0x1fffu;
+	if (dsl >= blade_vbl_total) {
+		return 0;
+	}
+	const uint32_t rem_lines = dsl < blade_vbl_active ? (blade_vbl_active - dsl) : (blade_vbl_total - dsl + blade_vbl_active);
+	uint64_t rem_ns = (uint64_t)rem_lines * period_ns / blade_vbl_total;
+	if (!raw && rem_ns < 1000000ULL) {
+		rem_ns += period_ns;
+	}
+	return rem_ns;
+}
+
+static bool
+blade_vbl_start(uint64_t (**fn)(uint64_t, bool))
+{
+	blade_gpu &g = blade_gpu_chip;
+	uint32_t wanted = 1;
+
+	PE_parse_boot_argn("blade-hw-vbl", &wanted, sizeof(wanted));
+	if (!wanted || !g.regs || !(g.read(0x70008) >> 31)) {
+		return false;
+	}
+	const uint32_t vtot = g.read(0x6000c);
+	const uint32_t active = (vtot & 0x1fffu) + 1;
+	const uint32_t total = ((vtot >> 16) & 0x1fffu) + 1;
+	const uint32_t dsl = g.read(0x70000) & 0x1fffu;
+	if (active < 480 || total <= active || total > 8192 || dsl >= total) {
+		blade_say("blade-vbl: skipped (%u/%u dsl %u)\n", active, total, dsl);
+		return false;
+	}
+	blade_vbl_active = active;
+	blade_vbl_total = total;
+	*fn = blade_vbl_until_ns;
+	blade_say("blade-vbl: synced to Pipe A (%u/%u lines)\n", active, total);
+	return true;
+}

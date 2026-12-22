@@ -1,7 +1,8 @@
 """Pictures for the start-up picker (efi/picker.c): a drive, a gear, power and restart symbols and the labels, drawn here
-as SVG (our own drawings, not Apple's artwork), rendered by rsvg-convert with the Noto Sans font, and written as one C
+as SVG (our own drawings, not Apple's artwork), rendered by rsvg-convert with the Noto Sans font (on a Mac: by
+tools/picker_draw.m with Helvetica Neue), and written as one C
 header of RGBA pixels: picker_art.h in the given folder."""
-import struct,subprocess,sys,tempfile,zlib
+import re,shutil,struct,subprocess,sys,tempfile,zlib
 from pathlib import Path
 from inspect_macho import require
 
@@ -64,6 +65,10 @@ def text(words,size,colour='#ffffff'):
 
 PICTURES=[('drive',DRIVE),('gear',GEAR),('power',POWER),('restart',RESTART),
           ('mac',text('Macintosh HD',30)),('options',text('Options',30)),
+          ('safe',text('macOS 27.2.1',30)),('safenote',text('Safe copy',22,'#9a9a9a')),
+          ('test',text('macOS 27.2.1',30)),('testnote',text('New sound (test)',22,'#9a9a9a')),
+          ('model',text('macOS 27.2.1',30)),('modelnote',text('New sound, OLED name',22,'#9a9a9a')),
+          ('new',text('macOS 27.3.1',30)),('newnote',text('Trial',22,'#9a9a9a')),
           ('shutdown',text('Shut Down',22)),('restartlabel',text('Restart',22)),
           ('nostick',text('Plug in the BLADE stick for Options (Recovery)',22,'#9a9a9a')),
           ('starting',text('Starting ...',22,'#9a9a9a')),
@@ -104,15 +109,25 @@ def crop(width,height,px):
     y0,y1=max(rows[0]-2,0),min(rows[-1]+3,height);x0,x1=max(cols[0]-2,0),min(cols[-1]+3,width)
     return x1-x0,y1-y0,b''.join(px[(y*width+x0)*4:(y*width+x1)*4] for y in range(y0,y1))
 
+def draw_on_mac(tool,src,svg):
+    words=re.search(r'font-size="(\d+)" fill="(#\w+)">([^<]*)</text>',svg)
+    out=subprocess.run([tool,'text',*words.groups()] if words else [tool,'svg',src],check=True,capture_output=True).stdout
+    w,h=struct.unpack_from('<II',out);require(len(out)==8+4*w*h and any(out[8:]))
+    return w,h,out[8:]
+
 def build(folder):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     lines=['// Made by tools/picker_art.py: RGBA pixels, not premultiplied.','struct picker_art { unsigned w,h; const unsigned char *px; };']
     names=[]
     with tempfile.TemporaryDirectory() as tmp:
+        tool=None
+        if not shutil.which('rsvg-convert'):
+            tool=Path(tmp)/'draw'
+            subprocess.run([Path.home()/'xnu86-kit/gpu-build/bin/mac-clang','-w','-O2','-fobjc-arc','-o',tool,'tools/picker_draw.m','-framework','AppKit'],check=True)
         for name,svg in PICTURES:
             src=Path(tmp)/(name+'.svg');src.write_text(svg)
-            png=subprocess.run(['rsvg-convert','--format=png',str(src)],check=True,capture_output=True).stdout
-            w,h,px=png_rgba(png)
+            if tool:w,h,px=draw_on_mac(tool,src,svg)
+            else:w,h,px=png_rgba(subprocess.run(['rsvg-convert','--format=png',str(src)],check=True,capture_output=True).stdout)
             if not svg.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="'+str(ICON)) and name not in ('power','restart'):
                 w,h,px=crop(w,h,px)
             lines.append(f'static const unsigned char art_{name}_px[]={{'+','.join(map(str,px))+'};')

@@ -12,7 +12,7 @@
  */
 #pragma once
 
-struct gpu_object { int refs; struct gpu_pages *pages; uint64_t size; };
+struct gpu_object { int refs; struct gpu_pages *pages; uint64_t size; bool user; };
 struct gpu_binding { uint64_t start, end, offset; struct gpu_object *object; };  // object: none for "reads as zero"
 struct gpu_node { uint64_t *entry; uint64_t physical; struct gpu_node **child; };
 struct gpu_vm {
@@ -40,7 +40,7 @@ struct gpu_job { uint64_t fence, address; struct gpu_queue *queue; };
 
 enum gpu_kind { GPU_NONE, GPU_OBJECT, GPU_SPACE_OF, GPU_QUEUE, GPU_SYNC };
 struct gpu_slot { void *it; enum gpu_kind kind; };
-struct gpu_client { struct gpu_slot *slot; uint32_t count, hint; void *task; bool closed; };
+struct gpu_client { struct gpu_slot *slot; uint32_t count, hint; void *task; bool closed; uint64_t held; struct gpu_client *next; int pid; bool screen; };  // held: bytes behind its handles; next and pid are for the log; screen: it draws the desktop
 
 enum { GPU_JOBS = 256, GPU_HANDLES = 1 << 20 };
 static struct gpu_job gpu_jobs[GPU_JOBS];
@@ -49,7 +49,7 @@ static uint64_t gpu_last, gpu_done, gpu_taken;  // numbers of lists: given out, 
 // Memory the engine may still be using goes when the lists given out so far are finished.
 struct gpu_retired { struct gpu_retired *next; struct gpu_object *object; uint64_t fence; };
 static struct gpu_retired *gpu_retired_first, **gpu_retired_last = &gpu_retired_first;
-static uint64_t gpu_total;      // bytes in all objects
+static uint64_t gpu_total, gpu_user_total;      // bytes in GEM objects / userptr mappings
 struct gpu_spare { struct gpu_spare *next; uint64_t physical; };
 static struct gpu_spare *gpu_spares;
 static struct gpu_node gpu_scratch[4];  // [0] a page, [1] a table full of it, [2] and [3] the same one level up
@@ -73,7 +73,11 @@ static void
 gpu_object_put(struct gpu_object *o)
 {
 	if (--o->refs == 0) {
-		gpu_total -= o->size;
+		if (o->user) {
+			gpu_user_total -= o->size;
+		} else {
+			gpu_total -= o->size;
+		}
 		gpu_pages_free(o->pages);
 		gpu_free(o, sizeof(*o));
 	}
@@ -84,12 +88,11 @@ gpu_object_retire(struct gpu_object *o)
 {
 	struct gpu_retired *r;
 
-	if (gpu_done >= gpu_last) {
-		gpu_object_put(o);
-		return;
-	}
 	r = (struct gpu_retired *)gpu_alloc(sizeof(*r));
 	if (!r) {
+		if (gpu_done >= gpu_last) {
+			gpu_object_put(o);
+		}
 		return;                 // lost, which is better than memory that changes hands under the engine
 	}
 	r->object = o;
@@ -101,15 +104,45 @@ gpu_object_retire(struct gpu_object *o)
 static void
 gpu_collect(void)
 {
+	struct gpu_retired *ready = NULL, **tail = &ready, *dead = NULL;
+
 	while (gpu_retired_first && gpu_retired_first->fence <= gpu_done) {
 		struct gpu_retired *r = gpu_retired_first;
 		gpu_retired_first = r->next;
-		if (!gpu_retired_first) {
-			gpu_retired_last = &gpu_retired_first;
+		r->next = NULL;
+		*tail = r;
+		tail = &r->next;
+	}
+	if (!gpu_retired_first) {
+		gpu_retired_last = &gpu_retired_first;
+	}
+	while (ready) {
+		struct gpu_retired *r = ready;
+		ready = r->next;
+		if (--r->object->refs == 0) {
+			if (r->object->user) {
+				gpu_user_total -= r->object->size;
+			} else {
+				gpu_total -= r->object->size;
+			}
+			r->next = dead;
+			dead = r;
+		} else {
+			gpu_free(r, sizeof(*r));
 		}
-		gpu_object_put(r->object);
+	}
+	if (!dead) {
+		return;
+	}
+	gpu_unlock();
+	while (dead) {
+		struct gpu_retired *r = dead;
+		dead = r->next;
+		gpu_pages_free(r->object->pages);
+		gpu_free(r->object, sizeof(*r->object));
 		gpu_free(r, sizeof(*r));
 	}
+	gpu_lock();
 }
 
 /* ---- address spaces ---- */
@@ -410,8 +443,10 @@ gpu_finish(struct gpu_job *job, bool hung)
 	}
 	gpu_done = job->fence;
 	gpu_queue_put(job->queue);
-	gpu_collect();
 	gpu_wake();
+	if (gpu_taken == gpu_last) {
+		gpu_collect();
+	}
 }
 
 /* ---- sync objects ---- */
@@ -544,6 +579,7 @@ gpu_close(struct gpu_client *c, uint32_t handle, enum gpu_kind kind)
 	}
 	switch (kind) {
 	case GPU_OBJECT:
+		c->held -= ((struct gpu_object *)it)->size;
 		gpu_object_retire((struct gpu_object *)it);
 		break;
 	case GPU_SPACE_OF:
@@ -672,6 +708,17 @@ gpu_call_query(struct drm_xe_device_query *q)
 	return q->size != size ? EINVAL : gpu_out(&a, q->data, size);
 }
 
+// The program that draws the desktop aborts when it is refused, and every other program goes down with it. So the others stop
+// at the limit, and it alone may go this much further.
+#define GPU_FOR_SCREEN (1024ull << 20)
+static bool
+gpu_may_take(uint64_t total, uint64_t size, uint64_t limit, bool screen)
+{
+	const uint64_t most = limit + (screen ? GPU_FOR_SCREEN : 0);
+
+	return size <= limit && total <= most && size <= most - total;
+}
+
 static int
 gpu_call_create(struct gpu_client *c, struct drm_xe_gem_create *a)
 {
@@ -685,7 +732,7 @@ gpu_call_create(struct gpu_client *c, struct drm_xe_gem_create *a)
 	if (!a->size || (a->size & 4095) || a->placement != 1) {
 		return EINVAL;
 	}
-	if (a->size > f.memory || gpu_total + a->size > f.memory) {
+	if (!gpu_may_take(gpu_total, a->size, f.memory, c->screen)) {
 		return ENOMEM;
 	}
 	gpu_total += a->size;                   // ours, before the lock goes
@@ -707,6 +754,7 @@ gpu_call_create(struct gpu_client *c, struct drm_xe_gem_create *a)
 		gpu_object_put(o);
 		return ENOMEM;
 	}
+	c->held += o->size;
 	return 0;
 }
 
@@ -829,20 +877,30 @@ gpu_bind_one(struct gpu_client *c, struct gpu_vm *space, const struct drm_xe_vm_
 			return EINVAL;
 		}
 		return gpu_map_range(space, b->addr, b->range, o, b->obj_offset);
-	case DRM_XE_VM_BIND_OP_MAP_USERPTR:
-		if ((b->userptr & 4095) || !(o = (struct gpu_object *)gpu_alloc(sizeof(*o)))) {
-			return b->userptr & 4095 ? EINVAL : ENOMEM;
+	case DRM_XE_VM_BIND_OP_MAP_USERPTR: {
+		if (b->userptr & 4095) {
+			return EINVAL;
 		}
-		if (!(o->pages = gpu_pages_user(c->task, b->userptr, b->range))) {
+		void *task = c->task;
+		uint64_t uptr = b->userptr, urange = b->range;
+		gpu_unlock();
+		o = (struct gpu_object *)gpu_alloc(sizeof(*o));
+		if (o && !(o->pages = gpu_pages_user(task, uptr, urange))) {
 			gpu_free(o, sizeof(*o));
+			o = NULL;
+		}
+		gpu_lock();
+		if (!o) {
 			return EFAULT;
 		}
 		o->refs = 1;
-		o->size = b->range;
-		gpu_total += o->size;
-		error = gpu_map_range(space, b->addr, b->range, o, 0);
+		o->size = urange;
+		o->user = true;
+		gpu_user_total += o->size;
+		error = gpu_map_range(space, b->addr, urange, o, 0);
 		gpu_object_put(o);              // the binding holds it now
 		return error;
+	}
 	case DRM_XE_VM_BIND_OP_PREFETCH:
 		return 0;
 	}

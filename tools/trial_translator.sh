@@ -1,0 +1,12 @@
+#!/bin/bash
+# A trial kernel for 27.3.1 with the translator inside (rootprobe/translator.c). It is only built: nothing is staged or installed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PY="$HOME/.local/share/uv/python/cpython-3.12.16-macos-x86_64-none/bin"
+export PATH="$HOME/.local/blade-toolchain/bin:$PY:$PATH" BLADE_OS_PLIST=build/versions/SystemVersion-26C91.plist
+export BLADE_TRANSLATOR=build/27.3.1/out:build/27.3.1/work/embed-26C91
+[ -s build/new-system/result.json ] || { echo "no new system: run tools/new_system.sh"; exit 1; }
+nice -n 10 python3.12 tools/root_mount.py build/system-26B131-group-5moi1w0g/system.json --laptop --launchd --desktop --surface \
+  --internal build/surface-install/result.txt --override-binding build/new-system/result.json > build/trial-translator.log 2>&1 || { tail -25 build/trial-translator.log; exit 1; }
+grep -E '^translator:' build/trial-translator.log
+folder="$(sed -n '1s/.*\(surface-mount-.*\)/\1/p' build/trial-translator.log)"; echo "$folder" > build/trial-translator.name; echo "BUILT build/$folder"

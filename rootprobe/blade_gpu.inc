@@ -14,7 +14,7 @@
 
 struct gpu_facts { uint64_t memory, subslices, units; uint32_t device, revision, clock; };
 struct gpu_pages { IOMemoryDescriptor *memory; uint8_t *at; uint64_t size; bool user; };
-static IOLock *blade_gpu_mutex;
+static IOLock *blade_gpu_mutex, *blade_gpu_wait_lock;
 static int blade_gpu_event, blade_gpu_bell;
 static blade_gpu blade_gpu_chip;
 static gpu_facts blade_gpu_about;
@@ -334,7 +334,13 @@ blade_gpu_start(void)
 	}
 	uint32_t fuse = g.read(0x9134) & 0xff, config = g.read(0xd00);
 	static const uint32_t crystal[] = {24000000, 19200000, 38400000, 25000000};
-	blade_gpu_about.memory = max_mem / 2;
+	uint32_t gpu_mem_mb = 6144;
+	PE_parse_boot_argn("blade-gpu-mem-mb", &gpu_mem_mb, sizeof(gpu_mem_mb));
+	uint64_t mem_cap = (uint64_t)gpu_mem_mb << 20;
+	if (mem_cap < (512ULL << 20) || mem_cap > max_mem / 2 - GPU_FOR_SCREEN) {        // with the desktop's share never over half
+		mem_cap = max_mem / 2 - GPU_FOR_SCREEN;
+	}
+	blade_gpu_about.memory = mem_cap;
 	blade_gpu_about.device = BLADE_GPU_ID;
 	blade_gpu_about.revision = 1;
 	blade_gpu_about.subslices = g.read(0x913c) & 0x3f;
@@ -355,12 +361,13 @@ blade_gpu_start(void)
 	blade_say("blade-gpu: subslices %#llx units %#llx time %u Hz (%#x) steering %#x reg 5584 %#x; next, its settings\n",
 	    blade_gpu_about.subslices, blade_gpu_about.units, blade_gpu_about.clock, config, g.read(0xfdc), blade_gpu_early_depth);
 	blade_gpu_settings();
+	const uint32_t max_mhz = (g.read(0x145998) & 0xff) * 50;
 	PE_parse_boot_argn("blade-gpu-clock", &asked, sizeof(asked));
-	if (asked >= 200 && asked <= (g.read(0x145998) & 0xff) * 50) {
+	if (asked >= 200 && asked <= max_mhz) {
 		blade_gpu_fast = (asked * 3 / 50) << 23;
 	}
-	blade_say("blade-gpu: ready, clock request %#x, with work %#x, runs at %u MHz, caches %#x %#x, mode %#x\n", blade_gpu_slow, blade_gpu_fast,
-	    blade_gpu_mhz(), g.read(0x4008), g.read(0xb024), g.read(GPU_BASE + 0x29c));
+	blade_say("blade-gpu: ready, clock request %#x, with work %#x (max %u MHz, mem %llu MB), runs at %u MHz, caches %#x %#x, mode %#x\n",
+	    blade_gpu_slow, blade_gpu_fast, max_mhz, blade_gpu_about.memory >> 20, blade_gpu_mhz(), g.read(0x4008), g.read(0xb024), g.read(GPU_BASE + 0x29c));
 	return true;
 }
 
@@ -450,14 +457,14 @@ blade_gpu_job(const gpu_job *job)
 		if (spent > 8000000000ull) {
 			return false;
 		}
-		if (spent < 100000) {
-			IODelay(2);
+		if (spent < 250000) {
+			IODelay(5);
 		} else {
-			IOLockLock(blade_gpu_mutex);
+			IOLockLock(blade_gpu_wait_lock);
 			AbsoluteTime end;
-			clock_interval_to_deadline(spent < 20000000 ? 50 : 500, NSEC_PER_USEC, &end);
-			(void)IOLockSleepDeadline(blade_gpu_mutex, &blade_gpu_bell, end, THREAD_UNINT);
-			IOLockUnlock(blade_gpu_mutex);
+			clock_interval_to_deadline(spent < 5000000 ? 25 : spent < 20000000 ? 50 : 500, NSEC_PER_USEC, &end);
+			(void)IOLockSleepDeadline(blade_gpu_wait_lock, &blade_gpu_bell, end, THREAD_UNINT);
+			IOLockUnlock(blade_gpu_wait_lock);
 		}
 	}
 	// The context is ours again only when the engine reports that it went idle: it still writes the registers back.
@@ -481,9 +488,48 @@ blade_gpu_job(const gpu_job *job)
 	return true;
 }
 
+extern "C" int proc_selfpid(void);
+extern "C" void proc_name(int pid, char *buf, int size);
+static gpu_client *blade_gpu_clients;           // all open ones, under the lock
+
+// Once a minute: the programs that hold the most, and what no program has a handle to any more (still bound, or waiting for the engine).
+static void
+blade_gpu_holders(void)
+{
+	enum { MOST = 8 };
+	struct { int pid; uint64_t held; } top[MOST] = {};
+	uint64_t held = 0;
+	uint32_t open = 0;
+
+	gpu_lock();
+	const uint64_t all = gpu_total;
+	for (gpu_client *c = blade_gpu_clients; c; c = c->next) {
+		uint32_t at = MOST;
+		held += c->held;
+		open++;
+		while (at > 0 && c->held > top[at - 1].held) {
+			at--;
+		}
+		if (at < MOST) {
+			memmove(&top[at + 1], &top[at], (MOST - at - 1) * sizeof(top[0]));
+			top[at].pid = c->pid;
+			top[at].held = c->held;
+		}
+	}
+	gpu_unlock();
+	blade_say("blade-gpu-holds: %u connections, %llu MB with a handle, %llu MB without, limit %llu MB\n", open, held >> 20,
+	    (all > held ? all - held : 0) >> 20, blade_gpu_about.memory >> 20);
+	for (uint32_t i = 0; i < MOST && top[i].held; i++) {
+		char name[33] = {};
+		proc_name(top[i].pid, name, sizeof(name));
+		blade_say("blade-gpu-holds: %llu MB %s (%d)\n", top[i].held >> 20, name, top[i].pid);
+	}
+}
+
 static void
 blade_gpu_worker(void *, wait_result_t)
 {
+	uint32_t reports = 0;
 	gpu_job job;
 	uint64_t since = 0, busy = 0, longest = 0;
 	uint32_t lists = 0;
@@ -496,7 +542,7 @@ blade_gpu_worker(void *, wait_result_t)
 				continue;
 			}
 			AbsoluteTime end;
-			clock_interval_to_deadline(100, NSEC_PER_MSEC, &end);
+			clock_interval_to_deadline(500, NSEC_PER_MSEC, &end);
 			if (IOLockSleepDeadline(blade_gpu_mutex, &blade_gpu_event, end, THREAD_UNINT) == THREAD_TIMED_OUT) {
 				blade_gpu_clock(false);
 			}
@@ -517,8 +563,12 @@ blade_gpu_worker(void *, wait_result_t)
 		if (end - since > 10000000000ull) {
 			blade_say("blade-gpu: %u lists in %llu ms, busy %llu ms, longest %llu us, now at %u MHz\n", lists,
 			    since ? (end - since) / 1000000 : 0, busy / 1000000, longest / 1000, blade_gpu_mhz());
-			blade_say("blade-gpu: meanwhile %llu memories made, %llu MB, %llu ms\n", __atomic_exchange_n(&blade_gpu_made, 0, __ATOMIC_RELAXED),
-			    __atomic_exchange_n(&blade_gpu_made_bytes, 0, __ATOMIC_RELAXED) >> 20, __atomic_exchange_n(&blade_gpu_made_ns, 0, __ATOMIC_RELAXED) / 1000000);
+			blade_say("blade-gpu: meanwhile %llu memories made, %llu MB, %llu ms, live %llu MB (user %llu MB)\n", __atomic_exchange_n(&blade_gpu_made, 0, __ATOMIC_RELAXED),
+			    __atomic_exchange_n(&blade_gpu_made_bytes, 0, __ATOMIC_RELAXED) >> 20, __atomic_exchange_n(&blade_gpu_made_ns, 0, __ATOMIC_RELAXED) / 1000000,
+			    gpu_total >> 20, gpu_user_total >> 20);
+			if (reports++ % 6 == 0) {
+				blade_gpu_holders();
+			}
 			since = end;
 			busy = longest = lists = 0;
 		}
@@ -585,6 +635,10 @@ AGXDeviceUserClient::initWithTask(task_t task, void *security, UInt32 type, OSDi
 		return false;
 	}
 	fClient->task = task;
+	fClient->pid = proc_selfpid();
+	char name[33] = {};
+	proc_name(fClient->pid, name, sizeof(name));
+	fClient->screen = kauth_getuid() == 88 && !strcmp(name, "WindowServer");        // 88: _windowserver
 	// Our own lock: a thread that waits for the engine must not keep the others out.
 	setProperty(kIOUserClientDefaultLockingKey, kOSBooleanFalse);
 	setProperty(kIOUserClientDefaultLockingSetPropertiesKey, kOSBooleanFalse);
@@ -605,6 +659,10 @@ AGXDeviceUserClient::start(IOService *provider)
 		blade_gpu_up = blade_gpu_start();
 	}
 	bool up = blade_gpu_up;
+	if (up) {
+		fClient->next = blade_gpu_clients;
+		blade_gpu_clients = fClient;
+	}
 	gpu_unlock();
 	if (!up) {
 		IOUserClient::stop(provider);
@@ -635,6 +693,14 @@ AGXDeviceUserClient::free(void)
 {
 	if (fClient) {
 		gpu_client_end(fClient);
+		gpu_lock();
+		for (gpu_client **at = &blade_gpu_clients; *at; at = &(*at)->next) {
+			if (*at == fClient) {
+				*at = fClient->next;
+				break;
+			}
+		}
+		gpu_unlock();
 		gpu_free(fClient, sizeof(*fClient));
 	}
 	IOUserClient::free();
@@ -753,12 +819,16 @@ blade_gpu_publish(bool metal)
 
 	if (service && service->init() && service->attach(pci)) {
 		blade_gpu_service = service;    // kept
+		// System Information names the graphics, and asks Metal about them, only when the chip's own entry has a model
+		static const char model[] = BLADE_GPU_MODEL;
+		pci->setProperty("model", (void *)(uintptr_t)model, sizeof(model));
 		service->retain();
 		blade_gpu_chip.regs = (volatile uint8_t *)map->getVirtualAddress();
 		blade_gpu_mutex = IOLockAlloc();
+		blade_gpu_wait_lock = IOLockAlloc();
 		service->setProperty("IOUserClientClass", "AGXDeviceUserClient");
 		service->setProperty("IOPlatformPanicAction", 1ull, 32);
-		if (blade_gpu_mutex && kernel_thread_start(blade_gpu_worker, nullptr, &thread) == KERN_SUCCESS) {
+		if (blade_gpu_mutex && blade_gpu_wait_lock && kernel_thread_start(blade_gpu_worker, nullptr, &thread) == KERN_SUCCESS) {
 			thread_deallocate(thread);
 			service->registerService();
 			blade_say("blade-gpu: service ready\n");

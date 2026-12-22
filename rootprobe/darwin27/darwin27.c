@@ -11,6 +11,7 @@
 #include <sys/vnode.h>
 #include <libkern/OSAtomic.h>
 #include <libkern/libkern.h>
+#include <pexpert/pexpert.h>
 #include <string.h>
 
 #include "sandbox_profile.h"
@@ -155,3 +156,6 @@ x27_policy_syscall(struct proc *p, int call, user_addr_t arg)
 	return call == SANDBOX_VERIFY_STORAGE_CLASS ? x27_verify_storage_class(arg) :
 	       x27_policy_syscall_original(p, call, arg);
 }
+
+#include "disk_images.inc"
+#include "model.inc"

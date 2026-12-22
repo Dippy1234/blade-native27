@@ -34,6 +34,7 @@ blade_flip_show(void)
 	__asm__ volatile("mfence" ::: "memory");
 	blade_flip_told = blade_flip_drawing;
 	blade_gpu_chip.write(0x7019c, blade_flip_told);
+	blade_supply_check();
 }
 
 // Back to the firmware's picture, for text: shutdown and crashes. Takes no lock.
@@ -94,5 +95,6 @@ blade_flip_start(blade_flip_calls *calls)
 	calls->next = blade_flip_next;
 	calls->show = blade_flip_show;
 	blade_say("blade-flip: ready, %u pictures of %ux%u\n", (uint32_t)FLIP_PICTURES, width, height);
+	blade_supply_start(width * 4);
 	return true;
 }

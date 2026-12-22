@@ -4,6 +4,14 @@ Written 21 December 2026, last updated the same evening (latest state: macOS 27 
 stick; the owner now works from macOS on the Surface). Read this first, then `docs/SURFACE-GUIDE.md` (detail, commands) and `STATUS.md` (full history,
 newest at the bottom).
 
+## 0. Newer than the rest of this file (22 December 2026)
+
+The Surface now builds its own kernels (`tools/rebuild.sh`), so section 5's "Building kernels ... still need the Blade" is out of date. Details: the end of `STATUS.md`.
+
+- Works, confirmed by the owner: touch with one finger, speakers, built-in microphone and its volume slider, the USB menu with a safe copy (`tools/usb_menu.sh`).
+- The owner chose the model name Mac17,11 (`blade-model=`), knowing that it also goes to Apple. Serial number, UUID and processor stay real. Off by default.
+- Open: WindowServer's processor use (300-450 % in the first minutes) and its stops in `MetalContext::StartComposite`; macOS 27.3.1 (parked, trial only).
+
 ## 1. The project in short
 
 A **source-built Intel XNU kernel** starts **macOS 27.2.1 (26B131)** on PCs without OpenCore and without a VM. Our own UEFI

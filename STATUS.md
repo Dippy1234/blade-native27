@@ -1343,3 +1343,279 @@ stick); the internal loader reads it (BLADE_WRITABLE_ROOT). Not run yet (stick i
 18:55 Surface: Start Without USB stopped 'no room' (105643 KiB free, 0.5 MiB files): FAT free count wrong after the earlier full copy; owner ran fsck_msdos -y in Recovery -> 196 MiB free. Script now runs fsck_msdos when short of room (not yet on the stick).
 18:57 MILESTONE: macOS 27 STARTS ON THE SURFACE WITHOUT THE USB STICK (owner, 2026-12-21; picker on internal ESP, ISO_NO_BOOT_USB loader). Owner now works from macOS on the Surface.
 18:58 Final update of the day: README (starts without the stick, picker, 2 TB), HANDOFF.md (state + stick note), pushed.
+19:43 Owner's fix script (from the other AI, ~/Downloads/blade-surface-fix.sh, reviewed): click 145/155/190; probe.inc starts msdosfs + exfat at IOFindBSDRoot (BLADE_SURFACE launchd, not Recovery). Build surface-mount-ls835sn8, tests 165/161/4 skipped. Stick written (startup + ESP + installer with fsck). Not yet booted. Not committed.
+19:48 Stick dropped off twice during the write (19:42, 19:45; moved to another port). Boot partition and installer files rewritten and read back OK (kernel surface-mount-ls835sn8). BLADE-DATA had a dirty FAT flag (no root for fsck).
+19:57 Surface (kernel ls835sn8, installed via Start Without USB): lsvfs lists msdos + exfat (were missing). Mount test pending.
+
+## 2026-12-21 evening (built on the Surface; nothing below has been started on the hardware yet)
+- **App crashes:** the graphics memory limit (4096 MB, uncommitted change) was full; opening the device then aborts. Default is now 6144 MB, opening waits up to 10 s, and `blade-gpu-holds:` lists the biggest holders each minute. What fills it is not known yet.
+- **HiDPI:** macOS uses Apple's own override for product 717, not ours in /Library/Displays, and the kernel dropped pictures that were not panel-size. The driver now offers about 1440x960, 1500x1000 and 1680x1120 HiDPI itself; BladeMetal scales on the GPU (tested off-screen only).
+- **Native touch:** `touch/kext` (BladeTouch) makes the panel a HID touch screen (0x0D/0x04) with `displayUUID`, which macOS 27's direct touch needs (feature flag already on in 26B131). SurfaceTHC gets a two-byte patch so one finger goes the same way. `blade-touch=0` brings the fake trackpad back. Check: `bash tools/check_touch.sh`. Pen: not done.
+- **Rebuild:** `bash tools/rebuild.sh [SystemVersion.plist]` builds and puts install files in `build/surface-ready-<build>`. The kernel holds the version file byte for byte and panics on any other macOS, so the kernel for an update must be installed before the first restart into it.
+- Tests on the Surface: 46 passed, 3 failed, 86 errors, 10 skipped, the same as without these changes; the errors looked at were missing files or tools on this Mac. `tests/touch_report.cpp` passes.
+
+## 2026-12-21 19:00 first run of the native-touch kernel on the Surface
+- **Works (owner):** the kernel starts, HiDPI 1440x960 (2880x1920 drawn). **Touch:** WindowServer sees every finger, no app gets one.
+- **Cause (SkyLight's own log):** for an IOFramebuffer screen `-[WSDisplayRenderSpace geometryForDisplayUUID:]` answers
+  4294967295 x 4294967295, so touches land millions of points off the screen. Not the touch driver, not the Mac model.
+- **Fix (kernel surface-mount-agkzs0zi; the owner confirmed touch works after the 18:58 start):** `touch/touch_size.h` in BladeMetal.bundle gives that blank answer the size of the
+  picture on the screen; filled-in answers stay. Off with boot argument `blade-touch=0`. `tests/touch_size.mm`: all checks passed.
+- Python tests: 55 run, 40 errors, 4 skipped, the same tests as before the change (missing files and tools on this Mac).
+- New: `updater/` (Blade Updater: list, download, check, kernel; conversion and install are not automatic), `tools/update_stick.sh`.
+- After that start: check_touch.sh all YES, no new WindowServer crash report in the first 3 minutes. Not yet reported one by one: scroll, pinch, long use, pen (not supported).
+
+## 2026-12-21 19:12 flicker and touch accuracy at the larger sizes (built, NOT yet run on the hardware)
+- **Flicker (owner):** old pictures at 1440x960 and up, none at 1200x800. Gone with /var/tmp/xnu-cpu-metal-wait-frames (owner's test).
+  The boot log shows CoreDisplay shrinks and swaps its own frames there; bladeFit's were thrown away by the kernel (wasted work).
+- **Touch off target (owner):** at 1440x960 WindowServer's touch places are whole steps of 1200/32768 and 800/32768: the plugin gave touch
+  the panel's size (2400x1600), because surfaces of both sizes are drawn there. Taps land at 5/6 of the way from the top left.
+- **Change:** BladePanel publishes BladeScreenSize; the plugin takes touch's size from it, waits for every frame when it is larger than the
+  panel, and prepares no picture of its own while CoreDisplay swaps. 1200x800 is unchanged. Kernel surface-mount-je9q2_j_.
+- `tools/screen_log.sh` saves the screen driver's lines from the boot log. Backup: build/before-flicker-20261221.
+- Same fixes built for 27.3.1: `build/surface-ready-26C91` (trial, never started; tied to the present system volume). Version file: build/versions/SystemVersion-26C91.plist.
+- **19:20 start (surface-mount-je9q2_j_, 27.2.1), owner: "all good".** Touch: 78 of 78 checked places at 1440x960 are whole steps of the right size. The plugin
+  follows each size change; no WindowServer crash in the first 3 minutes.
+- **Open (owner, for after 27.3.1):** some flicker is left when a menu is moved very fast; size not stated, cause not known. First questions: also at
+  1200x800? Then tools/screen_log.sh right after it shows ("drawn into while shown", "never drawn", gaps); the picture is copied to the screen with dblbuf=no.
+
+## 2026-12-21 19:40 dashes and black flicker while dragging (built for 27.2.1, NOT yet run on the hardware)
+- **Owner's video (20261222_032453.mp4), 0.97 s:** the top ~50 rows are short horizontal dashes of another picture; while dragging, the same in the bottom rows under
+  the Dock. Doubled text in the video may be the phone's exposure. Owner also reports black flicker (not in the video for certain).
+- **Likely cause:** flip.inc asks IOBufferMemoryDescriptor for write-combined memory but draws through getBytesNoCopy(), which is the allocator's own address
+  (IOBufferMemoryDescriptor.cpp: IOMallocAligned, cache mode only in the memory entry). The kernel's memcpy is rep movsb: the picture stays in the cache
+  (tests/blade_copy.cpp: 0% of lines written out, 100% with movnti). The display chip does not look into the cache.
+- **Change:** metal/kext/blade_copy.h (movnti + sfence) for the three copies to the screen. About 0.2 ms more per picture. Kernel surface-mount-1480hij6.
+- If black flicker stays: look at display buffer underruns (pointer.inc gives the pointer part of the buffer) next.
+- agy's build/27.3.1/efi-26C91 does not have this fix. swap_to_27.3.1.sh needs shasum, which the stick's Recovery (26.6.2) lacks: it stops at step 1.
+
+## 2026-12-21 20:00 the dashes stayed; two more fixes (surface-mount-xlod6gvp, 27.2.1, NOT yet run on the hardware)
+- **surface-mount-1480hij6 ran from 19:41:** the owner's video 20261222_034233.mp4 still shows the dashes. Its first 0.6 s: a still desktop, and a black dashed
+  strip at the top that changes from refresh to refresh. A stale picture cannot do that. **The cache theory was not the cause** (the copy stays, it does no harm).
+- **New suspect:** the screen chip runs dry at the start of a refresh. rootprobe/supply.inc: counts it (PIPE_STATUS 0x70058 bit 31), raises the level 0 mark
+  to 12 rows, turns levels 1 to 5 off (some battery). blade-supply=0 only counts. Log lines "blade-supply:". Offsets checked against Linux 6.12.
+- **WindowServer crashed 3 times (19:43:54, 19:45:21, 19:45:55), as at 17:57:** newTexture 2880x1920 OutOfMemory(Device), then StartComposite's assert. The
+  6144 MB limit was full. Now WindowServer alone may go 1024 MB past the limit (gpu_may_take, tests/screen_memory.cpp). What fills it is still open:
+  at 19:04 mediaanalysisd held up to 1338 MB, iconservicesagent 626 MB, most programs about 280 MB.
+- Tests: supply_mark, screen_memory, blade_copy, touch_size passed; Python 55 run, 40 errors, 4 skipped, as before. build/surface-ready-26C91 does not have these two.
+
+## 2026-12-21 20:10 graphics memory: smaller blocks (surface-mount-z0pvit4b, 27.2.1, NOT yet run on the hardware)
+- surface-mount-xlod6gvp (screen supply, WindowServer's own 1 GB) is running since 19:57. Its log has not been read yet: whether the strip is gone and the dry
+  count are open.
+- **Cause of the memory use:** metal2vulkan's Memory::new takes min(heap/16, 64 MB) per kind of memory, and from 64 MB up it keeps spare blocks ready. In the log a
+  program goes from 26 MB straight to 282, 346, 412 MB. The source is not on this laptop, so tools/metal_bundle.py small_blocks() changes the five places
+  in our copy at build time (16 MB) and corrects the ad-hoc page hashes. private/metal is untouched. The tests for "64 MB or more" stay: no spares.
+- Checked: tests/test_small_blocks.py (only 5 bytes and the hashes differ, every page hash right); the library loads with dlopen; it is in FLAT.BIN.
+  Python 56 run, 40 errors, 4 skipped (one more test, same errors). Not checked: drawing with it, and speed (a picture over 8 MB now gets its own block each time).
+- **Touch:** WindowServer crashed for lack of memory at 17:57 on a kernel without touch (touch first installed 18:32, together with HiDPI). TouchReports stood
+  still for 10 s while WindowServer used 220-370% CPU. **That CPU use is not explained.** build/surface-ready-26C91 has none of the three latest changes.
+
+## 2026-12-22 01:30 the strip: pictures copied before they are finished? (surface-mount-20zoh86q, 27.2.1, NOT yet run on the hardware)
+- **The dry screen chip was not the cause:** blade-supply counted 0 of 6144 while the owner still saw the strip. rootprobe/supply.inc only counts now.
+- surface-mount-z0pvit4b (16 MB blocks) starts and draws (since 01:09); the owner still sees the strip. Its memory use has not been read yet.
+- **New suspect, from our own 19:12 change:** above the panel's size displayFenced answers NO, so no picture was marked XnuDisplayPending and the kernel's
+  waitDrawn did not wait (about 60 us per 5 s; where the mark was still used it once waited 201 ms). In the video one broken strip stays for about 0.25 s, so it is in
+  the picture. Not proven: which CoreDisplay call hands a picture in unfinished.
+- **Change:** tools/metal_bundle.py _bladeMarked marks surfaces of the panel's size or more from commit until written. Proof to look for: "xnudisplaypipe: waited at
+  most" rises well above 10 us at 1440x960 and the strip is gone. The engine's end-of-list flush was read and is complete (tiles, L3, colours, data).
+- Tests: supply_mark, screen_memory, blade_copy, touch_size passed; Python 56 run, 40 errors, 4 skipped, as before.
+
+## 2026-12-22 01:25 owner on surface-mount-20zoh86q (27.2.1): "ok better now"
+- Said after about 2 minutes on it. Whether the strip is fully gone, and the "waited at most" proof, are still open (no log saved from this kernel yet).
+- **Memory, measured on the kernel before it (same 16 MB blocks):** 1406 MB in 30 connections, against 3274 MB in 32 with 64 MB blocks. No WindowServer crash since 19:46.
+- WindowServer still uses about 260-400% CPU in the first minutes after a start. Not explained.
+- build/surface-ready-26C91 rebuilt with all of it (surface-mount-ws0_rbf8). Never started.
+
+## 2026-12-22 01:40 27.3.1: next steps agreed with the owner's request "back this up on usb and help me install 27.3.1"
+1. Stick: `update_stick.sh --new` (the laptop already runs that kernel, 20zoh86q, so the plain form refuses). 2. agy's stage_27.3.1.sh (adds Stage2731 and
+   Preboot/Cryptexes-26C91; 27.2.1 stays). 3. Look over the staged copy: owners, setuid bits, symbol/profile matches. 4. Our own switch script, not agy's: theirs needs
+   shasum (Recovery has none) and carries an older kernel. Use build/surface-ready-26C91 (surface-mount-ws0_rbf8).
+- agy's script keeps every folder in /usr/share/firmlinks. agy's out/ has no libhao_async_contract.dylib (27.2.1 has it; hao's README calls it optional).
+- Mounting the stick's Recovery (disk2s2) read-only from 27.2.1 hung for 2 minutes; stopped. Which commands it has was not listed again.
+
+## 2026-12-22 02:10 Owner's direction: macOS files stay as Apple made them, the translator (hao) comes from the EFI
+- Replaces the staged 27.3.1 route (owner: "no go"). Also set aside: a second container for 27.3.1. Apple's servers offer 27 only to Apple silicon; no spoofing.
+- What hao changes on disk: 973 programs get an Intel slice; dyld is replaced; ~1,900 small files are added (usr/lib/hao, 3 display/loader libraries, 1 LaunchDaemon).
+  Also needed: Apple's own x86_64 library cache (6.9 GB, from the Rosetta part of the IPSW), too big for the EFI; dyld has a /System/Cryptexes/Rosetta path (not tried).
+- **Built, not in the kernel:** rootprobe/translator_view.h (shows a reader Apple's file + slice), tools/translator_pack.py (the pack), tests/translator_view.cpp,
+  tests/test_translator_view.py. On 27.2.1: 962 of 973 programs put together byte for byte as hao_fat does (11 not on this macOS or unreadable). About 1.8 MB packed.
+  The "Apple originals" in the test were made by taking the slice out again; not yet compared with a fresh Apple image.
+- Next: (1) hook the view into file reads, page-ins and size/attribute calls in the kernel, off unless a boot argument is set; (2) the added files and dyld from
+  memory; (3) the Rosetta cache path; (4) try on a scratch copy of the system, started from the stick. A pack fits one macOS version.
+- Owner agreed (02:15): our updater downloads Apple's file; afterwards look into showing it in System Settings.
+
+## 2026-12-22 02:30 Translator from the EFI: the design changed before any kernel code was written
+- Showing "Apple's file + slice" to every reader is wrong for the kernel: the file has one page cache (ubc_info), filled at Apple's offsets by apfs itself.
+  translator_view.h stays only as proof that Apple's bytes + a slice of about 34 KB are all that is needed. The pack's data (stubs, paths, sizes) is still right.
+- New design, from reading the source, nothing run: Apple's file is never shown differently; only the START of a program changes.
+  1. A small read-only file system in memory holds the stubs (universal file, slice at 4096, where no Apple slice sits), libhao, dyld and the other added files.
+  2. exec_activate_image: for a listed ARM-only program the kernel maps the stub's file, but p_textvp stays Apple's file; the stub's signature blob is also added there.
+  3. hao opens the program's own path for the ARM code, which Apple's file has. It compares device + inode with its mapped header (main.c, PROC_PIDREGIONPATHINFO),
+     so the memory file must answer with Apple's file's numbers, set at exec.
+  4. Lookups of /usr/lib/hao and the 3 display/loader libraries go to the memory files. launchd needs all this before the Data volume is there: hence memory.
+- Open: signature checks with one blob on two vnodes; dyld's Rosetta path for the Intel cache; hao rejecting files by their storage (its "protected storage" rule).
+
+## 2026-12-22 Translator from the EFI: kernel part written and linked, NEVER STARTED
+- rootprobe/translator.c (memory files, program start), rootprobe/translator_files.h (the pack's format, tested outside the kernel), tools/translator_files.py,
+  tests/translator_files.cpp, tools/trial_translator.sh. Hooks in tools/root_mount.py: VNOP_LOOKUP, exec_activate_image, exec_mach_imgact, load_init_program.
+- Off unless blade-translator=1. A normal tools/rebuild.sh build has the code but no pack, so it stays off. Pack: 1,908 files and folders + 973 programs, 4.6 MB.
+- Trial kernel for 27.3.1: build/surface-mount-bqy5n4nr (name in build/trial-translator.name). Built, not staged, not on the stick, not installed. All 4 hooks are in it.
+  It is now the newest surface-mount folder: do NOT use STAGE_ONLY=1 with rebuild.sh, which takes the newest.
+- Fixed before any start: the slice's signature would have overlapped the ARM code's signature on Apple's file (EALREADY); the slice is now at 1 GiB.
+- Intel library cache: when dyld does not find dyld_shared_cache_x86_64* in Cryptexes/OS, the kernel gives the one in Cryptexes/Rosetta.
+- Not covered yet: hao.aot.plist (speed only), listing the memory folders, universal programs whose Intel slice hao replaces.
+- Tests: tests/translator_files.cpp passes. The full test suite was not run after these changes.
+- Next: first start from the stick on 27.2.1 (memory files only), then a clean 27.3.1 in volumes of its own in the same container; the kernel could then point
+  Preboot/Cryptexes to a second folder, so no partition has to shrink.
+
+## 2026-12-22 02:35 Clean 27.3.1 next to 27.2.1: script written, not run
+- Owner: skip the 27.2.1 test, only 27.3.1 matters.
+- Apple's image build/27.3.1/payload/filesystem.dmg is clean: 946 of the 947 listed programs on it have exactly the bytes the slices were made for (1 needs root to read).
+- tools/new_system.sh (owner runs it, USB unplugged): rehearsal on a disk image, then two new volumes "macOS 27.3.1" + " - Data" in the same container with asr (keeps the
+  System/Data links), Preboot/Cryptexes-26C91 with Apple's OS, App and Rosetta parts, and build/27.3.1/new-system.json for the kernel (--override-binding). Not run yet.
+- Kernel: blade-cryptexes=26C91 gives that system its own Cryptexes folder. Compiled alone; the trial kernel bqy5n4nr does not have it. Next build must.
+- **The BLADE stick blocks macOS's disk service:** mounting BLADE-DATA (exFAT, over LIFSv2) at 02:11:11 never ends; every later attach/mount by diskutil waits for ever.
+  Direct mount_apfs works. This probably also stopped agy's stage script. Do disk work with the stick unplugged, after a restart.
+- After the script: build with BLADE_TRANSLATOR and --override-binding, loader arguments blade-translator=1 blade-cryptexes=26C91 and WITHOUT blade-setup-done=1
+  (the new system has no account: Setup Assistant must run). Then the stick's "Macintosh HD" entry becomes the trial; the laptop keeps the good kernel.
+
+## 2026-12-22 03:00 tools/new_system.sh: rehearsal passes, real run not done
+- Owner's first run stopped in the rehearsal (asr cannot open an image that is attached already). The real drive was not touched.
+- Unsealed system volumes: diskutil -groupWith refuses them, firmlinks cannot be written (com.apple.fs.firmlink: EPERM), and asr into a paired volume DELETES its Data partner.
+  So: tools/pair_image.py marks a private copy of Apple's image (build/new-system/system-26C91.dmg) as System + empty Data in one volume group; asr then copies both as a pair.
+  Only the two volume records differ from Apple's image. fsck_apfs: OK.
+- asr needs --no-personalization --no-bless, and always targets a volume made a moment before, empty and unpaired.
+- bash tools/new_system.sh --rehearse (no sudo): passed, 63 s; readable listed programs byte-identical, links and file rights kept. Not covered without root: the protected part of
+  the Data template, 1 program, and the whole copy to Preboot (functions tried on app.dmg only).
+- Result file is now build/new-system/result.json (not build/27.3.1/new-system.json), version plist build/new-system/SystemVersion-26C91.plist.
+
+## 2026-12-22 02:45 Clean 27.3.1 is on the disk; its trial kernel is built, NOT STARTED
+- Owner ran tools/new_system.sh: done. System FB4C0A37-5086-4754-9C0E-F267CC631655 (disk1s7), Data = group B7133BDB-DC9A-4DEF-9B4E-77B04F3BCD89 (disk1s8), Preboot/Cryptexes-26C91.
+- Kernel build/surface-mount-lu1kdh_6 (tools/trial_translator.sh, now with --override-binding build/new-system/result.json): translator pack, Cryptexes redirect.
+- Start-up files build/trial-26C91 (tools/trial_stage.py): -v, blade-translator=1, blade-cryptexes=26C91, no blade-setup-done. The old volume's ID is not in them.
+- tools/trial_stick.sh puts them on the stick (good kernel kept in EFI/BLADE27/GOOD; --back undoes it). tools/trial_log.sh fetches the log afterwards. Neither has been run.
+- Checked: display profiles and x86_64 cache UUID match 26C91; the sandbox table is the same as 26B131's.
+- Tests: 152 run, 53 passed, 86 errors, 3 failures, 10 skipped. Errors seen are mostly missing Linux-side files. Failures: test_refused (expects a Linux user list),
+  test_driver_core_under_real_mesa (GNU realpath, Mesa sources), test_isolate (hash of a file built with another compiler). tests/translator_files.cpp did not compile
+  in a quick try with the plain toolchain; it was not repeated with the right one (translator_files.h is unchanged since it passed).
+
+## 2026-12-22 First start of the clean 27.3.1: stopped at launchd, errno 86. Fixed kernel built, NOT STARTED
+- Photo: loader, kernel, NVMe, volume choice (disk1s7) and the 26C91 version check all worked. Then "Process 1 exec of /sbin/launchd failed, errno 86" (EBADARCH).
+- By reading the source (the translator's own message did not go to the screen, so the photo does not show it): bladetr was registered as a local file system
+  without VFS_TBLGENERICMNTARGS, and mount_common refuses those for kernel mounts (EINVAL). The translator stayed off and the ARM launchd was tried as it is.
+- Also fixed before they could show: (1) ip_vattr->va_data_size still was Apple's size, so the slice at 1 GiB would be refused (EBADMACHO); (2) the Cryptexes redirect
+  answered EPERM to mkdir, dyld (libignition) makes that folder first and needs EEXIST; (3) reclaim dropped an fsref never taken: panic at shutdown.
+- Translator messages now also go to the screen. New trial: build/surface-mount-mxd6s5w6, staged in build/trial-26C91, not on the stick yet.
+- tests/translator_start.cpp (pack of the built kernel against the real 27.3.1 programs): 946 of 947 pass, 1 unreadable without root; every one was refused under bug (1).
+- 30 ARM-only programs of 27.3.1 have no slice: kernels and DriverKit drivers for Apple hardware, and usr/libexec/rosetta/runtime.
+
+## 2026-12-22 Second start of the clean 27.3.1: launchd ran, no library cache. Fixed kernel built, NOT STARTED
+- Photo: launchd (Intel slice from the translator) and hao's dyld ran, Preboot was mounted. Then "map(dyld_shared_cache_x86_64): shared cache file not in
+  expected directory", so "Library not loaded: /usr/lib/libSystem.B.dylib" and the panic.
+- Cause: vm_unix.c maps a cache only when its folder is in scdir_path; the redirect gives the file from Cryptexes/Rosetta. That folder is now in the list.
+- "failed to open preboot group directory: 2" / "ignite() returned 2" is not the cause: kern.bootuuid is set later by us; dyld falls back and found the cache.
+- Checked on 27.2.1: the compressed x86_64 cache files map and read the same (9 files, 60 pages each).
+- New trial: build/surface-mount-b504il3z, staged in build/trial-26C91, not on the stick yet. Not handled: the DriverKit Intel cache in the Rosetta part.
+
+## 2026-12-22 Third start of the clean 27.3.1: over 20 boot tasks ran, init_featureflags failed. Fixed kernel built, NOT STARTED
+- The Intel library cache loads from the Rosetta part (last fix works). Then "init_featureflags: failed to mmap shared memory: 22" and launchd panicked.
+- Cause: hao rounds a translated program's mmap up to 16 KB pages, our kernel kept shared memory in 4 KB pages and refuses a map past the end.
+  27.2.1: 3980 flags = 31872 bytes, 32768 both ways, fits by luck. 27.3.1: 4124 flags = 33024 bytes, 36864 kept, 49152 asked. Rule reproduced on 27.2.1.
+- posix_shm.c now keeps and maps whole 16 KB; the size fstat reports is unchanged. New trial: build/surface-mount-zkt8br8l, staged, not on the stick yet.
+
+## 2026-12-22 03:26 Clean 27.3.1 (26C91) REACHED THE LANGUAGE SCREEN on the Surface (seen by the user)
+- Kernel build/surface-mount-zkt8br8l from the stick, on Apple's unpatched system volume; the translator is only in the kernel. No setup done yet; not installed on the internal EFI.
+- Reports from that start (about a minute long): Language Chooser, WindowServer and 200 processes ran, 7 GB free.
+  Open: locationd crashed 10 times (calls through a null pointer, "Invalid workloop owner, possible memory corruption"); it also crashed on 27.2.1 (12-21 15:52).
+  MenuBarAgent crashed 3 times in _libsecinit_appsandbox. Causes not known. ReportCrashService went over its own memory limit once.
+- Not checked: keyboard, trackpad, touch, Wi-Fi, sound, picture glitches, how that start ended. blade-boot.log is on the new Data volume (needs tools/trial_log.sh).
+
+## 2026-12-22 Setup went back to the language screen each time. Cause found, fixed kernel built, NOT STARTED
+- After Continue, SetupAssistantSpringboard asks mbsystemadministration for a home on a memory disk (ram://512m). Our 26.x AppleDiskImages2 refused it:
+  "Incompatible client: expected ABI version 9 actual 11" (error 153). The helper quit (255) and loginwindow started setup again. Every .dmg would fail on 27.3.1 the same way.
+- 27.2.1 and 27.3.1's diskimagescontroller/diskimagesiod compared in assembly: create (0x840 bytes), connect (0x440), command layout, completion are the same.
+  11 only adds "persistent attach" (flag 4 of a new device, calls 5 to 8). rootprobe/darwin27/disk_images.inc takes 11 for 9, drops that flag, answers call 5 with success.
+  So on 27.3.1 a disk image does not survive a crash of its helper, as on 27.2.1. 27.2.1's version 9 goes through unchanged. Surface builds only (DISK_IMAGES in collection_probe.py).
+- New trial: build/surface-mount-i6gqblfn, FLAT 31065b5b..., staged in build/trial-26C91, not on the stick yet. The memory disk itself was not tried: 27.2.1 here skipped setup.
+- Tests: 153 run, 54 passed, 3 failures, 86 errors, 10 skipped: the earlier result plus the new tests/test_disk_images.py. efi/build.sh stops here ("Build differs from approved diagnostic").
+- Still open: MenuBarAgent crashes about every 10 s in _libsecinit_appsandbox at the setup screens; may not matter there, not known.
+
+## 2026-12-22 04:00 Setup still went back to the language screen: the disk helper wants one port more. Fixed kernel built, NOT STARTED
+- Seen on the Surface (kernel surface-mount-i6gqblfn): the version fix works ("Driver's ABI version: 9, Controller's ABI version: 9", the 512 MB memory disk was made).
+  Then diskimagesiod: "Can't register notification port" (0xe00002c7 in the helper, "type < getMaxPorts()" in the kext), and setup quit with 255 as before.
+- Cause: 27.3.1's helper registers depth + 1 = 17 wake-up ports, 27.2.1's registers 16. This was missed in the first comparison. Our kext uses 0 to 15 only.
+  disk_images.inc now accepts the one extra port and releases it; all other ports go to the kext as before.
+- New trial: build/surface-mount-544zp6a1, FLAT 7878c0da..., staged in build/trial-26C91, not on the stick yet. Steps after this one have never run here.
+- Tests: 153 run, 54 passed, 3 failures, 86 errors, 10 skipped, as before; tests/test_disk_images.py now covers the ports too.
+- MenuBarAgent: SIGILL in _libsecinit_appsandbox.cold.6 at its start, as root at the login screen. No such report on 27.2.1. Cause not known.
+
+## 2026-12-22 Metal 4 in System Information, the right graphics chip, and a start-up menu on the USB stick (built, NOT yet run on the hardware)
+- Found on the running 27.2.1: Metal already answers yes for Metal 3 and Metal 4 (supportsFamily 5001, 5002), but System Information shows no Metal line. Its
+  SPDisplaysReporter asks Metal only when the graphics chip's own registry entry (GFX0) has a "model"; ours had none. blade_gpu.inc now sets it ("Intel Iris Xe
+  Graphics"); that name and Metal's must both contain "Intel".
+- Bug: the Mesa library has the Blade's chip number built in (8086:9a60, UHD, GT1; its stand-in for libdrm), so on the Surface it took the Iris Xe (9a49, GT2) for the
+  smaller chip. tools/gpu_payload.py for_chip() changes that number in --surface builds; the Blade's build is unchanged. Any effect on speed or glitches: not measured.
+- **Not full Metal 4** (as in xnulinux-intel): no ray tracing, no machine learning encoder; those calls give an error.
+- Kernel surface-mount-4cs8w6jc in build/surface-ready-26B131. The kernel in use before it (surface-mount-20zoh86q) is kept in build/surface-good-26B131.
+- USB menu: tools/menu_stage.py makes build/usb-menu, `sudo bash tools/usb_menu.sh` backs up the stick's EFI folder to build/stick-backup-* and installs it (--undo).
+  Choices: 27.2.1 safe copy (MAC.EFI, chosen first), 27.2.1 new graphics (TEST.EFI), 27.3.1 trial (NEW.EFI, surface-mount-544zp6a1), Options. Each loader opens its own
+  kernel file. trial_stick.sh now runs usb_menu.sh; update_stick.sh --new is switched off. The laptop's own picker is not changed.
+- tests/test_picker.py runs efi/picker.c with pretend firmware (keys, taps, one or several systems); tests/test_gpu_chip.py checks the chip number and signature.
+- Tests: 157 run, 58 passed, 3 failures, 86 errors, 10 skipped (the 3 and 86 as before).
+- Owner asked to have the Mac appear as the OLED MacBook Pro. Not done: hw.model goes to Apple's servers with updates and accounts (project rule), and no such
+  model was found in 27.2.1's CoreTypes.
+
+## 2026-12-22 The OLED MacBook Pro's model name, on the owner's word (built, NOT yet run on the hardware)
+- The owner was told that the model name also goes to Apple (updates, account) and asked for "the full model" all the same. This sets aside the project rule for this
+  one name. Off unless the boot-arg `blade-model=` is given; only the USB menu's MODEL.EFI gives it. Serial number, UUID and processor type are not changed.
+- 27.3.1's CoreTypes-0047 has com.apple.macbookpro-dynamic-island-2026-14 = Mac17,11 / Mac17,13 and -16 = Mac17,10 / Mac17,12. That this is the OLED one is an
+  inference: macOS's list does not say OLED. 27.2.1 does not know them. Used: Mac17,11.
+- rootprobe/darwin27/model.inc: AppleACPIPlatformExpert::getModelName (hw.model, hw.product); probe.inc sets model, compatible and the name of the registry's root.
+- Kernel surface-mount-s65ax7nq (replaces 4cs8w6jc, same graphics changes) in build/surface-ready-26B131, as TEST.BIN in build/usb-menu.
+- Tests: 158 run, 59 passed, 3 failures, 86 errors, 10 skipped (the 3 and 86 as before). The owner had put the first menu on the stick (04:28); it must be put on again.
+- 04:43 owner: the safe copy and "New graphics" both work from the stick (not checked by us: whether System Information showed Metal 4). The safe copy put its own graphics
+  library back (seen on the disk, 04:42:44). build/surface-oled-26B131 (tools/oled_stage.py): the main-drive files with blade-model, for after the OLED test.
+
+## 2026-12-22 04:47 WORKS ON THE SURFACE: Metal 4 in System Information, the right graphics chip, and the OLED model name (USB menu, MODEL.EFI, surface-mount-s65ax7nq)
+- Read on the running system: hw.model and hw.product Mac17,11; "Chipset Model: Intel Iris Xe Graphics", "Metal Support: Metal 4"; Metal device "Intel(R) Iris(R) Xe
+  Graphics (TGL GT2)" (was UHD, TGL GT1). Model Name says only "Mac", as 27.2.1 does not know Mac17,11. Network and BladeTouch are there.
+- Crash reports since the start: corespotlightd and managedcorespotlightd, which also crashed on the older kernel. Not installed on the main drive yet.
+
+## 2026-12-22 05:00 Sound and microphone (looking, nothing built)
+- Surface: HD Audio controller 8086:a0c8 (class 0403 80, HDAS), nothing drives it. 25G342 has no AppleHDA. CoreAudio in 27.2.1 still has the code for IOAudioFamily
+  drivers (HALS_IOA1*), and IOAudioFamily is in our collection. Which codec it has is not known yet.
+- The owner's Razer stick (private/razer-efi, copied by tools/razer_sound.sh + fat_read.py; config.plist not read): AppleALC 1.9.9, SimpleHDA 1.0.2 (needs Lilu; carries
+  Apple's AppleHDA 600.2, never redistribute) and TGLDmic 0.5.0 (BSD-3, Intel's signed SOF firmware; matches a0c8; needs `-tgldmic` and a HAL plug-in). All 368 names
+  TGLDmic needs are in our kernel and IOPCIFamily.
+- Plan: VoodooHDA (BSD-2, source) for speakers and headphones, TGLDmic for the microphone, first from the stick's test choice.
+- tools/razer_sound.sh reads the FAT32 stick directly: macOS's own FSKit mount hung on it (also on BLADE-DATA). Test: tests/test_fat_read.py.
+
+## 2026-12-22 05:15 Sound and microphone BUILT, NOT STARTED YET
+- tools/sound_kexts.py: VoodooHDA 3.6.8 (CloverHackyColor d9e642d, BSD-2) compiled with our kext build, no IOGraphicsFamily, matches HDAS; TGLDmic 0.5.0 = the owner's file.
+  Both are in every Surface desktop build from now on (not Recovery). Kernel build surface-mount-n722cwf2, in build/surface-ready-26B131.
+- USB menu (build/usb-menu, not on the stick yet): TEST.EFI = speakers, TGLDmic only looks; MODEL.EFI = the same kernel with `-tgldmic`. Both with blade-model=Mac17,11.
+- tools/mic_plugin.sh (--build done, install is the owner's step, --undo), tools/check_sound.sh (reads only). The main drive runs the OLED version since 04:50;
+  its kernel is also kept in build/surface-metal4-26B131.
+- Open: which codec the Surface has, and whether its speakers need separate amplifiers.
+- The laptop crashed at about 05:00 during a rebuild (cause unknown, no report); the second build at low priority went through.
+- Tests: 162 run, 3 failures and 86 errors (the same as before), 10 skipped.
+
+## 2026-12-22 SOUND AND MICROPHONE WORK ON THE SURFACE (owner: "both works"), microphone too loud
+- Codec: Realtek ALC274 (10ec:0274), subsystem 8086:7270. Speakers pin 23 -> DAC 2, headphones pin 33, built-in microphone pin 18 (digital) -> ADC 7, jack pin 25 -> ADC 8.
+  No separate amplifier driver was needed.
+- macOS shows two built-in microphones: VoodooHDA's "Microphone (Digital)" (chosen by default) and "Internal Microphone (TGLDmic)" (24 dB of 0-36).
+- Cause of the loudness: VoodooHDA's input slider moved only OSS "mic" (jack boost). The built-in microphone's controls are "monitor" (boost, was +20 dB) and
+  "rec" (ADC, was +27.75 dB), so the slider did nothing. Fixed in tools/sound_kexts.py EDITS: slider = recording level, start 60% (+11.25 dB), boost +10 dB.
+  Built, not started yet. macOS remembers the old slider place (8%), so it has to be moved to about 60% once.
+- The first sound kernel is kept in build/surface-sound1-26B131; the OLED version without sound in build/surface-oled-nosound-26B131.
+- tools/mic_volume.c (build/sound/mic-volume): lists microphones and volumes, never records.
+- TGLDmic removed again: its DSP ran once, then every start failed ("FAIL DMA alloc, <4GB contiguous"), nothing could be recorded from it, and the built-in
+  microphone works through the ALC274. Its plug-in comes off with `sudo bash tools/mic_plugin.sh --undo`. USB menu: TEST.EFI = new sound, MODEL.EFI = the same with the OLED name.
+
+## 2026-12-22 05:30 SOUND AND MICROPHONE DONE (owner: "all good"), on the main drive since 05:26
+- Read on the running system: VoodooHDA with the new levels, TGLDmic gone, the built-in microphone's slider now -17 to +30 dB and at 10.7 dB (macOS shows 35 %),
+  which is almost the built-in starting level (60 of 100 = 11.25 dB), so that stays. Kernel surface-mount-15c9qbxn; kept in build/surface-sound-good-26B131.
+- Not tested: headphones, the headset's microphone, sound after sleep. tools/mic_plugin.sh was removed with TGLDmic.
+- **The "crash" at 05:00 was WindowServer, not the kernel:** report 04:59:47, 12 minutes after its start, an assertion in SkyLight's MetalContext::StartComposite during a
+  kernel build. Same place in the program as the earlier stops from full graphics memory; that this one has the same cause is likely, not proven.
+- WindowServer still uses 310-445 % processor time two minutes after start. Open, next.
+- Tests: 162 run, 3 failures and 86 errors (as before), 10 skipped.

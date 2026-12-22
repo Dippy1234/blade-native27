@@ -1,0 +1,30 @@
+"""The start-up files of the 27.3.1 trial, in build/trial-26C91: MAC.EFI + FLAT.BIN from the kernel named in build/trial-translator.name.
+The trial's own arguments: the translator from the kernel, its own Cryptexes folder, start-up text, and no "setup is done" mark
+(the new system has no account, so Apple's setup must run). Writes only in build/. tools/trial_stick.sh puts them on the USB stick."""
+import hashlib,json,shutil
+from pathlib import Path
+import surface_write as W
+from surface_write import require
+
+name=Path('build/trial-translator.name').read_text().strip()
+folder=Path('build')/name
+new=json.loads(Path('build/new-system/result.json').read_text())
+binding=(folder/'binding.h').read_text()
+require(name.startswith('surface-mount-') and (folder/'verified.json').exists(),'the trial kernel is not complete')
+require(f'"{new["volume"]}"' in binding and '#define BLADE_INTERNAL_ROOT 1' in binding,'the trial kernel is not for the new volume')
+W.paired=lambda system:folder
+require(W.INTERNAL_ARGS.count(' blade-setup-done=1')==1)
+W.INTERNAL_ARGS=' -v'+W.INTERNAL_ARGS.replace(' blade-setup-done=1','')+f' blade-translator=1 blade-cryptexes={new["build"]}'
+out=Path('build/trial-26C91')
+if out.exists():shutil.rmtree(out)
+out.mkdir()
+W.OUT=out/'work'
+mac,flat,_,layout,args=W.loader('internal')
+for x,why in ((new['volume'].encode(),'volume'),(new['group'].encode(),'group'),(b'<string>26C91</string>','version'),(b'BLTRFS01','translator'),(b'Cryptexes-%s','folder')):
+    require(x in flat,f'the kernel lacks its {why}')
+old=b'368C57E1-2C56-4EE3-8238-AA5CA2E8187D'
+require(old not in flat and old not in mac,'the old volume is still named in it')
+(out/'MAC.EFI').write_bytes(mac);(out/'FLAT.BIN').write_bytes(flat)
+report=dict(kernel=name,volume=new['volume'],group=new['group'],args=args,efi=hashlib.sha256(mac).hexdigest(),flat=hashlib.sha256(flat).hexdigest(),bytes=len(flat))
+(out/'trial.json').write_text(json.dumps(report,indent=2)+'\n')
+print(json.dumps(report,indent=2))

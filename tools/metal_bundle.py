@@ -26,6 +26,10 @@ PLUGIN+=(('static void xcmScreenSend(',r"""static bool bladeRead(uint64_t from, 
     return from > 0x100000000ull && !(from & 3) && mach_vm_read_overwrite(mach_task_self(), from, size, (mach_vm_address_t)to, &got) == KERN_SUCCESS && got == size;
 }
 static void bladePipeLook() {
+    static bool pipeDebug = false;
+    static dispatch_once_t wantOnce;
+    dispatch_once(&wantOnce, ^{ pipeDebug = getenv("BLADE_PIPE_DEBUG") != nullptr; });
+    if (!pipeDebug) return;
     static const uint64_t kImage = 0x7ff8078a0000, kCommit = 0x7ff807963ea8, kCommitEnd = kCommit + 15972;
     static const uint64_t kPass = 0x7ff80795e542, kPassReturn = 0x7ff8079637be;        // RunFullDisplayPipe, its call in RunGPUDisplayPipe
     static uint64_t slide = 0, pipe = 0;
@@ -88,7 +92,187 @@ static void bladePipeLook() {
     }
 }
 static void xcmScreenSend(""".replace('\\\\n','\\n'),1),
-    ('    [self _writeTwinsBack];\n    if (_handle) {','    [self _writeTwinsBack];\n    bladePipeLook();\n    if (_handle) {',1))
+    ('    [self _writeTwinsBack];\n    if (_handle) {','    [self _writeTwinsBack];\n    bladePipeLook();\n    if (_handle) {',1),
+    ('dispatch_queue_create("xcm.cb.wait", DISPATCH_QUEUE_CONCURRENT)',
+     'dispatch_queue_create("xcm.cb.wait", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INTERACTIVE, 0))',1))
+# A desktop larger than the panel (BladePanel's own scaled sizes): the kernel shows only pictures of exactly the panel's size,
+# so WindowServer's finished picture is drawn into one, smoothly, by the GPU. The panel's own size: nothing changes.
+PLUGIN+=(('static void xcmPresentNow(IOSurfaceRef surf, uint32_t why) {      // on the present queue\n',r"""#include "touch_size.h"
+// The size of the picture on the screen, for macOS's touch code (touch/touch_size.h). On the present queue.
+static void bladeTouchSize(size_t width, size_t height) {
+    static dispatch_once_t once;
+    if (!xcmIsWindowServer()) return;
+    gBladePicture.store((uint64_t)width << 32 | (uint32_t)height, std::memory_order_relaxed);
+    dispatch_once(&once, ^{
+        const bool wanted = bladeTouchWanted();
+        const int done = wanted ? bladeGeometryInstall(objc_getClass("WSDisplayRenderSpace")) : 0;
+        os_log(OS_LOG_DEFAULT, "BladeMetal: touch size %zux%zu: %{public}s", width, height, done ? "in place" : wanted ? "this macOS is different" : "off");
+    });
+}
+static id bladeAnyDevice();
+static std::atomic<uint32_t> gBladeFitted[3];
+static bool bladeIsFitted(IOSurfaceRef surf) {
+    const uint32_t sid = surf ? IOSurfaceGetID(surf) : 0;
+    for (auto &f : gBladeFitted) if (sid && f.load(std::memory_order_relaxed) == sid) return true;
+    return false;
+}
+// On one thread. The surface to show, owned by this function; nil: it could not be done.
+static IOSurfaceRef bladeFit(IOSurfaceRef surf, uint32_t width, uint32_t height) {
+    static IOSurfaceRef fitted[3];
+    static id<MTLTexture> into[3];
+    static id<MTLRenderPipelineState> pipeline;
+    static id<MTLCommandQueue> queue;
+    static NSMutableDictionary<NSNumber *, id<MTLTexture>> *from;
+    static uint32_t turn = 0, failures = 0;
+    if (failures > 20) return nullptr;
+    @autoreleasepool {
+        id<MTLDevice> device = (id<MTLDevice>)bladeAnyDevice();
+        if (!device) return nullptr;
+        NSError *error = nil;
+        if (!pipeline) {
+            NSString *source = @"#include <metal_stdlib>\nusing namespace metal;\n"
+                "struct V { float4 at [[position]]; };\n"
+                "vertex V fit_v(uint i [[vertex_id]]) { float2 q = float2((i << 1) & 2, i & 2); return { float4(q * 2 - 1, 0, 1) }; }\n"
+                "fragment float4 fit_f(V in [[stage_in]], texture2d<float> t [[texture(0)]], constant float2 &one [[buffer(0)]]) {\n"
+                "  constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);\n"
+                "  float2 p = in.at.xy * one, d = one * 0.25;\n"
+                "  float4 c = t.sample(s, p + float2(-d.x, -d.y)) + t.sample(s, p + float2(d.x, -d.y)) +\n"
+                "             t.sample(s, p + float2(-d.x, d.y)) + t.sample(s, p + float2(d.x, d.y));\n"
+                "  return float4(c.rgb * 0.25, 1); }\n";
+            id<MTLLibrary> library = [device newLibraryWithSource:source options:nil error:&error];
+            MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
+            desc.vertexFunction = [library newFunctionWithName:@"fit_v"];
+            desc.fragmentFunction = [library newFunctionWithName:@"fit_f"];
+            desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+            if (desc.vertexFunction && desc.fragmentFunction) pipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+            queue = [device newCommandQueue];
+            from = [NSMutableDictionary dictionary];
+            for (int i = 0; i < 3; i++) {
+                if (!fitted[i]) fitted[i] = IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @(width), (id)kIOSurfaceHeight: @(height),
+                    (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfaceBytesPerRow: @((width * 4 + 63) & ~63u), (id)kIOSurfacePixelFormat: @((uint32_t)'BGRA')});
+                if (!fitted[i]) continue;
+                gBladeFitted[i].store(IOSurfaceGetID(fitted[i]), std::memory_order_relaxed);
+                MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:NO];
+                d.usage = MTLTextureUsageRenderTarget;
+                into[i] = [device newTextureWithDescriptor:d iosurface:fitted[i] plane:0];
+            }
+            os_log(OS_LOG_DEFAULT, "BladeMetal: larger desktop fitted to %ux%u: %{public}s", width, height, pipeline ? "ready" : error.description.UTF8String ?: "?");
+        }
+        const uint32_t format = IOSurfaceGetPixelFormat(surf);
+        NSNumber *key = @(IOSurfaceGetID(surf));
+        id<MTLTexture> picture = from[key];
+        if (!picture && (format == 'BGRA' || format == 'l10r')) {
+            if (from.count >= 4) [from removeAllObjects];       // the screen's surfaces were made anew
+            MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format == 'BGRA' ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatBGR10A2Unorm
+                width:IOSurfaceGetWidth(surf) height:IOSurfaceGetHeight(surf) mipmapped:NO];
+            d.usage = MTLTextureUsageShaderRead;
+            picture = [device newTextureWithDescriptor:d iosurface:surf plane:0];
+            if (picture) from[key] = picture;
+        }
+        turn = (turn + 1) % 3;
+        id<MTLCommandBuffer> commands = pipeline && picture && into[turn] ? [queue commandBuffer] : nil;
+        if (commands) {
+            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.colorAttachments[0].texture = into[turn];
+            pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            const float one[2] = {1.0f / width, 1.0f / height};
+            id<MTLRenderCommandEncoder> enc = [commands renderCommandEncoderWithDescriptor:pass];
+            [enc setRenderPipelineState:pipeline];
+            [enc setFragmentTexture:picture atIndex:0];
+            [enc setFragmentBytes:one length:sizeof(one) atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [enc endEncoding];
+            [commands commit];
+            [commands waitUntilCompleted];
+            if (enc && commands.status == MTLCommandBufferStatusCompleted) { failures = 0; return fitted[turn]; }
+        }
+        failures++;
+        os_log_error(OS_LOG_DEFAULT, "BladeMetal: a larger desktop's picture (format %#x) was not fitted: %{public}s", format, xm2v_last_error() ?: "?");
+        return nullptr;
+    }
+}
+extern "C" __attribute__((visibility("default"))) IOSurfaceRef blade_fit_for_test(IOSurfaceRef surf, uint32_t w, uint32_t h) { return bladeFit(surf, w, h); }
+static uint32_t bladePanelSize() {      // width << 16 | height; 0: not known
+    static uint32_t size = 0;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        io_service_t panel = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("XnuAppleIntelFramebuffer"));
+        if (!panel) return;
+        CFTypeRef value = IORegistryEntryCreateCFProperty(panel, CFSTR("BladePanelSize"), kCFAllocatorDefault, 0);
+        if (value && CFGetTypeID(value) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)value, kCFNumberSInt32Type, &size);
+        if (value) CFRelease(value);
+        IOObjectRelease(panel);
+    });
+    return size;
+}
+// The size that is on (BladePanel's tellSize), read again at most every 250 ms; width << 16 | height, 0: not known.
+static uint32_t bladeScreenSize() {
+    static std::atomic<uint64_t> read{0};
+    static std::atomic<uint32_t> size{0};
+    static io_service_t panel = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("XnuAppleIntelFramebuffer"));
+    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (!panel || now - read.load(std::memory_order_relaxed) < 250000000ull) return size.load(std::memory_order_relaxed);
+    read.store(now, std::memory_order_relaxed);
+    uint32_t is = 0;
+    CFTypeRef value = IORegistryEntryCreateCFProperty(panel, CFSTR("BladeScreenSize"), kCFAllocatorDefault, 0);
+    if (value && CFGetTypeID(value) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)value, kCFNumberSInt32Type, &is);
+    if (value) CFRelease(value);
+    if (is && is != size.exchange(is, std::memory_order_relaxed)) {
+        if (gBladePicture.load(std::memory_order_relaxed)) gBladePicture.store((uint64_t)(is >> 16) << 32 | (is & 0xffff), std::memory_order_relaxed);
+        os_log(OS_LOG_DEFAULT, "BladeMetal: the screen is %ux%u, frames %{public}s", is >> 16, is & 0xffff, is > bladePanelSize() ? "waited for" : "not waited for");
+    }
+    return size.load(std::memory_order_relaxed);
+}
+// A desktop larger than the panel: CoreDisplay shrinks each picture itself, and the copies put off (-_oweTwin:) or not waited
+// for then show older pictures (seen as flicker; gone with xnu-cpu-metal-wait-frames, 2026-12-21). Every frame is waited for.
+static bool bladeLargerDesktop() {
+    const uint32_t panel = bladePanelSize();
+    return panel && xcmIsWindowServer() && bladeScreenSize() > panel;
+}
+static bool gBladeSwapsItself;          // on the present queue: CoreDisplay shows its frames itself, ours are thrown away
+static void xcmPresentNow(IOSurfaceRef surf, uint32_t why) {      // on the present queue
+    if (const uint32_t panel = bladePanelSize()) {
+        const uint32_t w = panel >> 16, h = panel & 0xffff;
+        const size_t sw = IOSurfaceGetWidth(surf), sh = IOSurfaceGetHeight(surf);
+        if (sw >= w && sh >= h && llabs((long long)sw * h - (long long)sh * w) <= (long long)sw + w) {
+            const uint32_t is = bladeScreenSize();
+            bladeTouchSize(is ? is >> 16 : sw, is ? is & 0xffff : sh);
+        }
+        // Larger, and of the panel's shape: a window's surface is neither shown nor worth the work.
+        if (!gBladeSwapsItself && sw > w && sh > h && llabs((long long)sw * h - (long long)sh * w) <= (long long)sw + w) {
+            if (IOSurfaceRef fit = bladeFit(surf, w, h)) surf = fit;
+        }
+    }
+""",1),
+    ('    IOConnectCallStructMethod(sConn, 8, in, sizeof(in), nullptr, nullptr);\n',"""    const bool before = gBladeSwapsItself;
+    gBladeSwapsItself = IOConnectCallStructMethod(sConn, 8, in, sizeof(in), nullptr, nullptr) == kIOReturnNotReady;
+    if (before && !gBladeSwapsItself) xcmPresentNow(surf, why);        // it no longer does: this one in the panel's size
+""",1),
+    ('if (sWaitFrames.load(std::memory_order_relaxed)) return NO;','if (sWaitFrames.load(std::memory_order_relaxed) || bladeLargerDesktop()) return NO;',1),
+    ('return xcmIsWindowServer() && tex->_iosurface &&','return xcmIsWindowServer() && tex->_iosurface && !bladeIsFitted(tex->_iosurface) &&',1),
+    ('/* ======================== Bundle Principal Class ======================== */\n',"""static id bladeAnyDevice() {
+    std::lock_guard<std::mutex> opening(gDevicesOpenLock);
+    return gDevicesByRegID.empty() ? nil : gDevicesByRegID.begin()->second;
+}
+
+/* ======================== Bundle Principal Class ======================== */
+""",1),
+    # Out of graphics memory for a moment: wait for some (10 s at most) before giving the program up.
+    ("""            Xm2vDevice *d = xm2v_device_open_direct(loader.c_str(), directPfn, icdJson.c_str(), cache.c_str());
+            xcmSetOpenSlot(driverHandle, 0);
+            if (!d) {
+""","""            Xm2vDevice *d = xm2v_device_open_direct(loader.c_str(), directPfn, icdJson.c_str(), cache.c_str());
+            for (int again = 0; !d && again < 40; again++) {
+                const char *why = xm2v_last_error();
+                if (!why || (!strstr(why, "OutOfMemory") && !strstr(why, "VkResultCode(-2)"))) break;
+                if (!again) os_log_error(OS_LOG_DEFAULT, "BladeMetal: no graphics memory for %{public}s, waiting", getprogname());
+                usleep(250000);
+                d = xm2v_device_open_direct(loader.c_str(), directPfn, icdJson.c_str(), cache.c_str());
+            }
+            xcmSetOpenSlot(driverHandle, 0);
+            if (!d) {
+""",1))
 KEXTS=HOSTED/'x86/kexts'
 # The hosted accelerator, its display pipe and its screen, for a screen in the graphics chip's own memory: mapped
 # write-combined, exactly as large as it is (no second picture and no header of Linux's behind it), at 60 Hz for now.
@@ -175,6 +359,11 @@ IOReturn XnuDisplayPipeUserClient::doTransactionEnd(""",1),
 	if ((dirtyMask & 1ULL) && planeType == 1 && surfaceID != 0) {
 """,1))
 # Pictures are drawn out of sight (rootprobe/flip.inc), and the log says how long WindowServer itself takes for one.
+ACCELERATOR+=(("""		if (guessed && fAccel && fAccel->fSwapper) {
+			IOLockUnlock(fLock);
+			return kIOReturnSuccess;""","""		if (guessed && fAccel && fAccel->fSwapper) {
+			IOLockUnlock(fLock);
+			return kIOReturnNotReady;       // thrown away: BladeMetal.bundle need not prepare the next ones""",1),)
 ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); } bladeFlip;\n',1),
     ('	uint8_t *dstBase = fFbHdr ? (fScanout + (size_t)nextSlot * fFbSlotStride) : fScanout;\n',"""	uint8_t *const hidden = bladeFlip.next && fVideo.v_rowBytes == fVideo.v_width * 4 ? bladeFlip.next() : nullptr;   // the kernel checked the chip's screen is this one
 	uint8_t *dstBase = hidden ? hidden : fScanout;
@@ -185,7 +374,7 @@ ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const 
 		__atomic_store_n(&fFbHdr->activeW""",1),
     ('	uint32_t fNotDrawn = 0;\n','	uint32_t fNotDrawn = 0;\n	uint64_t fToldAt = 0, fMakingNs = 0, fMakingMaxNs = 0;       // from "the last one is shown" to the next picture\n	uint32_t fMade = 0;\n',1),
     ('	fShownCount -= n;\n','	if (n) fToldAt = now;\n	fShownCount -= n;\n',1),
-    ('		fSwaps[fSwapCount++] = { surfaceID, fCurrentTxID, txBlock };\n',"""		fSwaps[fSwapCount++] = { surfaceID, fCurrentTxID, txBlock };
+    ('		fSwaps[fSwapCount++] = { surfaceID, fCurrentTxID, txBlock };\n',"""		fSwaps[fSwapCount++] = { surfaceID, fCurrentTxID, txBlock, mach_absolute_time() };
 		if (surfaceID && fToldAt) {
 			uint64_t making = 0;
 			absolutetime_to_nanoseconds(mach_absolute_time() - fToldAt, &making);
@@ -197,12 +386,134 @@ ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const 
 			}
 		}
 """,1),
+    ('	struct Swap { uint32_t surface; uint32_t id; uint64_t block; };\n',
+     '	struct Swap { uint32_t surface; uint32_t id; uint64_t block; uint64_t at; };\n',1),
+    ('	void armVBLTimer();\n','	void armVBLTimer(bool quick = false);\n',1),
+    ('	bool fTimerArmed = false;\n','	bool fTimerArmed = false, fFastComplete = true;\n',1),
+    ('	fRefreshHz = hz;\n',"""	fRefreshHz = hz;
+	uint32_t fastComplete = 1;
+	PE_parse_boot_argn("blade-fast-complete", &fastComplete, sizeof(fastComplete));
+	fFastComplete = (fastComplete != 0);
+""",1),
+    ("""void XnuDisplayPipeUserClient::armVBLTimer()
+{
+	if (!fVBLTimer || !fVBLPeriodNs) return;
+	AbsoluteTime now = 0;
+	clock_get_uptime(&now);
+	uint64_t nowNs = 0;
+	absolutetime_to_nanoseconds(now, &nowNs);
+	uint64_t rem = fVBLPeriodNs - (nowNs % fVBLPeriodNs);
+	if (rem < 500000ULL) rem += fVBLPeriodNs;
+""",
+     """void XnuDisplayPipeUserClient::armVBLTimer(bool quick)
+{
+	if (!fVBLTimer || !fVBLPeriodNs) return;
+	AbsoluteTime now = 0;
+	clock_get_uptime(&now);
+	uint64_t nowNs = 0;
+	absolutetime_to_nanoseconds(now, &nowNs);
+	uint64_t rem = quick ? 1000000ULL : (fVBLPeriodNs - (nowNs % fVBLPeriodNs));
+	if (!quick && rem < 500000ULL) rem += fVBLPeriodNs;
+""",1),
+    ("""		if (swap.block) {
+			if (self->fShownCount == kMaxShown) self->completeShown(1);
+			self->fShown[self->fShownCount++] = { swap.block, swap.id };
+		}
+	}
+	const bool needArm = !self->fClosed && !self->fTimerArmed && (self->fShownCount > 0 || self->fVBLArmed);
+	if (needArm) self->fTimerArmed = true;
+	IOLockUnlock(self->fLock);
+	if (needArm) self->armVBLTimer();
+""",
+     """		if (swap.block) {
+			if (self->fShownCount == kMaxShown) self->completeShown(1);
+			self->fShown[self->fShownCount++] = { swap.block, swap.id };
+			if (self->fFastComplete && swap.surface) {
+				uint64_t elapsed = 0;
+				absolutetime_to_nanoseconds(mach_absolute_time() - swap.at, &elapsed);
+				if (elapsed >= 500000ULL) self->completeShown(self->fShownCount);
+			}
+		}
+	}
+	const bool needArm = !self->fClosed && !self->fTimerArmed && (self->fShownCount > 0 || self->fVBLArmed);
+	const bool quick = self->fFastComplete && self->fShownCount > 0 && !self->fVBLArmed;
+	if (needArm) self->fTimerArmed = true;
+	IOLockUnlock(self->fLock);
+	if (needArm) self->armVBLTimer(quick);
+""",1),
+    ('	uint32_t fLastFormat = 0;\n',
+     '	uint32_t fLastFormat = 0;\n	uint64_t fLastW = 0, fLastH = 0;\n',1),
+    ('	if (format != fLastFormat || fFrames < 3) {\n',
+     '	if (format != fLastFormat || width != fLastW || height != fLastH || fFrames < 3) {\n		fLastW = width; fLastH = height;\n',1),
+    ("""	if (format == kFormatBGRA) {
+		if (rowBytes == fVideo.v_rowBytes && copyW == fVideo.v_width) {
+			memcpy(dstBase, srcBase + base, copyH * rowBytes);
+		} else {
+			size_t lineBytes = (size_t)copyW * 4;
+			for (uint64_t y = 0; y < copyH; y++) {
+				memcpy(dstBase + y * fVideo.v_rowBytes, srcBase + base + y * rowBytes, lineBytes);
+			}
+		}
+	}""",
+     """	if (format == kFormatBGRA) {
+		if (width != fVideo.v_width || height != fVideo.v_height) {
+			if (base + height * rowBytes <= memory->getLength()) {
+				const uint64_t dw = fVideo.v_width, dh = fVideo.v_height;
+				const uint64_t stepX = (width << 16) / dw;
+				for (uint64_t y = 0; y < dh; y++) {
+					const uint64_t sy = y * height / dh;
+					const uint32_t *srow = (const uint32_t *)(srcBase + base + sy * rowBytes);
+					uint32_t *drow = (uint32_t *)(dstBase + y * fVideo.v_rowBytes);
+					uint64_t fx = 0;
+					for (uint64_t x = 0; x < dw; x++, fx += stepX) {
+						drow[x] = srow[fx >> 16];
+					}
+				}
+			}
+		} else if (rowBytes == fVideo.v_rowBytes && copyW == fVideo.v_width) {
+			memcpy(dstBase, srcBase + base, copyH * rowBytes);
+		} else {
+			size_t lineBytes = (size_t)copyW * 4;
+			for (uint64_t y = 0; y < copyH; y++) {
+				memcpy(dstBase + y * fVideo.v_rowBytes, srcBase + base + y * rowBytes, lineBytes);
+			}
+		}
+	}""",1),
     ('		fSameAgain = 0;\n',"""		IOLog("xnudisplaypipe: from one shown to the next handed in: %u times, avg %llu us, max %llu us\\n", fMade,
 		    (unsigned long long)(fMade ? fMakingNs / fMade / 1000ULL : 0), (unsigned long long)(fMakingMaxNs / 1000ULL));
 		fMade = 0;
 		fMakingNs = fMakingMaxNs = 0;
 		fSameAgain = 0;
 """,1))
+# With a desktop larger than the panel no frame counts as "the display waits for it" (bladeLargerDesktop), so nothing was marked as
+# still being drawn, and the kernel (waitDrawn) copied at once whatever WindowServer handed in: black dashes at the top of a picture
+# that then stayed (owner's video, 2026-12-21). Now all it draws of the panel's size or more is marked from commit until it is written.
+PLUGIN+=(('    BOOL _displayOnly;   // every surface it draws','    NSArray<XcmTexture *> *_bladeMarked;    // marked as still being drawn, although the frame is waited for here too\n    BOOL _displayOnly;   // every surface it draws',1),
+    ("""            for (XcmTexture *tex in _dirtyIOSurfaceTextures) [tex displayWritePending];
+        }
+""","""            for (XcmTexture *tex in _dirtyIOSurfaceTextures) [tex displayWritePending];
+        } else if (nDirty && _handle && bladeLargerDesktop()) {
+            const uint32_t panel = bladePanelSize();
+            NSMutableArray<XcmTexture *> *marked = [NSMutableArray array];
+            for (XcmTexture *tex in _dirtyIOSurfaceTextures) {
+                if (tex->_iosurface && IOSurfaceGetWidth(tex->_iosurface) >= panel >> 16 && IOSurfaceGetHeight(tex->_iosurface) >= (panel & 0xffff)) [marked addObject:tex];
+            }
+            for (XcmTexture *tex in marked) [tex displayWritePending];
+            _bladeMarked = marked;
+        }
+""",1),
+    ("""        [_dirtyIOSurfaceTextures removeAllObjects];
+    }
+    [self _endSurfaceUses];""","""        [_dirtyIOSurfaceTextures removeAllObjects];
+        for (XcmTexture *tex in _bladeMarked) [tex displayWriteDone];
+        _bladeMarked = nil;
+    }
+    [self _endSurfaceUses];""",1))
+# The display chip reads memory, not the processor's caches (metal/kext/blade_copy.h).
+ACCELERATOR+=(('void XnuDisplayPipeUserClient::copySurface(IOSurface *surface)\n','#include "blade_copy.h"\nvoid XnuDisplayPipeUserClient::copySurface(IOSurface *surface)\n',1),
+    ('memcpy(dstBase, srcBase + base, copyH * rowBytes);','bladeScreenCopy(dstBase, srcBase + base, copyH * rowBytes);',1),
+    ('memcpy(dstBase + y * fVideo.v_rowBytes, srcBase + base + y * rowBytes, lineBytes);','bladeScreenCopy(dstBase + y * fVideo.v_rowBytes, srcBase + base + y * rowBytes, lineBytes);',1),
+    ('memcpy(dst, fLineBuf, (size_t)copyW * 4);','bladeScreenCopy(dst, fLineBuf, (size_t)copyW * 4);',1))
 PANEL=(('XnuCpuMetalAccelerator','BladeMetalAccelerator',4),
     ('kDefaultRefreshHz = 144','kDefaultRefreshHz = 240',1),
     ('extern "C" long xnulinux_chan_control(int op, unsigned int channel);\n',
@@ -217,15 +528,220 @@ kern_return_t native_kext_start(kmod_info_t *, void *) { return KERN_SUCCESS; }
 kern_return_t native_kext_stop(kmod_info_t *, void *) { return KERN_SUCCESS; }
 }""",'',1))
 # The pointer: the kernel's rootprobe/pointer.inc shows it on the chip's own plane; IOFramebuffer turns macOS's picture into pixels.
-PANEL+=(('	IOWorkLoop *fVBLWorkLoop = nullptr;\n','	void flushCursor() override;\n	IOReturn setCursorImage(void *image) override;\n	IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;\n	struct { bool (*picture)(const uint32_t *, uint32_t, uint32_t); void (*place)(int32_t, int32_t, bool); } fPointer = {};\n	uint32_t *fPointerPixels = nullptr;\n	uint32_t fPointerDrawn = 0, fPointerMoved = 0, fPointerPictures = 0, fPointerRefused = 0;\n	uint64_t fPointerTold = 0;\n	IOWorkLoop *fVBLWorkLoop = nullptr;\n',1),
+# The backlight: rootprobe/backlight.inc drives Intel Tiger Lake PWM or eDP DPCD AUX up to 100% hardware peak.
+PANEL+=(('	SInt32 fValue = 768;\n	bool fSaid = false;\n	void publish();\n',
+         '	SInt32 fValue = 768;\n	bool fSaid = false;\n	struct { void (*set)(uint32_t); uint32_t (*get)(void); } fBacklight = {};\n	void publish();\n',1),
+    ("""	long err = xnulinux_chan_control(0, kChan);
+	if (err) {
+		IOLog("XnuDisplay: no channel to Linux's backlight (%ld)\\n", err);
+		return false;
+	}""",
+     """	IOService *nub = provider ? provider->getProvider() : nullptr;
+	OSData *calls = nub ? OSDynamicCast(OSData, nub->getProperty("BladeBacklight")) : nullptr;
+	if (!calls || calls->getLength() != sizeof(fBacklight)) {
+		IOLog("XnuDisplay: no native backlight driver\\n");
+		return false;
+	}
+	memcpy(&fBacklight, calls->getBytesNoCopy(), sizeof(fBacklight));
+	nub->removeProperty("BladeBacklight");
+	if (fBacklight.get) {
+		uint32_t cur = fBacklight.get();
+		if (cur <= (uint32_t)kMax) fValue = (SInt32)cur;
+	}""",1),
+    ("""	long r = xnulinux_chan_write(kChan, &v, sizeof(v));
+	if (r == sizeof(v) && !fSaid) {
+		fSaid = true;
+		IOLog("XnuDisplay: Linux sets the backlight\\n");
+	}""",
+     """	if (fBacklight.set) {
+		fBacklight.set(v);
+		if (!fSaid) {
+			fSaid = true;
+			IOLog("XnuDisplay: native backlight set to %u\\n", v);
+		}
+	}""",1),
+    ('	IOReturn getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) override;\n',
+     '	IOReturn getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) override;\n	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;\n	IOReturn setDetailedTimings(OSArray *array) override;\n',1),
+    ('	IOWorkLoop *fVBLWorkLoop = nullptr;\n','	void flushCursor() override;\n	IOReturn setCursorImage(void *image) override;\n	IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;\n	struct { bool (*picture)(const uint32_t *, uint32_t, uint32_t); void (*place)(int32_t, int32_t, bool); } fPointer = {};\n	uint32_t *fPointerPixels = nullptr;\n	uint32_t fPointerDrawn = 0, fPointerMoved = 0, fPointerPictures = 0, fPointerRefused = 0;\n	uint64_t fPointerTold = 0;\n	uint64_t (*fHwVBL)(uint64_t, bool) = nullptr;\n\tstatic constexpr IODisplayModeID kScaledBaseID = 200;\n	static constexpr uint32_t kMaxScaledModes = 32;\n	IODetailedTimingInformationV2 fScaled[kMaxScaledModes] {};\n	IODisplayModeID fScaledID[kMaxScaledModes] {};\n	uint32_t fScaledCount = 0, fScaledOwn = 0;\n	uint32_t fValidateLog = 0;\n	int32_t scaledIndex(IODisplayModeID mode) const { for (uint32_t i = 0; i < fScaledCount; i++) if (fScaledID[i] == mode) return (int32_t)i; return -1; }\n	IOWorkLoop *fVBLWorkLoop = nullptr;\n',1),
+    ('	// Boot display marker; IOGraphics/AppleDisplay populates IOFBConfig and display properties itself.\n	setProperty("AAPL,boot-display", kOSBooleanTrue);\n',
+     """	// Boot display marker; IOGraphics/AppleDisplay populates IOFBConfig and display properties itself.
+	setProperty("AAPL,boot-display", kOSBooleanTrue);
+	uint32_t hidpi = 1;
+	PE_parse_boot_argn("blade-hidpi", &hidpi, sizeof(hidpi));
+	if (hidpi) {
+		IODisplayScalerInformation scaler = {};
+		scaler.scalerFeatures = kIOScaleCanUpSamplePixels | kIOScaleCanDownSamplePixels;
+		scaler.maxHorizontalPixels = 4096;
+		scaler.maxVerticalPixels = 4096;
+		setProperty(kIOFBScalerInfoKey, &scaler, sizeof(scaler));
+		// The driver's own larger desktops ("More Space"): macOS installs none here, because it takes this screen for Apple's
+		// own "717", whose file has no scaled sizes. BladeMetal in WindowServer fits the picture to the panel (bladeFit).
+		static constexpr struct { uint32_t up, down; } kLarger[] = {{6, 5}, {5, 4}, {7, 5}};
+		IOTimingInformation own = {};
+		if (getTimingInfoForDisplayMode(kOwnModeID, &own) == kIOReturnSuccess) {
+			for (const auto &by : kLarger) {
+				IODetailedTimingInformationV2 t = own.detailedInfo.v2;
+				t.horizontalScaled = (UInt32)(fVideo.v_width * by.up / by.down) & ~15u;
+				t.verticalScaled = (UInt32)((uint64_t)t.horizontalScaled * fVideo.v_height / fVideo.v_width);
+				fScaled[fScaledCount] = t;
+				fScaledID[fScaledCount] = kScaledBaseID + 100 + (IODisplayModeID)fScaledCount;
+				fScaledCount++;
+			}
+		}
+		fScaledOwn = fScaledCount;
+		setProperty("BladePanelSize", (uint64_t)fVideo.v_width << 16 | fVideo.v_height, 32);
+	}
+""",1),
+    ("""bool XnuAppleIntelFramebuffer::sizeOf(IODisplayModeID mode, uint32_t *w, uint32_t *h) const
+{
+	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;""",
+     """bool XnuAppleIntelFramebuffer::sizeOf(IODisplayModeID mode, uint32_t *w, uint32_t *h) const
+{
+	int32_t si = scaledIndex(mode);
+	if (si >= 0) {
+		const IODetailedTimingInformationV2 &t = fScaled[si];
+		*w = t.horizontalScaled ? t.horizontalScaled : t.horizontalActive;
+		*h = t.verticalScaled ? t.verticalScaled : t.verticalActive;
+		return *w != 0 && *h != 0;
+	}
+	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;""",1),
+    ("""	if (fAccel)
+		fAccel->callPlatformFunction("XnuDisplaySize", false, (void *)(uintptr_t)w, (void *)(uintptr_t)h, nullptr, nullptr);""",
+     """	const bool isScaled = scaledIndex(fMode) >= 0;
+	const uint32_t pw = isScaled ? (uint32_t)fVideo.v_width : w;
+	const uint32_t ph = isScaled ? (uint32_t)fVideo.v_height : h;
+	if (fAccel)
+		fAccel->callPlatformFunction("XnuDisplaySize", false, (void *)(uintptr_t)pw, (void *)(uintptr_t)ph, nullptr, nullptr);
+	setProperty("BladeScreenSize", (uint64_t)w << 16 | h, 32);""",1),
+    ("""IODeviceMemory *XnuAppleIntelFramebuffer::getApertureRange(IOPixelAperture aperture)
+{
+	uint32_t w = 0, h = 0;
+	if (aperture != kIOFBSystemAperture || !sizeOf(fMode, &w, &h)) return nullptr;
+	return IODeviceMemory::withRange(fVideo.v_baseAddr, (IOByteCount)w * 4 * h);
+}
+
+IODeviceMemory *XnuAppleIntelFramebuffer::getVRAMRange()
+{
+	return IODeviceMemory::withRange(fVideo.v_baseAddr, (IOByteCount)fVideo.v_rowBytes * fVideo.v_height);
+}""",
+     """IODeviceMemory *XnuAppleIntelFramebuffer::getApertureRange(IOPixelAperture aperture)
+{
+	uint32_t w = 0, h = 0;
+	if (aperture != kIOFBSystemAperture || !sizeOf(fMode, &w, &h)) return nullptr;
+	IOByteCount len = scaledIndex(fMode) >= 0 ? (IOByteCount)fVideo.v_rowBytes * fVideo.v_height : (IOByteCount)w * 4 * h;
+	return IODeviceMemory::withRange(fVideo.v_baseAddr, len);
+}
+
+IODeviceMemory *XnuAppleIntelFramebuffer::getVRAMRange()
+{
+	IOByteCount fbLen = (IOByteCount)fVideo.v_rowBytes * fVideo.v_height;
+	return IODeviceMemory::withRange(fVideo.v_baseAddr, fbLen > (64ULL << 20) ? fbLen : (64ULL << 20));
+}""",1),
+    ("""IOItemCount XnuAppleIntelFramebuffer::getDisplayModeCount()
+{
+	uint32_t w, h;
+	IOItemCount n = sizeOf(kOwnModeID, &w, &h) ? 1 : 0;
+	for (uint32_t i = 0; i < kSizeCount; i++)
+		if (sizeOf((IODisplayModeID)i + 1, &w, &h)) n++;
+	return n;
+}
+
+IOReturn XnuAppleIntelFramebuffer::getDisplayModes(IODisplayModeID *allDisplayModes)
+{
+	if (!allDisplayModes) return kIOReturnBadArgument;
+	uint32_t w, h;
+	for (uint32_t i = 0; i < kSizeCount; i++)
+		if (sizeOf((IODisplayModeID)i + 1, &w, &h)) *allDisplayModes++ = (IODisplayModeID)i + 1;
+	if (sizeOf(kOwnModeID, &w, &h)) *allDisplayModes = kOwnModeID;
+	return kIOReturnSuccess;
+}""",
+     """IOItemCount XnuAppleIntelFramebuffer::getDisplayModeCount()
+{
+	uint32_t w, h;
+	IOItemCount n = sizeOf(kOwnModeID, &w, &h) ? 1 : 0;
+	for (uint32_t i = 0; i < kSizeCount; i++)
+		if (sizeOf((IODisplayModeID)i + 1, &w, &h)) n++;
+	return n + fScaledCount;
+}
+
+IOReturn XnuAppleIntelFramebuffer::getDisplayModes(IODisplayModeID *allDisplayModes)
+{
+	if (!allDisplayModes) return kIOReturnBadArgument;
+	uint32_t w, h;
+	for (uint32_t i = 0; i < kSizeCount; i++)
+		if (sizeOf((IODisplayModeID)i + 1, &w, &h)) *allDisplayModes++ = (IODisplayModeID)i + 1;
+	if (sizeOf(kOwnModeID, &w, &h)) *allDisplayModes++ = kOwnModeID;
+	for (uint32_t i = 0; i < fScaledCount; i++)
+		*allDisplayModes++ = fScaledID[i];
+	return kIOReturnSuccess;
+}""",1),
+    ("""IOReturn XnuAppleIntelFramebuffer::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info)
+{
+	uint32_t w = 0, h = 0;
+	if (!info || !sizeOf(displayMode, &w, &h)) return kIOReturnBadArgument;
+	bzero(info, sizeof(*info));
+	info->appleTimingID = 0;
+	info->flags = kIODetailedTimingValid;""",
+     """IOReturn XnuAppleIntelFramebuffer::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info)
+{
+	uint32_t w = 0, h = 0;
+	if (!info || !sizeOf(displayMode, &w, &h)) return kIOReturnBadArgument;
+	bzero(info, sizeof(*info));
+	info->appleTimingID = 0;
+	info->flags = kIODetailedTimingValid;
+	int32_t si = scaledIndex(displayMode);
+	if (si >= 0) {
+		info->flags = kIODetailedTimingValid | kIOScalingInfoValid;
+		info->detailedInfo.v2 = fScaled[si];
+		return kIOReturnSuccess;
+	}""",1),
+    ('		IOReturn ret = p1 ? getTimingInfoForDisplayMode(fMode, &info) : kIOReturnBadArgument;\n',
+     '		IOReturn ret = p1 ? getTimingInfoForDisplayMode(scaledIndex(fMode) >= 0 ? kOwnModeID : fMode, &info) : kIOReturnBadArgument;\n',1),
+    ("""	dw = fManySizes && fVideo.v_width >= kDefaultWidth ? kDefaultWidth : (uint32_t)fVideo.v_width;
+	*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
+	    (w == dw ? kDisplayModeDefaultFlag : 0) | (w == kPanelWidth || !fManySizes ? kDisplayModeNativeFlag : 0) |
+	    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);""",
+     """	if (scaledIndex(displayMode) >= 0) {
+		*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
+		    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);
+		return kIOReturnSuccess;
+	}
+	dw = fManySizes && fVideo.v_width >= kDefaultWidth ? kDefaultWidth : (uint32_t)fVideo.v_width;
+	*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
+	    (w == dw ? kDisplayModeDefaultFlag : 0) | (w == kPanelWidth || !fManySizes ? kDisplayModeNativeFlag : 0) |
+	    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);""",1),
     ('	OSSafeReleaseNULL(light);\n	return IOFramebuffer::start(provider);\n',"""	OSSafeReleaseNULL(light);
 	if (OSData *calls = provider ? OSDynamicCast(OSData, provider->getProperty("BladePointer")) : nullptr) {
 		fPointerPixels = calls->getLength() == sizeof(fPointer) ? (uint32_t *)IOMallocData(256 * 256 * 4) : nullptr;
 		if (fPointerPixels) memcpy(&fPointer, calls->getBytesNoCopy(), sizeof(fPointer));
 		provider->removeProperty("BladePointer");
 	}
-	IOLog("XnuDisplay: pointer drawn by %s\\n", fPointerPixels ? "the screen's chip" : "WindowServer");
+	if (OSData *vbl = provider ? OSDynamicCast(OSData, provider->getProperty("BladeVBL")) : nullptr) {
+		if (vbl->getLength() == sizeof(fHwVBL)) memcpy(&fHwVBL, vbl->getBytesNoCopy(), sizeof(fHwVBL));
+		provider->removeProperty("BladeVBL");
+	}
+	IOLog("XnuDisplay: pointer drawn by %s, vbl %s\\n", fPointerPixels ? "the screen's chip" : "WindowServer",
+	    fHwVBL ? "hardware Pipe A" : "software timer");
 	return IOFramebuffer::start(provider);
+""",1),
+    ("""	uint64_t lastNs = fVBLPeriodNs ? (nowNs - (nowNs % fVBLPeriodNs)) : nowNs;
+	if (time) nanoseconds_to_absolutetime(lastNs, time);
+""",
+     """	uint64_t hwRem = (fHwVBL && fVBLPeriodNs) ? fHwVBL(fVBLPeriodNs, true) : 0;
+	uint64_t lastNs = (hwRem && hwRem <= fVBLPeriodNs && nowNs >= fVBLPeriodNs - hwRem)
+	    ? (nowNs - (fVBLPeriodNs - hwRem)) : (fVBLPeriodNs ? (nowNs - (nowNs % fVBLPeriodNs)) : nowNs);
+	if (time) nanoseconds_to_absolutetime(lastNs, time);
+""",1),
+    ("""	uint64_t rem = fVBLPeriodNs - (nowNs % fVBLPeriodNs);
+	if (rem < 500000ULL) rem += fVBLPeriodNs;
+	fVBLTimer->setTimeout((UInt32)rem, kNanosecondScale);
+""",
+     """	uint64_t rem = (fHwVBL && fVBLPeriodNs) ? fHwVBL(fVBLPeriodNs, false) : 0;
+	if (!rem) {
+		rem = fVBLPeriodNs - (nowNs % fVBLPeriodNs);
+		if (rem < 500000ULL) rem += fVBLPeriodNs;
+	}
+	fVBLTimer->setTimeout((UInt32)rem, kNanosecondScale);
 """,1),
     ('	case kIOHardwareCursorAttribute:\n		*value = 0;\n','	case kIOHardwareCursorAttribute:\n		*value = fPointerPixels ? 1 : 0;\n',1),
     ('OSDefineMetaClassAndStructors(XnuAppleIntelFramebuffer, IOFramebuffer)\n',"""OSDefineMetaClassAndStructors(XnuAppleIntelFramebuffer, IOFramebuffer)
@@ -255,9 +771,95 @@ IOReturn XnuAppleIntelFramebuffer::setCursorImage(void *image)
 	return good ? kIOReturnSuccess : kIOReturnUnsupported;
 }
 
+IOReturn XnuAppleIntelFramebuffer::validateDetailedTiming(void *description, IOByteCount descripSize)
+{
+	if (!description) return kIOReturnBadArgument;
+	IOFBDisplayModeDescription *desc = nullptr;
+	IODetailedTimingInformationV2 *t = nullptr;
+	if (descripSize >= sizeof(IOFBDisplayModeDescription)) {
+		desc = (IOFBDisplayModeDescription *)description;
+		t = &desc->timingInfo.detailedInfo.v2;
+	} else if (descripSize >= sizeof(IODetailedTimingInformationV2)) {
+		t = (IODetailedTimingInformationV2 *)description;
+	} else {
+		return kIOReturnBadArgument;
+	}
+	if (t->horizontalActive != (UInt32)fVideo.v_width || t->verticalActive != (UInt32)fVideo.v_height) {
+		if (fValidateLog < 4) {
+			fValidateLog++;
+			IOLog("XnuDisplay: validateDetailedTiming reject size=%u active=%ux%u scaled=%ux%u\\n",
+			    (unsigned)descripSize, (unsigned)t->horizontalActive, (unsigned)t->verticalActive,
+			    (unsigned)t->horizontalScaled, (unsigned)t->verticalScaled);
+		}
+		return kIOReturnUnsupportedMode;
+	}
+	const uint32_t sw = t->horizontalScaled ? t->horizontalScaled : t->horizontalActive;
+	const uint32_t sh = t->verticalScaled ? t->verticalScaled : t->verticalActive;
+	if (sw < 640 || sw > 4096 || sh < 480 || sh > 4096) return kIOReturnUnsupportedMode;
+	if (desc) {
+		desc->info.nominalWidth = sw;
+		desc->info.nominalHeight = sh;
+		desc->info.refreshRate = (IOFixed1616)(fRefreshHz << 16);
+		desc->info.maxDepthIndex = 0;
+		desc->info.flags |= kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
+		    kDisplayModeAlwaysShowFlag | (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0) |
+		    ((sw != t->horizontalActive || sh != t->verticalActive) ? kDisplayModeStretchedFlag : 0);
+		desc->info.imageWidth = kPanelWidthMM;
+		desc->info.imageHeight = kPanelHeightMM;
+	}
+	if (fValidateLog < 4) {
+		fValidateLog++;
+		IOLog("XnuDisplay: validateDetailedTiming OK size=%u active=%ux%u scaled=%ux%u\\n",
+		    (unsigned)descripSize, (unsigned)t->horizontalActive, (unsigned)t->verticalActive, sw, sh);
+	}
+	return kIOReturnSuccess;
+}
+
+IOReturn XnuAppleIntelFramebuffer::setDetailedTimings(OSArray *array)
+{
+	fScaledCount = fScaledOwn;
+	if (!array) return kIOReturnSuccess;
+	const unsigned count = array->getCount();
+	for (unsigned i = 0; i < count && fScaledCount < kMaxScaledModes; i++) {
+		OSData *d = OSDynamicCast(OSData, array->getObject(i));
+		if (!d) continue;
+		IODetailedTimingInformationV2 t = {};
+		if (d->getLength() >= sizeof(IOFBDisplayModeDescription)) {
+			const IOFBDisplayModeDescription *desc = (const IOFBDisplayModeDescription *)d->getBytesNoCopy();
+			t = desc->timingInfo.detailedInfo.v2;
+		} else if (d->getLength() >= sizeof(IODetailedTimingInformationV2)) {
+			memcpy(&t, d->getBytesNoCopy(), sizeof(t));
+		} else {
+			continue;
+		}
+		if (t.horizontalActive != (UInt32)fVideo.v_width || t.verticalActive != (UInt32)fVideo.v_height) continue;
+		const uint32_t sw = t.horizontalScaled ? t.horizontalScaled : t.horizontalActive;
+		const uint32_t sh = t.verticalScaled ? t.verticalScaled : t.verticalActive;
+		if (sw < 640 || sw > 4096 || sh < 480 || sh > 4096) continue;
+		if (sw == (uint32_t)fVideo.v_width && sh == (uint32_t)fVideo.v_height) continue;
+		const IODisplayModeID mid = t.__reservedA[0] ? (IODisplayModeID)t.__reservedA[0] : (kScaledBaseID + (IODisplayModeID)fScaledCount);
+		bool dup = false;
+		for (uint32_t j = 0; j < fScaledCount; j++) {
+			if (fScaledID[j] == mid || (fScaled[j].horizontalScaled == sw && fScaled[j].verticalScaled == sh)) { dup = true; break; }
+		}
+		if (!dup) {
+			fScaled[fScaledCount] = t;
+			fScaledID[fScaledCount] = mid;
+			fScaledCount++;
+		}
+	}
+	IOLog("XnuDisplay: setDetailedTimings installed %u/%u scaled HiDPI modes\\n", fScaledCount, count);
+	return kIOReturnSuccess;
+}
+
 IOReturn XnuAppleIntelFramebuffer::setCursorState(SInt32 x, SInt32 y, bool visible)
 {
 	if (!fPointerPixels) return kIOReturnUnsupported;
+	uint32_t mw = 0, mh = 0;
+	if (scaledIndex(fMode) >= 0 && sizeOf(fMode, &mw, &mh) && mw && mh && (mw != fVideo.v_width || mh != fVideo.v_height)) {
+		x = (SInt32)((int64_t)x * (int64_t)fVideo.v_width / (int64_t)mw);
+		y = (SInt32)((int64_t)y * (int64_t)fVideo.v_height / (int64_t)mh);
+	}
 	fPointer.place(x, y, visible);
 	uint64_t now = 0;
 	absolutetime_to_nanoseconds(mach_absolute_time(), &now);
@@ -281,16 +883,44 @@ def changed(path,pairs):
         text=text.replace(old,new)
     return text
 
+# metal2vulkan takes graphics memory in blocks of min(a 16th of the heap, 64 MB) per kind of memory, and from 64 MB up it also keeps
+# spare ones ready. On 16 GB that was about 300 MB for each small program. Memory::new, the five places with that 64 MB: (offset in
+# the file, bytes before it). Its other tests for "64 MB or more" stay, so there are no spares. A request over half a block still
+# gets a block of its own size.
+BLOCK=16<<20
+BLOCK_SITES=((0x18115c1,'4881fe'),(0x18115f0,'4881fe'),(0x18115f9,'be'),(0x181166c,'4881ff'),(0x1811675,'bf'))
+
+def small_blocks(data):
+    """The library with smaller blocks, its ad-hoc signature made right again."""
+    data=bytearray(data)
+    for at,code in BLOCK_SITES:
+        code=bytes.fromhex(code)
+        require(data[at:at+len(code)+4]==code+(64<<20).to_bytes(4,'little'))
+        data[at+len(code):at+len(code)+4]=BLOCK.to_bytes(4,'little')
+    at,left=32,int.from_bytes(data[16:20],'little')
+    while int.from_bytes(data[at:at+4],'little')!=0x1d:             # LC_CODE_SIGNATURE
+        at+=int.from_bytes(data[at+4:at+8],'little');left-=1
+        require(left>0)
+    sign=int.from_bytes(data[at+8:at+12],'little')
+    word=lambda o:int.from_bytes(data[o:o+4],'big')
+    require(word(sign)==0xfade0cc0 and word(sign+8)==1)
+    book=sign+word(sign+16)
+    require(word(book)==0xfade0c02 and data[book+36:book+40]==bytes((32,2,0,12)))   # SHA-256, pages of 4096
+    hashes,limit=book+word(book+16),word(book+32)
+    for page in sorted({(a+i)>>12 for a,_ in BLOCK_SITES for i in (0,6)}):
+        data[hashes+32*page:hashes+32*page+32]=hashlib.sha256(data[page<<12:min((page+1)<<12,limit)]).digest()
+    return bytes(data)
+
 def library(name):
     data=(Path('private/metal')/name).read_bytes()
     require(hashlib.sha256(data).hexdigest().startswith(LIBRARIES[name]))
-    return data
+    return small_blocks(data) if name=='libxnu_m2v.dylib' else data
 
 def start_plugin(folder):
     """Starts the compiler; returns its process."""
     source=folder/'XnuCpuMetalPlugin.mm'
     source.write_text(changed(SOURCE/source.name,PLUGIN))
-    return subprocess.Popen([CXX,'-O2','-std=c++20','-fobjc-arc','-w',f'-I{SOURCE}','-bundle','-o',folder/'BladeMetal',source,
+    return subprocess.Popen([CXX,'-O2','-std=c++20','-fobjc-arc','-w',f'-I{SOURCE}','-Itouch','-bundle','-o',folder/'BladeMetal',source,
         'private/metal/libxnu_m2v.dylib','-Wl,-rpath,@loader_path/../Frameworks',f'-F{SDK}/System/Library/PrivateFrameworks',
         *(x for f in ('Foundation','Metal','IOKit','IOSurface','IOGPU') for x in ('-framework',f))])
 
@@ -309,6 +939,9 @@ def for_surface(patches):
     swap={'"Intel UHD Graphics"':'"Intel Iris Xe Graphics"','kDefaultRefreshHz = 240':'kDefaultRefreshHz = 120'}
     out=tuple((old,swap.get(new,new),n) for old,new,n in patches)
     require(sum(a!=b for a,b in zip(patches,out))==(2 if patches is ACCELERATOR else 1))
+    if patches is PANEL:
+        out+=(('kPanelWidthMM = 344','kPanelWidthMM = 304',1),
+              ('kPanelHeightMM = 194','kPanelHeightMM = 203',1))
     return out
 
 def kext(folder,surface=False):
@@ -320,7 +953,8 @@ def kext(folder,surface=False):
     (source/'BladePanel.cpp').write_text(changed(KEXTS/'XnuDisplay/XnuDisplay.cpp',panel))
     (source/'BladeSurfaces.cpp').write_text(changed(KEXTS/'XnuCpuMetal/XnuIntelSurfaceClient.cpp',SURFACES))
     shutil.copyfile(KEXTS/'XnuCpuMetal/XnuIntelSurfaceClient.h',source/'XnuIntelSurfaceClient.h')
-    env=dict(os.environ,LLVM21_BIN='/usr/bin',DVM=str(Path.home()/'w/dvm'))
+    llvm_bin = str(Path(shutil.which('clang')).parent) if sys.platform == 'darwin' and shutil.which('clang') else '/usr/bin'
+    env=dict(os.environ,LLVM21_BIN=llvm_bin,DVM=str(Path.home()/'w/dvm'))
     subprocess.run([sys.executable,KEXTS/'build.py',folder,source],check=True,env=env)
     bundle=folder/'BladeMetal.kext'
     about=plistlib.loads((bundle/'Contents/Info.plist').read_bytes())

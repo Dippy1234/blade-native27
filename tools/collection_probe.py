@@ -15,6 +15,16 @@ OUT=Path('build/collection-research')
 DARWIN27=('com.apple.security.sandbox:_profile_init=_x27_profile_init,_x27_profile_init_original',
           'com.apple.security.sandbox:_hook_policy_syscall=_x27_policy_syscall,_x27_policy_syscall_original')
 
+# The Surface's 25G342 AppleDiskImages2: macOS 27.3.1's programs speak a newer version. See rootprobe/darwin27/disk_images.inc.
+DISK_IMAGES=tuple('com.apple.driver.AppleDiskImages2:__ZN'+f'{function}=_x27_di_{name},_x27_di_{name}_original' for function,name in (
+    ('25DIDeviceCreatorUserClient12CreateDeviceEP8OSObjectPvP25IOExternalMethodArguments','create'),
+    ('20DIDeviceIOUserClient7ConnectEP8OSObjectPvP25IOExternalMethodArguments','connect'),
+    ('20DIDeviceIOUserClient14externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPv','method'),
+    ('20DIDeviceIOUserClient24registerNotificationPortEP8ipc_portjj','port')))
+
+# The model's name, when the boot-arg blade-model asks for another. See rootprobe/darwin27/model.inc.
+MODEL=('com.apple.driver.AppleACPIPlatform:__ZN23AppleACPIPlatformExpert12getModelNameEPci=_x27_model,_x27_model_original',)
+
 # Linked against by others but never started: they drive the firmware's runtime services and its variables.
 DORMANT=('com.apple.driver.AppleEFIRuntime','com.apple.driver.AppleEFINVRAM')
 
@@ -123,12 +133,22 @@ WIFI_LOG={'_IOLog':'_blade_say','__ZN11CCLogStream9shouldLogE16CCStreamLogLevel'
           **{f'__ZN11CCLogStream{n}EPKcz':'_blade_cc_log' for n in ('12logEmergency','8logAlert','7logCrit','7logWarn','9logNotice','7logInfo')},
           **{f'__ZN11CCLogStream{n}EyPKcz':'_blade_cc_log_if' for n in ('14logEmergencyIf','10logAlertIf','11logNoticeIf','9logInfoIf')}}
 
+# SurfaceTHC's one-finger touch pointer ("Surface Touch Pointer", Usage 1:2) has no driver in normal boot because
+# Apple's generic pointing personality lives in IOHIDEventDriverSafeBoot (OSBundleRequired = Safe Boot).
+SURFACE_POINTER={'SurfaceTouchPointer':{
+    'CFBundleIdentifier':'com.apple.iokit.IOHIDFamily','IOClass':'IOHIDEventDriver',
+    'IOProviderClass':'IOHIDInterface','Product':'Surface Touch Pointer',
+    'DeviceUsagePairs':[{'DeviceUsagePage':1,'DeviceUsage':2}],
+    'HIDDefaultBehavior':''}}
+
 def dormant(text):
     old="    exe = info.get('CFBundleExecutable')\n    relpath = None\n"
     require(text.count(old)==1)
     return text.replace(old,f"    if info['CFBundleIdentifier'] in {DORMANT!r}:\n        info.pop('IOKitPersonalities',None)\n"
         f"    if info['CFBundleIdentifier'] == 'com.apple.iokit.IOUSBMassStorageDriver':\n"
-        f"        info['IOKitPersonalities'].update({PLAIN_USB!r})\n"+old)
+        f"        info['IOKitPersonalities'].update({PLAIN_USB!r})\n"
+        f"    if info['CFBundleIdentifier'] == 'com.apple.iokit.IOHIDEventDriver':\n"
+        f"        info['IOKitPersonalities'].update({SURFACE_POINTER!r})\n"+old)
 
 def adapt(detours=False):
     # GPL-2.0-only. Build a private experimental derivative of the reviewed revision.

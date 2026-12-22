@@ -2,7 +2,9 @@
 // Esc or the space bar is held while it starts, or it was itself started from a USB stick: then it shows "Macintosh HD"
 // and "Options" (Recovery, EFI/BLADE27/RECOVERY.EFI, found on any drive: today only on the BLADE stick), Shut Down and
 // Restart. Arrow keys / Tab and Return, a tap on the touch screen, or the trackpad and its click.
-// It only reads files and starts one of the two loaders; it writes nothing and changes no firmware setting.
+// A stick made by tools/usb_menu.sh has more than one macOS: MAC.EFI is the safe copy of the laptop's kernel (chosen first), TEST.EFI a
+// new kernel for the same macOS, MODEL.EFI that one with other boot arguments, NEW.EFI another macOS. Each is shown when its file is on the picker's own drive.
+// It only reads files and starts one of the loaders; it writes nothing and changes no firmware setting.
 #include "picker_art.h"
 
 typedef unsigned long long U;
@@ -94,6 +96,16 @@ static int has_file(void *device, const W *name)
 }
 static const W MAC[] = L"\\EFI\\BLADE27\\MAC.EFI", RECOVERY[] = L"\\EFI\\BLADE27\\RECOVERY.EFI";
 static void *mac_on, *recovery_on;
+static const struct { const W *file; const struct picker_art *name, *note; } SYSTEMS[] = {
+	{MAC, &art_safe, &art_safenote},
+	{L"\\EFI\\BLADE27\\TEST.EFI", &art_test, &art_testnote},
+	{L"\\EFI\\BLADE27\\MODEL.EFI", &art_model, &art_modelnote},
+	{L"\\EFI\\BLADE27\\NEW.EFI", &art_new, &art_newnote},
+};
+enum { SYSTEM_COUNT = sizeof(SYSTEMS) / sizeof(SYSTEMS[0]) };
+static void *system_on[SYSTEM_COUNT];
+static int items[SYSTEM_COUNT + 3], icons;        // what each item is; the first <icons> are the large ones
+static int count;
 
 // Own drive first (the stick holds the newest when it was just written), then one that is not USB, then any.
 static void find_loaders(void *own)
@@ -160,7 +172,7 @@ static void launch(void *device, const W *name)
 static Gop *gop;
 static Pixel *scene;                    // the picture without the pointer
 static U width, height;
-static int selected, count, message;    // message: 0 none, 1 starting, 2 failed
+static int selected, message;    // message: 0 none, 1 starting, 2 failed
 static S pointer_x = -1, pointer_y = -1;
 
 static void fill(S x0, S y0, S x1, S y1, Pixel c, S radius)
@@ -187,18 +199,31 @@ static void put(const struct picker_art *a, S cx, S cy)
 		}
 }
 
-// Items: 0 Macintosh HD, 1 Options (only with a Recovery loader), then Shut Down and Restart.
-enum { MAC_ITEM, OPTIONS_ITEM, SHUTDOWN_ITEM, RESTART_ITEM };
-static int item_kind(int i) { return recovery_on ? i : i == 0 ? MAC_ITEM : i + 1; }
+// Items: the systems found (0 to SYSTEM_COUNT - 1), Options (only with a Recovery loader), then Shut Down and Restart.
+enum { OPTIONS_ITEM = SYSTEM_COUNT, SHUTDOWN_ITEM, RESTART_ITEM };
+static void make_items(void *own)
+{
+	system_on[0] = mac_on;
+	for (int i = 1; i < SYSTEM_COUNT; i++) if (own && has_file(own, SYSTEMS[i].file)) system_on[i] = own;
+	count = 0;
+	for (int i = 0; i < SYSTEM_COUNT; i++) if (i == 0 || system_on[i]) items[count++] = i;
+	if (recovery_on) items[count++] = OPTIONS_ITEM;
+	icons = count;
+	items[count++] = SHUTDOWN_ITEM;
+	items[count++] = RESTART_ITEM;
+}
+static S icon_x(int i)
+{
+	S step = (S)width / icons < 360 ? (S)width / icons : 360;
+	return (S)width / 2 + (2 * i - (icons - 1)) * step / 2;
+}
 static void item_box(int i, S *x0, S *y0, S *x1, S *y1)
 {
 	S cx = (S)width / 2, cy = (S)height * 45 / 100;
-	int kind = item_kind(i);
-	if (kind == MAC_ITEM || kind == OPTIONS_ITEM) {
-		S at = recovery_on ? (kind == MAC_ITEM ? cx - 180 : cx + 180) : cx;
-		*x0 = at - 130; *x1 = at + 130; *y0 = cy - 130; *y1 = cy + 170;
+	if (i < icons) {
+		*x0 = icon_x(i) - 130; *x1 = icon_x(i) + 130; *y0 = cy - 130; *y1 = cy + 190;
 	} else {
-		S at = kind == SHUTDOWN_ITEM ? cx - 70 : cx + 70;
+		S at = items[i] == SHUTDOWN_ITEM ? cx - 70 : cx + 70;
 		*x0 = at - 62; *x1 = at + 62; *y0 = (S)height - 270; *y1 = (S)height - 145;
 	}
 }
@@ -210,20 +235,25 @@ static void draw(void)
 	S x0, y0, x1, y1;
 	item_box(selected, &x0, &y0, &x1, &y1);
 	fill(x0, y0, x1, y1, mark, 18);
-	S cx = (S)width / 2, cy = (S)height * 45 / 100, mac = recovery_on ? cx - 180 : cx;
-	put(&art_drive, mac, cy);
-	put(&art_mac, mac, cy + 130);
-	if (recovery_on) {
-		put(&art_gear, cx + 180, cy);
-		put(&art_options, cx + 180, cy + 130);
+	S cx = (S)width / 2, cy = (S)height * 45 / 100;
+	int several = icons > (recovery_on ? 2 : 1);
+	for (int i = 0; i < icons; i++) {
+		if (items[i] == OPTIONS_ITEM) {
+			put(&art_gear, icon_x(i), cy);
+			put(&art_options, icon_x(i), cy + 130);
+			continue;
+		}
+		put(&art_drive, icon_x(i), cy);
+		put(several ? SYSTEMS[items[i]].name : &art_mac, icon_x(i), cy + 130);
+		if (several) put(SYSTEMS[items[i]].note, icon_x(i), cy + 166);
 	}
 	put(&art_power, cx - 70, (S)height - 220);
 	put(&art_shutdown, cx - 70, (S)height - 165);
 	put(&art_restart, cx + 70, (S)height - 220);
 	put(&art_restartlabel, cx + 70, (S)height - 165);
-	if (message == 1) put(&art_starting, cx, cy + 240);
-	else if (message == 2) put(&art_failed, cx, cy + 240);
-	else if (!recovery_on) put(&art_nostick, cx, cy + 240);
+	if (message == 1) put(&art_starting, cx, cy + 250);
+	else if (message == 2) put(&art_failed, cx, cy + 250);
+	else if (!recovery_on) put(&art_nostick, cx, cy + 250);
 	gop->blt(gop, scene, 2, 0, 0, 0, 0, width, height, 0);
 	show_pointer();
 }
@@ -261,16 +291,16 @@ static int item_at(S x, S y)
 // ---- choosing ----
 static void choose(int i)
 {
-	int kind = item_kind(i);
+	int kind = items[i];
 	if (kind == SHUTDOWN_ITEM || kind == RESTART_ITEM)
 		((void (*)(D, U, U, void *))st->runtime->slot[10])(kind == SHUTDOWN_ITEM ? 2 : 0, 0, 0, 0);
-	void *device = kind == MAC_ITEM ? mac_on : recovery_on;
+	void *device = kind == OPTIONS_ITEM ? recovery_on : system_on[kind];
 	if (!device) return;
 	message = 1;
 	draw();
 	CALL(6, U (*)(void *))(scene);           // nothing of the picker's stays where the kernel may need memory
 	scene = 0;
-	launch(device, kind == MAC_ITEM ? MAC : RECOVERY);
+	launch(device, kind == OPTIONS_ITEM ? RECOVERY : SYSTEMS[kind].file);
 	if (CALL(5, U (*)(D, U, void **))(2, width * height * sizeof(Pixel), (void **)&scene)) return;
 	message = 2;                            // only here when it did not start
 	draw();
@@ -315,7 +345,7 @@ U efi_main(void *image, System *system)
 	width = gop->mode->info->width;
 	height = gop->mode->info->height;
 	if (CALL(5, U (*)(D, U, void **))(2, width * height * sizeof(Pixel), (void **)&scene)) return 1;
-	count = recovery_on ? 4 : 3;
+	make_items(own);
 	selected = 0;
 	draw();
 

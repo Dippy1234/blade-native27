@@ -22,7 +22,8 @@ RECOVERY_ARGS=(' halt_restart_timeout=10 blade-crash=1 blade-exits=1 msgbuf=1048
                ' blade-bt=0 phyreadmaxus=2000000 phywritemaxus=2000000')
 # macOS 27 from the internal drive (root_mount --internal): the Blade's desktop arguments (the Blade starts without -v too).
 INTERNAL_ARGS=(' halt_restart_timeout=10 blade-crash=1 blade-exits=1'
-               ' blade-skip=modelmanagerd,xprotectd,rapportd msgbuf=1048576 dk=0 amfi_get_out_of_my_way=1 blade-setup-done=1'
+               ' blade-skip=modelmanagerd,xprotectd,rapportd,IOMFB_bics_daemon,centaurid,wifiFirmwareLoader,findmylocateagent'
+               ' msgbuf=1048576 dk=0 amfi_get_out_of_my_way=1 blade-setup-done=1'
                ' blade-bt=0 phyreadmaxus=2000000 phywritemaxus=2000000')
 TEXT_ONLY=False        # --text-only
 BASIC='EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'
@@ -92,10 +93,10 @@ def make_recovery():
     tmp=RECOVERY.with_suffix('.part');tmp.write_bytes(part);tmp.replace(RECOVERY)
     return dict(recovery_sha256=hashlib.sha256(part).hexdigest(),button_offset=at)
 
-def loader(system):
+def loader(system,folder=None,args=None,flat=None):
     """One system's loader and kernel file: (loader bytes, kernel bytes, kernel build folder, layout)."""
-    folder=paired(system)
-    args=RECOVERY_ARGS if system=='recovery' else INTERNAL_ARGS
+    folder=folder or paired(system)
+    args=args or (RECOVERY_ARGS if system=='recovery' else INTERNAL_ARGS)
     if system=='internal' and TEXT_ONLY:
         # Diagnosis: no login-screen graphics, and the start-up text, so it stays on screen to the end.
         args=' -v'+args.replace(' blade-skip=modelmanagerd,',' blade-skip=WindowServer,loginwindow,modelmanagerd,')
@@ -104,7 +105,7 @@ def loader(system):
     for name in ('binding.h','range.h','transition.obj'):(work/name).write_bytes((folder/name).read_bytes())
     meta=json.loads((folder/'kernel.json').read_text())
     layout=json.loads((folder/'collection/layout.json').read_text())
-    flat='RECOVERY.BIN' if system=='recovery' else 'FLAT.BIN'
+    flat=flat or ('RECOVERY.BIN' if system=='recovery' else 'FLAT.BIN')
     entry=compile_bound_efi(work,work/'binding.h',work/'range.h',
         ['-DBLADE_ACPI_SNAPSHOT','-DBLADE_COLLECTION_ENTRY','-DBLADE_VISIBLE','-DBLADE_STOP_ON_PANIC','-DBLADE_SURFACE',
          f'-DBLADE_ENTRY={meta["rip"]-layout["base"]+0x100000}',f'-DBLADE_EXTRA_ARGS="{args}"',

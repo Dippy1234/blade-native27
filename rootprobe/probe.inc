@@ -1,4 +1,7 @@
 #include "guard.h"
+#if defined(BLADE_SURFACE) && defined(BLADE_LAUNCHD) && !defined(BLADE_RECOVERY)
+#include <libkern/c++/OSKext.h>
+#endif
 #ifdef BLADE_LAUNCHD
 extern "C" unsigned blade_stuck_drivers(boolean_t print);
 #endif
@@ -9,6 +12,8 @@ extern "C" unsigned blade_stuck_drivers(boolean_t print);
 #include "gpu_test.inc"
 #include "blade_gpu.inc"
 #include "pointer.inc"
+#include "backlight.inc"
+#include "supply.inc"
 #include "flip.inc"
 #include "power_port.inc"
 #endif
@@ -57,6 +62,9 @@ static void blade_report_stuck_drivers(void)
     IOSleep(45000);
 }
 #endif
+#ifdef BLADE_SURFACE
+extern "C" bool blade_model_name(char *to, uint32_t size);
+#endif
 kern_return_t
 #ifdef BLADE_ROOT_MOUNT
 IOFindBSDRoot(char *name, unsigned int capacity, dev_t *device, u_int32_t *flags)
@@ -70,6 +78,17 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
     // platform UUID, and hw.osenvironment, which launchd reads first.
     if (IOPlatformExpert *platform = IOService::getPlatform()) platform->registerNVRAMController(nullptr);
     else panic("Blade Native 27: no platform expert");
+#ifdef BLADE_SURFACE
+    // The registry's copy of the model (darwin27/model.inc), before any program starts and after the drivers have matched.
+    char model[32] = "";
+    IOService *board = IOService::getPlatform()->getProvider();
+    if (board && blade_model_name(model, sizeof(model))) {
+        board->setProperty("model", (void *)model, (unsigned int)strlen(model) + 1);
+        board->setProperty("compatible", (void *)model, (unsigned int)strlen(model) + 1);
+        board->setName(model);
+        IOLog("Blade Native 27: this Mac is called %s\n", model);
+    }
+#endif
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     if (!chosen || !blade_read_id(chosen,"blade-volume-uuid",guard.volume)
         || !blade_read_id(chosen,"blade-partition-uuid",guard.partition) || !guard.ready())
@@ -161,6 +180,25 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
 #ifdef BLADE_VM_DISK
     blade_publish_display(false);
 #endif
+#endif
+#if defined(BLADE_SURFACE) && defined(BLADE_LAUNCHD) && !defined(BLADE_RECOVERY)
+    // Pure BSD filesystem kexts (msdosfs, exfat) have no IOKitPersonalities, so XNU
+    // never starts them at boot even though they are packed in FLAT.BIN. Start them
+    // here so lsvfs registers msdos/exfat and "mount -t msdos" works without UserFS.
+    {
+        static const char *const blade_fs_kexts[] = {
+            "com.apple.filesystems.msdosfs",
+            "com.apple.filesystems.exfat",
+        };
+        for (unsigned i = 0; i < sizeof(blade_fs_kexts) / sizeof(blade_fs_kexts[0]); ++i) {
+            OSReturn kr = OSKext::loadKextWithIdentifier(blade_fs_kexts[i], false, true);
+            IOLog("Blade Native 27: start %s -> 0x%x\n", blade_fs_kexts[i], kr);
+            if (OSKext *k = OSKext::lookupKextWithIdentifier(blade_fs_kexts[i])) {
+                k->setAutounloadEnabled(false);
+                k->release();
+            }
+        }
+    }
 #endif
     // As Apple's IOFindBSDRoot ends: until this, programs cannot look up any disk.
     IOService::setRootMedia(media);

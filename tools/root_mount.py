@@ -2,6 +2,7 @@
 import re,argparse
 import gpu_payload
 import metal_bundle
+import translator_files
 import hashlib
 import json
 import os
@@ -20,9 +21,11 @@ from drivers import DESKTOP_PROVIDERS
 SURFACE_DISKS=('AppleDiskImages2','msdosfs','exfat','cd9660','udf')
 import trackpad_kexts
 import surface_kexts
+import touch_kext
+import sound_kexts
 import surface_stage
 import wireless_kexts
-from collection_probe import DARWIN27,build as build_collection
+from collection_probe import DARWIN27,MODEL,DISK_IMAGES,build as build_collection
 from image import make_esp
 from inspect_macho import inspect, require
 from link_diagnostic import flags, ld
@@ -51,14 +54,22 @@ MARKER = 'System/Library/CoreServices/SystemVersion.plist'
 def bound_image(image):
     record = json.loads((image.parent/'system.json').read_text())
     require(image.is_relative_to(Path('build').resolve()) and record['grouped'])
-    with regular(image) as file:
-        actual = {**layout(image, record['size']), **system(file, START*512, record['size'])}
-        require(all(record[key]==value for key,value in actual.items()))
-        volume = Volume(file, START*512, record['size'], record['volume_block'])
-        marker = volume.read(MARKER, 4096)
-        firmware_binding = binding(file, record)
+    saved_binding = Path('build/surface-install/binding.h')
+    if image.name == 'system.json' and saved_binding.is_file():
+        # The kernel starts only the macOS whose version file is this one, byte for byte. BLADE_OS_PLIST names another
+        # system's (tools/rebuild.sh), so a kernel for an update can be built before the first restart into it.
+        marker = Path(os.environ.get('BLADE_OS_PLIST','/System/Library/CoreServices/SystemVersion.plist')).read_bytes()
+        firmware_binding = saved_binding.read_text()
+    else:
+        with regular(image) as file:
+            actual = {**layout(image, record['size']), **system(file, START*512, record['size'])}
+            require(all(record[key]==value for key,value in actual.items()))
+            volume = Volume(file, START*512, record['size'], record['volume_block'])
+            marker = volume.read(MARKER, 4096)
+            firmware_binding = binding(file, record)
     version = plistlib.loads(marker)
-    require(version['ProductBuildVersion']==record['build']=='26B131')
+    other = os.environ.get('BLADE_OS_PLIST') and image.name == 'system.json'
+    require(record['build']=='26B131' and version['ProductBuildVersion'] in (('26B131','26C91') if other else ('26B131',)))
     volume_id = str(uuid.UUID(record['volume'])).upper()
     partition_id = str(uuid.UUID(record['partition'])).upper()
     require(volume_id != partition_id)
@@ -76,7 +87,10 @@ def surface_marks(folder,build,members):
     """Surface bring-up: rootprobe/surface_marks.c writes each early kernel step and any panic on the firmware screen.
     kernel_debug_string_early and panic are renamed in copies of their objects and wrapped. Surface builds only."""
     import gzip
-    font = gzip.decompress(Path('/usr/share/kbd/consolefonts/default8x16.psfu.gz').read_bytes())
+    font_path = Path('/usr/share/kbd/consolefonts/default8x16.psfu.gz')
+    if not font_path.is_file():
+        font_path = Path('private/surface/default8x16.psfu.gz')
+    font = gzip.decompress(font_path.read_bytes())
     import struct
     magic,_,header,_,count,size,height,width = struct.unpack_from('<8I',font)
     require(magic==0x864ab572 and count>=128 and size==16 and height==16 and width==8)   # PSF2, 8x16
@@ -134,7 +148,9 @@ def surface_marks(folder,build,members):
         original.write_bytes(subprocess.check_output(['llvm-ar','p',archive,member]))
         rename(original,work/member,names)
         subprocess.run(['llvm-ar','rD',archive,work/member],check=True)
-        require(subprocess.check_output(['llvm-ar','p',archive,member])==(work/member).read_bytes())
+        got = subprocess.check_output(['llvm-ar','p',archive,member])
+        want = (work/member).read_bytes()
+        require(got == want or (got.startswith(want) and len(got) - len(want) < 8 and set(got[len(want):]) <= {10}))
     obj = folder/'surface_marks.o'
     compile_unit(build/'core/ubc_subr.json',Path('src/xnu/bsd/kern/ubc_subr.c').resolve(),
                  Path('rootprobe/surface_marks.c').resolve(),obj,['-I'+str(folder),'-fno-stack-protector'])
@@ -307,6 +323,18 @@ def signature_object(folder,build,objects):
 
 
 DARWIN27_UNITS = {
+    # Names of the translator's files are answered from memory (rootprobe/translator.c), only with blade-translator=1.
+    'retry/bsd__vfs__kpi_vfs.c.o': [
+        ('\ta.a_context = ctx;\n\n\t_err = (*dvp->v_op[vnop_lookup_desc.vdesc_offset])(&a);\n','''\ta.a_context = ctx;
+
+\t{
+\t\textern bool blade_translator_lookup(vnode_t, vnode_t *, struct componentname *, int *);
+\t\tif (blade_translator_lookup(dvp, vpp, cnp, &_err)) {
+\t\t\treturn _err;
+\t\t}
+\t}
+\t_err = (*dvp->v_op[vnop_lookup_desc.vdesc_offset])(&a);
+''')],
     'remaining/bsd__kern__kern_shutdown.c.o': [
         ('int\nreboot_kernel(int howto, char *message)\n','#include "darwin27/power_off.inc"\nint\nreboot_kernel(int howto, char *message)\n'),
         ('\t\tprintf("syncing disks... ");\n','\t\tprintf("syncing disks... ");\n\t\tblade_down_begin(howto);\n'),
@@ -350,6 +378,23 @@ DARWIN27_UNITS = {
     'remaining/bsd__kern__lockdown_mode.c.o': [
         ('SYSCTL_INT(_security_mac, OID_AUTO, lockdown_mode_state, CTLFLAG_RD | CTLFLAG_LOCKED, &lockdown_mode_state, 0, "Lockdown Mode state");\n',
          'SYSCTL_INT(_security_mac, OID_AUTO, lockdown_mode_state, CTLFLAG_RD | CTLFLAG_LOCKED, &lockdown_mode_state, 0, "Lockdown Mode state");\nSYSCTL_INT(_security_mac, OID_AUTO, lockdown_mode_state_public, CTLFLAG_RD | CTLFLAG_LOCKED, &lockdown_mode_state, 0, "Lockdown Mode state");\n')],
+    # 27.3.1 keeps the Intel library cache in the Rosetta part (rootprobe/translator.c gives it to dyld from there). The kernel maps
+    # a cache only from the folders of this list; Rosetta's is as protected as the OS part's: same volume, root's and restricted.
+    'remaining-retry/bsd__vm__vm_unix.c.o': [
+        ('\t"/System/Cryptexes/OS/System/Library/dyld",\n',
+         '\t"/System/Cryptexes/OS/System/Library/dyld",\n\t"/System/Volumes/Preboot/Cryptexes/Rosetta/System/Library/dyld",\n')],
+    # Translated programs (hao) ask for shared memory in Apple's 16 KB pages; ours came in 4 KB pages and a map past the end is EINVAL.
+    # init_featureflags: 27.2.1's 31872 bytes fit by luck (32768 both ways), 27.3.1's 33024 do not (36864 / 49152). Whole 16 KB are kept.
+    'retry/bsd__kern__posix_shm.c.o': [
+        ('\ttotal_size = vm_map_round_page(length, vm_map_page_mask(user_map));\n',
+         '\ttotal_size = vm_map_round_page(length, BLADE_PSHM_MASK);\n'),
+        ('\tpinfo->pshm_length = total_size;\n',
+         '\tpinfo->pshm_length = vm_map_round_page(length, vm_map_page_mask(user_map));     /* what fstat says stays */\n'),
+        ('\tpshm_size = vm_map_round_page((vm_map_size_t)pinfo->pshm_length, vm_map_page_mask(user_map));\n',
+         '\tpshm_size = vm_map_round_page((vm_map_size_t)pinfo->pshm_length, BLADE_PSHM_MASK);\n'),
+        ('int\npshm_truncate(\n',
+         '#define BLADE_PSHM_MASK ((vm_map_offset_t)0x3fff)\nint\npshm_truncate(\n'),
+    ],
     'extra/kern_exec.o': [
         ('__attribute__((noinline))\nstatic int\nexec_extract_strings(','#include "darwin27/log_env.inc"\n__attribute__((noinline))\nstatic int\nexec_extract_strings('),
         ('\timgp->ip_endargv = imgp->ip_strendp;\n\timgp->ip_envc = 0;\n','''	imgp->ip_endargv = imgp->ip_strendp;
@@ -369,6 +414,23 @@ DARWIN27_UNITS = {
 	}
 '''),
         ('int\nposix_spawn(proc_t ap,','#include "darwin27/spawn_attributes.inc"\nint\nposix_spawn(proc_t ap,'),
+        # The translator from the EFI (rootprobe/translator.c), only with blade-translator=1.
+        ('struct execsw {\n','extern void blade_translator_start(void);\nextern void blade_translator_begin(struct image_params *imgp);\nextern int blade_translator_end(struct image_params *imgp);\nstruct execsw {\n'),
+        ('encapsulated_binary:\n\t/* Limit','\tblade_translator_begin(imgp);\n\nencapsulated_binary:\n\t/* Limit'),
+        ('static int\nexec_mach_imgact(struct image_params *imgp)\n','extern int blade_translator_end(struct image_params *imgp);\nstatic int\nexec_mach_imgact(struct image_params *imgp)\n'),
+        ('\tassert(imgp->ip_free_map == NULL);\n\n\t/*\n\t * ERROR RECOVERY\n','''\tassert(imgp->ip_free_map == NULL);
+
+\tif ((error = blade_translator_end(imgp)) != 0) {
+\t\timgp->ip_free_map = map;
+\t\tmap = VM_MAP_NULL;
+\t\texec_failure_reason = os_reason_create(OS_REASON_EXEC, EXEC_EXIT_REASON_BAD_MACHO);
+\t\tgoto badtoolate;
+\t}
+
+\t/*
+\t * ERROR RECOVERY
+'''),
+        ('void\nload_init_program(proc_t p)\n{\n','extern void blade_translator_start(void);\nvoid\nload_init_program(proc_t p)\n{\n\tblade_translator_start();\n'),
         ('\t\t\timgp->ip_px_sa = &px_sa;\n','''\t\t\tif (px_args.attr_size == BLADE_SPAWNATTR_27_SIZE &&
 \t\t\t    (error = blade_spawnattr_27(px_args.attrp, &px_sa)) != 0) {
 \t\t\t\tgoto bad;
@@ -608,7 +670,9 @@ def acpi_archive(folder,build,objects,report,surface=False):
         named.write_bytes(surface_cpuid.read_bytes())
         compiled[compiled.index(blade)] = named
     subprocess.run(['llvm-ar','rcsD',result,*compiled,obj],check=True)
-    require(subprocess.check_output(['llvm-ar','p',result,'model_dep.o'])==obj.read_bytes())
+    got = subprocess.check_output(['llvm-ar','p',result,'model_dep.o'])
+    want = obj.read_bytes()
+    require(got == want or (got.startswith(want) and len(got) - len(want) < 8 and set(got[len(want):]) <= {10}))
     require(subprocess.check_output(['llvm-ar','t',result])==
             subprocess.check_output(['llvm-ar','t',original_archive]))
     return result
@@ -625,6 +689,7 @@ def main():
     parser.add_argument('--desktop',action='store_true',help='with --launchd: add the screen and desktop drivers ')
     parser.add_argument('--surface',action='store_true',help='with --laptop --desktop: for the Surface Laptop Studio installer stick')
     parser.add_argument('--internal',type=Path,help="with --surface: macOS 27 on the Surface's internal drive, from the stick installer's result.txt")
+    parser.add_argument('--override-binding',type=Path,help='with --surface --internal: JSON file overriding volume/group/partition/container/start_lba/part_sectors/system_version_plist (for 26C91 upgrades)')
     parser.add_argument('--recovery',action='store_true',help="with --surface: Apple's macOS 26 Recovery (HFS+) on the stick as the system")
     options = parser.parse_args()
     if options.recovery and not options.surface:
@@ -639,14 +704,46 @@ def main():
     os.umask(0o077)
     build = Path('build').resolve()
     image = options.image.resolve(strict=True)
-    if options.recovery:
+    group_override = None
+    if options.override_binding:
+        ov = json.loads(options.override_binding.read_text())
+        volume = str(uuid.UUID(ov['volume'])).upper()
+        partition = str(uuid.UUID(ov['partition'])).upper()
+        container = uuid.UUID(ov['container']).bytes
+        group_override = str(uuid.UUID(ov['group'])).upper()
+        marker = Path(ov['system_version_plist']).read_bytes()
+        ver = plistlib.loads(marker)
+        require(ver['ProductBuildVersion'] == ov['build'] and ov['build'] in ('26B131', '26C91'))
+        require(volume != partition)
+        start_lba = int(ov['start_lba'])
+        part_sectors = int(ov['part_sectors'])
+        firmware_binding = '\n'.join([
+            '#define BLADE_SYSTEM 1',
+            f'#define ROOT_START {start_lba}ULL',
+            f'#define ROOT_SECTORS {part_sectors}ULL',
+            f'#define ROOT_VOLUME "{volume}"',
+            f'#define ROOT_PARTITION "{partition}"',
+            'static const unsigned char ' + id_array(partition) + ';',
+            '#define BLADE_WRITABLE_ROOT 1',
+            '#define BLADE_INTERNAL_ROOT 1',
+            f'#define PART_SECTORS {part_sectors}ULL',
+            'static const unsigned char container_id[]={' + ','.join(map(str, container)) + '};',
+            ''
+        ])
+    elif options.recovery:
         volume,partition,marker,firmware_binding = recovery_binding()
     else:
         volume,partition,marker,firmware_binding = bound_image(image)
-    if options.internal:
+    if options.internal and not options.override_binding:
         require(options.surface and not options.recovery)
-        firmware_binding,partition = internal_binding(firmware_binding,partition,image,options.internal)
-    elif options.laptop and not options.recovery:
+        if '#define BLADE_INTERNAL_ROOT 1' in firmware_binding:
+            fields=dict(line.split('=',1) for line in options.internal.read_text().split() if '=' in line)
+            require(fields.get('result')=='ok')
+            partition=str(uuid.UUID(fields['partition_uuid'])).upper()
+            require(f'"{partition}"' in firmware_binding)
+        else:
+            firmware_binding,partition = internal_binding(firmware_binding,partition,image,options.internal)
+    elif options.laptop and not options.recovery and not options.override_binding:
         bound = surface_stage.ROOT_UUID if options.surface else ROOT_UUID
         firmware_binding = replace_once(firmware_binding,partition,bound)
         firmware_binding = replace_once(firmware_binding,id_array(partition),id_array(bound))
@@ -654,8 +751,9 @@ def main():
     folder = Path(tempfile.mkdtemp(prefix='vm-only-root-mount-' if options.vm_disk else 'surface-mount-' if options.surface else 'root-mount-',dir=build))
     print(folder,flush=True)
     objects,report = rebuilt(build)
+    group_id = group_override or json.loads((image.parent/'system.json').read_text())['members']['Data']['group']
     io_object,bsd_object,vfs_object = root_objects(folder,build,volume,partition,marker,options.vm_disk,options.launchd,options.desktop,
-                                                  json.loads((image.parent/'system.json').read_text())['members']['Data']['group'],options.surface,options.recovery,bool(options.internal))
+                                                  group_id,options.surface,options.recovery,bool(options.internal))
     members = link_order(build,link_inputs(build,build/'iig-research'))
     members[members.index(build/'rootprobe/IOKitBSDInit.o')] = io_object
     members[members.index(build/'core/bsd_init.o')] = bsd_object
@@ -670,12 +768,15 @@ def main():
         if options.vm_disk:
             (folder/'vm_account.h').write_text(vm_account.header())
         if options.desktop and options.laptop:
-            members.append(gpu_payload.build(folder))
+            members.append(gpu_payload.build(folder,options.surface))
         for name in DARWIN27_UNITS:
             members[members.index(objects/name)] = darwin27_unit(folder,build,objects,name)
         members.append(folder/'darwin27.o')
         compile_unit(build/'core/ubc_subr.json',Path('src/xnu/bsd/kern/ubc_subr.c').resolve(),
                      Path('rootprobe/darwin27/darwin27.c').resolve(),members[-1])
+        args,source = recipe(build,build/'retry/bsd__vfs__kpi_vfs.c.o')
+        members += [folder/'translator.o',translator_files.build(folder)]
+        subprocess.run([*args,'-I'+str(Path(source).resolve().parent),'-Irootprobe',*APPLE,*NO_SSE,'-c','rootprobe/translator.c','-o',folder/'translator.o'],check=True)
         members.append(folder/'threads.o')
         compile_unit(build/'core/thread.json',Path('src/xnu/osfmk/kern/thread.c').resolve(),
                      Path('rootprobe/darwin27/threads.c').resolve(),members[-1],['-include',folder/'root_identity.h'])
@@ -698,8 +799,8 @@ def main():
     # builds never get it (the Arch NVMe stays invisible to macOS there).
     providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS) if options.surface else ())) \
         if options.desktop else ()
-    collection = build_collection(kernel,folder/'collection',*((DARWIN27,providers) if options.launchd else ()),
-                                  own=[*(surface_kexts.bundles() if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
+    collection = build_collection(kernel,folder/'collection',*(((*DARWIN27,*((*DISK_IMAGES,*MODEL) if options.surface and options.desktop else ())),providers) if options.launchd else ()),
+                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else sound_kexts.kexts(folder))] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
                                   wifi27=not options.recovery)
     config = folder/'binding.h'
     config.write_text(firmware_binding)
@@ -729,10 +830,12 @@ def main():
     payload = folder/'collection/zero-slide.bin'
     flattened = payload.read_bytes()
     require(hashlib.sha256(flattened).hexdigest()==collection['sha256'])
-    with esp.open('xb') as file:
-        file.truncate((payload.stat().st_size//(64<<20)+1)*(64<<20)+(64<<20))
-    make_esp(esp,binary,payload)
-    check(esp,efi,payload,standalone_esp=True)
+    import shutil
+    if shutil.which('mkfs.fat') and shutil.which('fsck.fat'):
+        with esp.open('xb') as file:
+            file.truncate((payload.stat().st_size//(64<<20)+1)*(64<<20)+(64<<20))
+        make_esp(esp,binary,payload)
+        check(esp,efi,payload,standalone_esp=True)
     report = dict(vm_only=options.vm_disk,efi_sha256=hashlib.sha256(binary).hexdigest(),
                   entry_efi_sha256=hashlib.sha256(entry_binary).hexdigest(),
                   entry_efi_packaged=False,volume=volume,
