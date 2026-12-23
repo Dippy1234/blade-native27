@@ -2246,6 +2246,7 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - On battery the battery itself said 23.9 W before (level 0); the two figures are from different meters and were not taken together.
 - Tests: 263 run, 3 failures, 85 errors: the old ones. Next: let the graphics rest (blade_gpu.inc holds it awake with 0xa278 and 0xa188 from the start), then the SSD and Wi-Fi links, then the lowest settings under a closed lid.
 - 02a824e published. tools/save_efi.sh (the whole EFI partition and a clean Surface EFI folder, kept private) and docs/SURFACE-EFI.md added; tests/test_save_efi.py passes; not run on the real partition yet.
+- Release surface-kexts-20261223 (asked for by the owner): our six kexts of surface-mount-kzncgyxf, GPL-2.0, with the build folder's user name overwritten. Not included: the kernel, BladeMetal, Apple's and other people's drivers. Never tried outside this laptop and kernel.
 
 ## Open list
 - [ ] NVIDIA chip (above): after sleep; first the source, whether it can run beside the Intel driver, and whether it can be fully off when unused

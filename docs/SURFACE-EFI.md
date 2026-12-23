@@ -17,6 +17,15 @@ There is no OpenCore and no `config.plist`. All settings are built in.
 
 So a ready EFI folder from someone else would not start your laptop even if it could be offered.
 
+## What can be downloaded: our own drivers
+
+[Surface Laptop Studio kexts, 23 December 2026](https://github.com/Dippy1234/blade-native27/releases/tag/surface-kexts-20261223), GPL-2.0, made from this source:
+
+- BladeBattery (battery and fan) and BladeLight (light sensor) need BigSurface. They may work with Intel macOS 26 under OpenCore; **nobody has tried that**.
+- BladeCamera, BladeLid, BladeTouch and BladeBluetooth do nothing useful without this project's kernel.
+
+They were tried on one laptop only. Have a start-up USB stick ready and add one at a time.
+
 ## Making them
 
 1. Get the outside files listed in the README ("What is in this repository and what is not") and set up the tools as in `docs/SURFACE-GUIDE.md`.
