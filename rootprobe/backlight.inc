@@ -55,6 +55,7 @@ static bool blade_bl_allow_off;
 static uint32_t blade_bl_logged;
 static bool blade_bl_dark, blade_bl_panel_lit;         // off because macOS put the screen to sleep; the panel's own switch was on before
 static uint32_t blade_bl_slept;
+static void (*blade_screen_planes)(bool on);            // screen_rest.inc, once asked for
 
 static bool
 blade_dp_aux_xfer_locked(const uint8_t *tx, uint32_t tx_len, uint8_t *rx, uint32_t *rx_len_out)
@@ -280,11 +281,17 @@ blade_screen_power(bool on)
 		}
 		blade_bl_dark = true;
 		blade_bl_slept++;
+		if (blade_screen_planes) {
+			blade_screen_planes(false);
+		}
 		IOLockUnlock(blade_bl_lock);
 	} else {
 		if (blade_bl_mode == BL_DPCD && blade_dpcd_read_locked(0x720u, &enable, 1u)) {
 			enable |= 1u;
 			blade_dpcd_write_locked(0x720u, &enable, 1u);
+		}
+		if (blade_screen_planes) {
+			blade_screen_planes(true);      // the picture first, then the light
 		}
 		blade_bl_dark = false;
 		const uint32_t level = blade_bl_level;

@@ -85,6 +85,9 @@ static void start_collection(System *st,void *image){
        !boot_usb_find(s,image,BLADE_BOOT_USB,&boot)||boot.address!=0x68){
 #endif
         puts16(L"\r\nCollection entry blocked by an unknown bus master, storage or boot USB");
+#ifdef BLADE_SURFACE
+        iso_name(&inventory,0);
+#endif
         goto cancel;
     }
 #if defined(BLADE_RECOVERY)
@@ -104,6 +107,9 @@ static void start_collection(System *st,void *image){
     iso_inventory(s,&inventory);
     if(!iso_preflight_ok(&inventory,boot.address)){
         puts16(L"\r\nCollection entry cancelled after PCI recheck");
+#ifdef BLADE_SURFACE
+        iso_name(&inventory,0);
+#endif
         goto cancel;
     }
     W cs;
@@ -126,6 +132,11 @@ static void start_collection(System *st,void *image){
         goto cancel;
     }
 #ifdef BLADE_SURFACE
+    if(!iso_nvidia_off(s)){
+        puts16(L"\r\nCollection entry cancelled: the NVIDIA chip does not let go of memory");
+        goto cancel;
+    }
+    if(iso_nv.count)puts16(L"  NVIDIA chip: quiet\r\n");
     puts16(L"  boot USB controller\r\n");
 #endif
     if(boot.address!=ISO_NO_BOOT_USB&&boot_usb_stop(s,&boot)!=USB_IDLE){
@@ -135,6 +146,9 @@ static void start_collection(System *st,void *image){
     iso_inventory(s,&inventory);
     if(!iso_handoff_ready(&inventory,boot.address)){
         puts16(L"\r\nCollection entry cancelled: a bus master outside the allowlist remains");
+#ifdef BLADE_SURFACE
+        iso_name(&inventory,1);
+#endif
         goto cancel;
     }
 #ifdef BLADE_SURFACE
@@ -163,6 +177,9 @@ static void start_collection(System *st,void *image){
     }
     puts16(L"\r\nCollection entry cancelled by final memory map or translation check");
 cancel:
+#ifdef BLADE_SURFACE
+    iso_nvidia_back();
+#endif
     if(!boot_usb_resume(s,&boot))
         puts16(L"\r\nFirmware could not restore the boot USB controller");
     if(iso_restore(s,&iso))

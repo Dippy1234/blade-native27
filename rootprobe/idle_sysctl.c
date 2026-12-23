@@ -1,8 +1,8 @@
-// debug.blade_idle: how deeply an idle processor may rest (deep_idle.h), 0 to 4; 0 at every start.
+// debug.blade_idle: how deeply an idle processor may rest (deep_idle.h), 0 to 4; at the start the boot argument blade-idle, or 0.
 // debug.blade_power: counters of the processor's own energy and rest, as numbers in a row, for the administrator only (Intel's energy counters
 // can give away secrets to other programs): time stamp, units, energy of package, cores, graphics, memory, whole laptop; package rest C2 C3 C6 C7
 // C8 C9 C10; the firmware's limit of rest (0xe2). ~0: this chip has no such counter. Nothing here writes a register.
-// debug.blade_gpu_rest: 1 lets the graphics part sleep when it has no work (gpu_rest.inc); 0 at every start. debug.blade_gpu_rest_look: asked, on,
+// debug.blade_gpu_rest: 1 lets the graphics part sleep when it has no work (gpu_rest.inc); at the start the boot argument blade-gpu-rest, or 0. debug.blade_gpu_rest_look: asked, on,
 // time asleep in 1.28 us, state now, naps, settings lost, longest wake in us, hangs.
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -90,3 +90,43 @@ blade_gpu_rest_look_sysctl SYSCTL_HANDLER_ARGS
 	return SYSCTL_OUT(req, now, sizeof(now));
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_gpu_rest_look, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_gpu_rest_look_sysctl, "S,blade_rest", "");
+
+extern void blade_screen_rest_ask(unsigned int level);
+extern void blade_screen_rest_look(uint64_t out[8]);
+
+// debug.blade_screen_rest: 1 lets the memory rest between two refills of the screen's buffer (supply.inc), 2 also stops reading the picture while the
+// screen is dark (screen_rest.inc); 0 at every start. _look: asked, deepest level, ran dry, pictures, gave up, times dark, its time in us, dark now.
+static int
+blade_screen_rest_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	uint64_t now[8];
+	int value, changed = 0;
+
+	blade_screen_rest_look(now);
+	value = (int)now[0];
+	const int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+	if (error || !changed) {
+		return error;
+	}
+	if (value < 0 || value > 2) {
+		return EINVAL;
+	}
+	blade_screen_rest_ask((unsigned int)value);
+	return 0;
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_screen_rest, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_screen_rest_sysctl, "I", "rest of the screen's supply");
+
+static int
+blade_screen_rest_look_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	uint64_t now[8];
+
+	if (req->newptr) {
+		return EPERM;
+	}
+	blade_screen_rest_look(now);
+	return SYSCTL_OUT(req, now, sizeof(now));
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_screen_rest_look, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_screen_rest_look_sysctl, "S,blade_screen", "");

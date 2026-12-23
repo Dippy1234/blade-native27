@@ -17,6 +17,14 @@ class Isolate(unittest.TestCase):
     def test_policy(self):
         isolate_test.policy()
 
+    def test_nvidia(self):
+        """The Surface's list, with the NVIDIA chip on, off and stubborn."""
+        import subprocess
+        with TemporaryDirectory() as folder:
+            here=Path.home()/'xnu86-kit/gpu-build/bin/mac-clang'      # on the laptop the plain clang has no headers
+            subprocess.run([here if here.exists() else 'clang','-O2','-DBLADE_SURFACE','-Wall','-Wextra','-Werror','-Wno-unused-function','-fshort-wchar','tests/isolate_nvidia.c','-o',folder+'/a'],check=True)
+            self.assertEqual(subprocess.run([folder+'/a'],capture_output=True,text=True,timeout=5).stdout,'right\n')
+
     def test_entry(self):
         data=isolate_test.build_entry().read_bytes()
         self.assertIn('The Arch NVMe will be detached first.'.encode('utf-16le'),data)

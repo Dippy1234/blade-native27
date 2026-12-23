@@ -4,12 +4,24 @@ translator_fix.py FROM TO
 many_arguments: a native Swift function without a definition gets 16 stack words copied. hao reads the call's own layout (swiftcc.c sitepack_scan),
 but keeps it only when values are packed. A call with more than 16 plain 8-byte values so got stale words for the rest: ControlCenter's camera module
 (MenuBarClient, MBAVModuleProviderSession, 40 stack words, the last 24 of them types) crashed whenever a camera was on. Now the layout is
-also kept when there are more than 16 values. Nothing else changes; the new code is in the unused bytes behind the function."""
+also kept when there are more than 16 values. Nothing else changes; the new code is in the unused bytes behind the function.
+
+no_end_mark: older libraries keep their addresses to correct in lists of commands that may simply end, without the mark for the end. hao refused those
+("missing DONE opcode"); Apple's loader reads to the end of the list. Rhino 9 could not start: libboost_thread and libIlmThread are such files.
+own_definition: the weak list can say that a library brings its own version of a function (RhCore: operator new and delete). That is for the loader's
+information and names no address to correct; hao refused the library ("strong-definition coalescing unsupported"). It is passed over: other libraries keep
+the version they find first.
+wide_text: vswprintf_l takes a va_list, which ARM and Intel lay out differently; hao converts it for the functions on its list, and this one was not on it.
+RhCore's OpenNURBS uses it while loading and fell over a null pointer."""
 import hashlib,sys
 from pathlib import Path
 BEFORE='df60dc718a8fc7da6d872e5c030726af82febf7963dd49f79e65674f34ef1a7c'
 EDITS=((0x74532,'31c0e9a2000000','e9ea0000009090'),        # the layout is good: jump behind the function
-       (0x74621,'6666666666662e0f1f840000000000','4183fa100f9fc04108c631c0ebac90'))   # cmp $16,%r10d; setg %al; or %al,%r14b; xor %eax,%eax; jmp 0x745db
+       (0x74621,'6666666666662e0f1f840000000000','4183fa100f9fc04108c631c0ebac90'),   # cmp $16,%r10d; setg %al; or %al,%r14b; xor %eax,%eax; jmp 0x745db
+       (0x13cca,'0f84a0000000','660f1f440000'),   # legacy_stream: `if (size && !done) DERR("missing DONE opcode")` no longer refuses
+       (0x13045,'0f83970e0000','660f1f440000'),   # and the mark "this library has its own definition" of a symbol in the weak list is passed over
+       # the list of functions that take a va_list (interpose.c vlists): _vswprintf_l, argument 4, in place of __simple_vesprintf (launchd's first messages)
+       (0x13ab3a,'5f5f73696d706c655f7665737072696e746600','5f7673777072696e74665f6c00000000000000'),(0x427870,'3aab1300000020000300000000000000','3aab1300000020000400000000000000'))
 
 def signed(data,offsets):
     """The library with the hashes of the changed pages made right again (ad-hoc signature, SHA-256, pages of 4096)."""
@@ -41,4 +53,4 @@ def patch(data):
 if __name__=='__main__':
     new=patch(Path(sys.argv[1]).read_bytes());out=Path(sys.argv[2])
     if out.exists():out.unlink()                                 # the copy may share its blocks with the original
-    out.write_bytes(new);out.chmod(0o755);print('libhao.dylib: calls with more than 16 stack values')
+    out.write_bytes(new);out.chmod(0o755);print('libhao.dylib: calls with more than 16 stack values, lists without an end mark, own definitions, vswprintf_l')

@@ -261,10 +261,31 @@ void
 panic(const char *str, ...)
 {
 	static int panicking;
-	if (panicking++) {          // a panic inside the panic screen: stop here instead of looping
+	const int again_in = panicking++;
+	if (again_in) {             // a panic inside the panic screen: name it once, then stop here instead of looping
+		if (again_in == 1 && blade_line < 200) {
+			static char inner[600];
+			va_list values;
+			blade_write("AND THE CRASH SCREEN CRASHED:", 0x00ffff40);
+			blade_write(str, 0x00ffff40);
+			va_start(values, str);
+			vsnprintf(inner, sizeof(inner), str, values);
+			va_end(values);
+			blade_panic_text(inner);
+		}
 		for (;;) {
 			__asm__ volatile ("cli; hlt");
 		}
+	}
+	// A crash inside a program's call has that program's page tables, and blade_screen() refuses those: the screen went black without a word
+	// (2026-12-23, the NVIDIA driver). The kernel's own half is the same in both, so the kernel's own tables do. The firmware's picture first.
+	extern void blade_screen_home(void);
+	extern int blade_late;                  // darwin27/boot_log.inc: the login is near, the kernel's own tables are long complete
+	uint64_t cr3_before;
+	__asm__ volatile ("cli; mov %%cr3,%0" : "=r"(cr3_before));
+	if (blade_late && IdlePML4) {
+		blade_screen_home();
+		__asm__ volatile ("mov %0,%%cr3" :: "r"((uint64_t)IdlePML4 - HIGH) : "memory");
 	}
 	unsigned stride, width, height;
 	volatile uint32_t *s = blade_screen(&stride, &width, &height);
@@ -340,6 +361,31 @@ panic(const char *str, ...)
 			blade_write(text, 0x00ffc0c0);
 		}
 	}
+	if (blade_late && IdlePML4 && s) {
+		// The desktop was up: the other processors may still show their own picture, and Apple's part cleared ours. So stay here and keep the text up.
+		static char again[1200];
+		va_list values;
+		va_start(values, str);
+		vsnprintf(again, sizeof(again), str, values);
+		va_end(values);
+		for (;;) {
+			for (unsigned k = 0; k < 3000; k++) {
+				uint32_t lo, hi;
+				__asm__ volatile ("lfence; rdtsc" : "=a"(lo), "=d"(hi));
+				const uint64_t until = ((uint64_t)hi << 32 | lo) + 3302400;
+				do {
+					__asm__ volatile ("pause; rdtsc" : "=a"(lo), "=d"(hi));
+				} while (((uint64_t)hi << 32 | lo) < until);
+				blade_screen_home();
+			}
+			const unsigned line = blade_line;
+			blade_line = 0;
+			blade_write("PANIC (stays here; hold the power button):", 0x00ff4040);
+			blade_panic_text(again);
+			blade_line = line;
+		}
+	}
+	(void)cr3_before;
 	va_list args;
 	va_start(args, str);
 	panic_trap_to_debugger(str, &args, 0, 0, 0, 0, (unsigned long)(char *)__builtin_return_address(0), 0);

@@ -106,6 +106,17 @@ static inline int iso_is_target(D address){
     return 0;
 }
 
+#ifdef BLADE_SURFACE
+// The Surface's NVIDIA chip (RTX 3050 Ti), when it is switched on in the firmware: its graphics, sound and USB-C functions, wherever they sit.
+// Not in the list above, because it is not always there. Allowed to be a bus master before the start, never after it (iso_nvidia_off).
+static inline int iso_nvidia(D id,D klass){
+    D k=klass>>8;
+    return (id&0xffff)==0x10de&&((klass>>16)==3||(klass>>16)==4||k==0x0c03||k==0x0c80);
+}
+#else
+static inline int iso_nvidia(D id,D klass){(void)id;(void)klass;return 0;}
+#endif
+
 // Before any change: refuse unknown bus masters and any storage controller
 // the isolation does not cover. Nothing has been touched if this fails.
 // ISO_NO_BOOT_USB: started from the internal drive, so no USB controller is the boot one (all are isolated).
@@ -116,7 +127,7 @@ static inline int iso_preflight_ok(const IsoInventory *r,D boot_usb){
         for(D i=0;i<r->count;i++){
             D a=r->address[i],k=r->klass[i];
             if((k>>16)==1&&!iso_is_target(a))return 0;
-            if((r->command[i]&4)&&!iso_allowed(a,k)&&!iso_is_target(a))return 0;
+            if((r->command[i]&4)&&!iso_allowed(a,k)&&!iso_is_target(a)&&!iso_nvidia(r->id[i],k))return 0;
         }
         return 1;
     }
@@ -125,7 +136,7 @@ static inline int iso_preflight_ok(const IsoInventory *r,D boot_usb){
         D a=r->address[i],k=r->klass[i];
         if(a==boot_usb){boot_seen=k==0x0c0330;if(!boot_seen)return 0;continue;}
         if((k>>16)==1&&!iso_is_target(a))return 0;
-        if((r->command[i]&4)&&!iso_allowed(a,k)&&!iso_is_target(a))return 0;
+        if((r->command[i]&4)&&!iso_allowed(a,k)&&!iso_is_target(a)&&!iso_nvidia(r->id[i],k))return 0;
     }
     return boot_seen;
 }
@@ -265,3 +276,53 @@ static D iso_restore(Services *s,IsoState *st){
     }
     return failed;
 }
+
+#ifdef BLADE_SURFACE
+enum { ISO_NVIDIA_MOST=8 };
+static struct { BladePci *p[ISO_NVIDIA_MOST]; B by_config[ISO_NVIDIA_MOST]; D count; } iso_nv;
+
+// All of them stop reaching into memory. Returns 0 if one does not. The firmware's driver stays: it ends with the firmware, moments later.
+static int iso_nvidia_off(Services *s){
+    U (*list)(D,Guid*,void*,U*,void***)=s->slot[36];
+    U (*handle)(void*,Guid*,void**)=s->slot[16];
+    U (*release)(void*)=s->slot[6];
+    U n=0;
+    void **items=0;
+    int ok=1;
+    iso_nv.count=0;
+    if(list(2,&iso_pci_guid,0,&n,&items)||!items)return 0;
+    for(U j=0;j<n;j++){
+        BladePci *p=0;
+        D address,h[3];
+        if(handle(items[j],&iso_pci_guid,(void**)&p)||!iso_header(p,&address,h)||!iso_nvidia(h[0],h[2]>>8)||!(h[1]&4))continue;
+        if(iso_nv.count==ISO_NVIDIA_MOST){ok=0;break;}
+        iso_nv.p[iso_nv.count]=p;iso_nv.by_config[iso_nv.count]=0;
+        if(!iso_bm_off(p,&iso_nv.by_config[iso_nv.count++])){ok=0;break;}
+    }
+    if(release(items))return 0;
+    return ok;
+}
+
+static void iso_nvidia_back(void){
+    while(iso_nv.count){iso_nv.count--;(void)iso_bm_on(iso_nv.p[iso_nv.count],iso_nv.by_config[iso_nv.count]);}
+}
+
+// On screen: what the start stopped for. ready: as iso_handoff_ready sees it, else as iso_preflight_ok does.
+static void iso_name(const IsoInventory *r,int ready){
+    static const W digit[]=L"0123456789abcdef";
+    if(!r->complete)puts16(L"\r\n  the list of devices could not be read");
+    for(D i=0;i<r->count;i++){
+        D a=r->address[i],k=r->klass[i];
+        int master=(r->command[i]&4)&&!iso_allowed(a,k)&&(ready||(!iso_is_target(a)&&!iso_nvidia(r->id[i],k)));
+        if(!master&&!((k>>16)==1&&(ready?(r->command[i]&4)!=0:!iso_is_target(a))))continue;
+        D v[4]={a,r->id[i],k,r->command[i]};
+        puts16(L"\r\n  STOPPED BY address, device, class, command:");
+        for(D j=0;j<4;j++){
+            W t[10];
+            t[0]=L' ';
+            for(D d=0;d<8;d++)t[1+d]=digit[v[j]>>(28-4*d)&15];
+            t[9]=0;puts16(t);
+        }
+    }
+}
+#endif

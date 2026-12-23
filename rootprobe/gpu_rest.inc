@@ -1,7 +1,7 @@
 /*
  * Rest for the graphics part (RC6): until 23 December blade_gpu_start() woke it and never let go, so the whole processor package stayed up too.
  * Order and numbers as in Linux 6.12's i915 for this chip (gt/intel_rc6.c gen11_rc6_enable, intel_rc6_park and _unpark; intel_uncore.c for the
- * wake requests with their fallback). Off until debug.blade_gpu_rest is set (idle_sysctl.c): 1 on, 2 on although the firmware's save area
+ * wake requests with their fallback). Off until debug.blade_gpu_rest (idle_sysctl.c) or the boot argument blade-gpu-rest sets it: 1 on, 2 on although the firmware's save area
  * is not seen. Everything that reads or writes 0x2000-0xefff or 0x1c0000 while it may rest must stand between blade_gpu_hold() and
  * blade_gpu_let_go(). Not needed for the screen (0x45000-0x7ffff), the page table and 0x101008. Tested by tests/gpu/rest_check.cpp.
  */

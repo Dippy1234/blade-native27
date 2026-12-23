@@ -348,6 +348,40 @@ static NSUInteger xcmDev_maxBufferLength(id self, SEL) {
     ('            {"maxBufferLength", (IMP)xcmDev_maxBufferLength, "Q16@0:8"},\n',"""            {"maxBufferLength", (IMP)xcmDev_maxBufferLength, "Q16@0:8"},
             {"maxTextureWidth1D", (IMP)xcmDev_maxTextureWidth1D, "Q16@0:8"},
 """,1))
+# ImageIO turns a photo's HDR data into a picture on the graphics chip or, dot by dot, on the processor. It refuses the chip when the device's name holds
+# "Intel" ("Intel GPU does not support argument buffers", HDRMetalContext init); ours does, at tier 2. A 50 megapixel photo from a phone took 15 s in
+# Preview on all threads, 8 s on the chip, the same colours (2026-12-23). ImageIO alone gets the name without that word.
+PLUGIN+=(('static NSString *xcmDev_name(id self, SEL) {\n',"""static NSString *xcmDev_nameTrue(id self);
+// The owner's wish (2026-12-23): programs may be told another name for the chip. For show only: what it can do (supportsFamily and the rest) stays
+// true, and WindowServer always gets the true name. Off unless set:   defaults write -g BladeChipName "Apple M3 Max"
+// Programs that then go wrong get the true one:                       defaults write -g BladeTrueNameFor -array Blender
+static NSString *bladeShownName(void) {
+    static NSString *shown;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (xcmIsWindowServer()) return;
+        auto global = [](CFStringRef key) { return CFBridgingRelease(CFPreferencesCopyValue(key, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)); };
+        id name = global(CFSTR("BladeChipName")), but = global(CFSTR("BladeTrueNameFor"));
+        if (![name isKindOfClass:NSString.class] || ![name length] || [name length] > 60) return;
+        if ([but isKindOfClass:NSArray.class] && [but containsObject:NSProcessInfo.processInfo.processName]) return;
+        shown = [name copy];
+    });
+    return shown;
+}
+static NSString *xcmDev_name(id self, SEL) {
+    if (NSString *shown = bladeShownName()) return shown;
+    NSString *const name = xcmDev_nameTrue(self);
+    void *const from = __builtin_return_address(0);
+    static std::atomic<void *> known[4];            // the places in ImageIO that ask: there is one, twice
+    for (auto &k : known) if (k.load(std::memory_order_relaxed) == from) return [name stringByReplacingOccurrencesOfString:@"Intel(R) " withString:@""];
+    Dl_info in = {};
+    const size_t size = dladdr(from, &in) && in.dli_fname ? strlen(in.dli_fname) : 0;
+    if (size < 8 || strcmp(in.dli_fname + size - 8, "/ImageIO")) return name;
+    for (auto &k : known) { void *none = nullptr; if (k.compare_exchange_strong(none, from) || none == from) break; }
+    return [name stringByReplacingOccurrencesOfString:@"Intel(R) " withString:@""];
+}
+static NSString *xcmDev_nameTrue(id self) {
+""",1),)
 KEXTS=HOSTED/'x86/kexts'
 # The hosted accelerator, its display pipe and its screen, for a screen in the graphics chip's own memory: mapped
 # write-combined, exactly as large as it is (no second picture and no header of Linux's behind it), at 60 Hz for now.

@@ -27,6 +27,7 @@ import battery_kext
 import camera_kext
 import light_kext
 import lid_kext
+import nvidia_kext
 import sound_kexts
 import surface_stage
 import wireless_kexts
@@ -523,6 +524,16 @@ DARWIN27_UNITS = {
     # Surface: our kernel cannot sleep and wake yet, and the firmware restarts the machine when it is asked to sleep. macOS 27
     # went dark about 30 s after start, with or without WindowServer, then the Surface restarted (2026-12-21): refuse system
     # sleep and say so on screen. blade-sleep=1 allows it again.
+    # macOS 27's calls in slots that were empty before (rootprobe/darwin27/new_calls.inc).
+    'remaining/bsd__kern__subr_xxx.c.o': [
+        ('nosys(__unused struct proc *p, __unused struct nosys_args *args, __unused int32_t *retval)\n{\n',
+         'nosys(struct proc *p, __unused struct nosys_args *args, int32_t *retval)\n{\n\tint blade_error = 0;\n\tif (blade_new_call(p, retval, &blade_error)) {\n\t\treturn blade_error;\n\t}\n'),
+        ('#include <kern/debug.h>\n','#include <kern/debug.h>\n#include "darwin27/new_calls.inc"\n')],
+    # Decimal numbers from programs (rootprobe/whole_number.h).
+    'platform/libkern__c++__OSSerializeBinary.cpp.o': [
+        ('\t\t\t\to = OSNumber::withDouble(value.fpValue);\n','\t\t\t\to = OSNumber::withNumber((unsigned long long) blade_whole_number(value.value), 64);\n'),
+        ('\t\t\t\to = OSNumber::withFloat((float) value.fpValue);\n','\t\t\t\to = OSNumber::withNumber((unsigned long long) blade_whole_number(value.value), 64);\n'),
+        ('OSObject *\nOSUnserializeBinary(const char *buffer, size_t bufferSize, OSString **errorString)\n','#include "whole_number.h"\nOSObject *\nOSUnserializeBinary(const char *buffer, size_t bufferSize, OSString **errorString)\n')],
     'kernel-cpp/iokit__Kernel__IOPMrootDomain.cpp.o': [
         ('''IOPMrootDomain::checkSystemSleepAllowed( IOOptionBits options,
     uint32_t     sleepReason )
@@ -997,7 +1008,7 @@ def main():
     providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS) if options.surface else ())) \
         if options.desktop else ()
     collection = build_collection(kernel,folder/'collection',*(((*DARWIN27,*((*DISK_IMAGES,*MODEL,*(() if options.recovery else bluetooth_kext.HOOK)) if options.surface and options.desktop else ())),providers) if options.launchd else ()),
-                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [*([bluetooth_kext.kext(folder)] if options.desktop else []),battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*([lid_kext.kext(folder)] if options.desktop else []),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
+                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [*([bluetooth_kext.kext(folder)] if options.desktop else []),battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*([lid_kext.kext(folder)] if options.desktop else []),*([nvidia_kext.kext(folder)] if options.desktop and os.environ.get('BLADE_NVIDIA') else []),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
                                   wifi27=not options.recovery)
     config = folder/'binding.h'
     config.write_text(firmware_binding)

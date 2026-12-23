@@ -375,6 +375,10 @@ blade_gpu_screens(void)
 	}
 }
 
+#ifdef BLADE_SURFACE
+extern "C" unsigned int blade_idle_level;       // deep_idle.inc, in the Surface's kernel only
+#endif
+
 // Once, with the lock held. Logged before each step.
 static bool
 blade_gpu_start(void)
@@ -438,6 +442,19 @@ blade_gpu_start(void)
 	}
 	blade_say("blade-gpu: ready, clock request %#x, with work %#x (max %u MHz, mem %llu MB), runs at %u MHz, caches %#x %#x, mode %#x\n",
 	    blade_gpu_slow, blade_gpu_fast, max_mhz, blade_gpu_about.memory >> 20, blade_gpu_mhz(), g.read(0x4008), g.read(0xb024), g.read(GPU_BASE + 0x29c));
+	// Both kinds of rest by themselves (tools/trial_stage.py gives the boot arguments). Here and not earlier: the start-up is over by then,
+	// and a chip that misbehaves shows it with the desktop's driver loaded. debug.blade_idle and debug.blade_gpu_rest still change them.
+	uint32_t rest = 0;
+	if (PE_parse_boot_argn("blade-gpu-rest", &rest, sizeof(rest)) && rest <= 2) {
+		blade_rest_asked = rest;                // the worker follows at its next turn
+	}
+#ifdef BLADE_SURFACE
+	uint32_t deep = 0;
+	if (PE_parse_boot_argn("blade-idle", &deep, sizeof(deep)) && deep <= 4) {
+		blade_idle_level = deep;
+	}
+	blade_say("blade-gpu: rest at the start: processor %u, graphics %u\n", blade_idle_level, blade_rest_asked);
+#endif
 	return true;
 }
 

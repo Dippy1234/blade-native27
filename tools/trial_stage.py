@@ -16,7 +16,9 @@ require(f'"{new["volume"]}"' in binding and '#define BLADE_INTERNAL_ROOT 1' in b
 W.paired=lambda system:folder
 require(W.INTERNAL_ARGS.count(' blade-setup-done=1')==1)
 W.INTERNAL_ARGS=' -v'+W.INTERNAL_ARGS.replace(' blade-setup-done=1','')+f' blade-translator=1 blade-cryptexes={new["build"]} blade-log=MenuBarAgent,containermanager,secinitd'
+W.INTERNAL_ARGS+=' blade-idle=4 blade-gpu-rest=1'      # rest for the processor and the graphics part: tried by the owner 2026-12-23, about 1.7 W less
 W.INTERNAL_ARGS+=' blade-gpu-clock=1350'            # the owner's wish, 2026-12-22; above the chip's own limit the driver would stay at 200 MHz
+if (folder/'NVRM.kext').exists():W.INTERNAL_ARGS+=' -nvrmnogo'      # the NVIDIA driver loads and sets up the chip's memory window, no more
 # The Wi-Fi driver with AirDrop's direct link, off without this argument (tools/wireless_kexts.py, BLADE_WIFI=awdl)
 if (folder/'wifi-awdl').exists():
     require(W.INTERNAL_ARGS.count('xprotectd,rapportd,')==1)

@@ -116,6 +116,36 @@ blade_log_close(void)
 	}
 }
 
+int blade_late;                 /* for the panic screen (surface_marks.c) */
+
+#ifndef BLADE_RECOVERY
+/* The log of the start before, kept once: after a crash it holds the last seconds. */
+static void
+blade_log_keep(vfs_context_t ctx, char *part, size_t room)
+{
+	vnode_t from = NULLVP, to = NULLVP;
+	off_t at = 0, size = 0;
+
+	if (vnode_open("/System/Volumes/Data/private/var/db/blade-boot.log", FREAD | O_NOFOLLOW, 0, 0, &from, ctx)) {
+		return;
+	}
+	if (vnode_size(from, &size, ctx) == 0 && size > 0 && size < (40 << 20) &&
+	    vnode_open("/System/Volumes/Data/private/var/db/blade-boot.before.log", O_CREAT | FWRITE | O_NOFOLLOW, 0600, 0, &to, ctx) == 0) {
+		int error = vnode_setsize(to, 0, 0, ctx);
+		while (!error && at < size) {
+			const int most = (int)(size - at < (off_t)room ? size - at : (off_t)room);
+			error = vn_rdwr(UIO_READ, from, part, most, at, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), NULL, vfs_context_proc(ctx));
+			if (!error) {
+				error = vn_rdwr(UIO_WRITE, to, part, most, at, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), NULL, vfs_context_proc(ctx));
+			}
+			at += most;
+		}
+		vnode_close(to, FWRITE, ctx);
+	}
+	vnode_close(from, FREAD, ctx);
+}
+#endif
+
 static void
 blade_log_thread(__unused void *parameter, __unused wait_result_t result)
 {
@@ -125,6 +155,10 @@ blade_log_thread(__unused void *parameter, __unused wait_result_t result)
 	vnode_t file = NULLVP;
 	off_t at = 0;
 	size_t size;
+	blade_late = 1;
+#ifndef BLADE_RECOVERY
+	blade_log_keep(ctx, part, sizeof(part));
+#endif
 #ifdef BLADE_RECOVERY
 	/* Apple's Recovery has no Data volume: on its own HFS+ partition of the stick, if it is writable by then. */
 	int error = vnode_open("/blade-boot.log", O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, 0600,
@@ -162,16 +196,17 @@ blade_log_thread(__unused void *parameter, __unused wait_result_t result)
 			    (uint64_t)now, vm_page_free_count / 256, vm_page_wire_count / 256, mhz,
 			    rdmsr64(0x198) >> 8 & 0xff);
 		}
-		bool wrote = false, last = blade_log_stop;
+		bool wrote = false, last = blade_log_stop, hurry = false;
 		while (error == 0 && (size = blade_log_take(part, sizeof(part))) != 0) {
 			error = vn_rdwr(UIO_WRITE, file, part, (int)size, at, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), NULL,
 			    vfs_context_proc(ctx));
 			at += size;
 			wrote = true;
+			hurry = hurry || strnstr(part, "NVRM", size) != NULL;       /* the new driver: on the disk at once */
 		}
 		if (wrote && error == 0) {
 			static clock_sec_t next_sync;
-			if (last || up >= next_sync) {
+			if (last || hurry || up >= next_sync) {
 				next_sync = up + 30;
 				(void)VNOP_FSYNC(file, MNT_WAIT, ctx);
 				if (last) {

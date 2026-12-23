@@ -2272,12 +2272,148 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - Owner, after about 8 minutes with both on: "picture is fine". 2102 naps, longest wake 265 us, no settings lost, no hang.
 - Battery: 3975 of 4948 mAh when new (80%), 793 cycles.
 
+## 2026-12-23 12:36 Kernel surface-mount-9eq4elaw (FLAT 6083c3d6): both rests on by themselves, NOT run yet
+- Boot arguments blade-idle=4 and blade-gpu-rest=1 (tools/trial_stage.py), read at the end of blade_gpu_start(). Tests: 267 run, the 3 failures and 85 errors as before. 36a017d published.
+- Fan: 0 turns a minute from 12:33 or earlier to 12:34:41 with the processor at up to 87 degrees (build and tests), then 2552, 2922, 3000 within 15 s, about 30 s after mode 4 was sent. Taken for the controller's own doing: it lets the
+  fan stop when the laptop is cool (after minutes at 11 W) and follows a slower sensor than ours. Watch: the fan at 0 for longer than a minute above 80 degrees would be a fault.
+- Power, what was looked at next: the SSD (WD SN740) gets no idle states of its own from Apple's driver as far as its strings show; links offer L1 (whether it is on is not read yet); the Wi-Fi driver switches its link's rest off itself
+  (ItlIwx.cpp 4841); display refill marks 1 to 5 are off, so the package reaches C2 at most with the screen on.
+
+## 2026-12-23 Rest for the screen's supply, built, NOT run yet
+- Why the package stops at C2: a level of the display's refill marks is used only if every plane that is on allows it (Linux, skl_check_wm_level, quoting Intel); the firmware's picture and our pointer allowed level 0 alone.
+- debug.blade_screen_rest 1 (rootprobe/supply.inc, gpu/supply.h): levels 1 to 5 from the chip's own memory wake times (pcode 6), the measured dot rate plus 4%, Linux 6.11's formulas; buffer 896 blocks picture, 128 pointer. Two dry pictures: off again by itself, until the next start.
+- debug.blade_screen_rest 2 (rootprobe/screen_rest.inc): also both planes off while the light is off (lid closed or screen asleep).
+- Off at every start. tools/screen_rest_test.sh (sudo) measures. Not taken over from Linux: SAGV and transition marks.
+- Kernel surface-mount-woybf5ux (FLAT 28c2b440), staged; tests as before (267 run, 3 failures, 85 errors, all old). It contains surface-mount-9eq4elaw (both rests by themselves), which was not installed when this was written.
+
+## 2026-12-23 12:52 WORKS: rest for the screen's supply (surface-mount-woybf5ux, tools/screen_rest_test.sh, on the charger, 3 minutes after the start)
+- Both earlier rests were on by themselves after the start (blade-idle 4, blade-gpu-rest 1).
+- Memory wake times of the chip: 4 54 54 54 54 73 us; dots 502582 kHz; all levels fit, deepest 5. Ran dry 0 of about 1200 pictures.
+- The package reaches C3 for the first time: 24% with the screen on, 44% dark, 70% dark without reading the picture. Before: C2 24% only.
+- The chip's estimate of the whole laptop: 25.6 W before, 19.2 W, dark 12.5 W, dark without reading 9.7 W. The first two are not comparable (start-up work: cores 8.6 and 4.4 W); the last two are (cores 1.4 and 1.3 W): **about 2.8 W less under a closed lid**, one run of 7 s each.
+- What the owner saw (flicker, pointer, both returns) is not recorded yet. Nothing deeper than C3: next suspects are the links and devices that never rest (Wi-Fi link, SSD).
+
+## 2026-12-23 13:20 Preview: pictures vanish after a second. Cause found and proven; fix built, NOT run yet
+- Owner: Preview shows photos "for a split sec and then nothing". Not the size, not HDR, not JPG alone.
+- Preview's view is ImageKit's private IKImageView2. It draws a quick picture, then swaps it for tiles (IKImageBlockLayer) in IOSurfaces whose width and height it passes as decimal numbers (512.0). Every one was refused (e00002c2), so the tiles were nil.
+- Our kernel's fault: OSSerializeBinary.cpp is compiled with -msoft-float and hands a double over on the stack; OSNumber.cpp is compiled with SSE and takes it from xmm0. Every decimal number from any program arrived as something else, probably since the first kernel.
+- Fix: rootprobe/whole_number.h, used in OSUnserializeBinary for 64 and 32 bit decimals: a whole number by plain arithmetic (what follows the point is dropped).
+- Proof without the kernel: a small program with IKImageView2 loses the picture as Preview does; with the numbers made whole before IOSurfaceCreate it stays (three pictures, 50 megapixels too).
+- Seen beside it: Core Image's software renderer gives empty pictures here (its OpenCL program does not load; a plain OpenCL program does). Metal plug-in lacks importedLibraries and reflectionForFunctionWithName: (both only stubs; no harm found).
+- Kernel surface-mount-w1iacel7 (FLAT 98d09fff) has the fix; tests: 269 run, the 3 failures and 85 errors as before. Staged, NOT run yet.
+
+## 2026-12-23 Rhino 9 (ARM only): from "nothing happens" to the start of .NET, in a private copy of hao; NOT in any kernel yet
+- The app tested is the maker's own, unchanged (codesign --deep --strict passes).
+- It quit at once without a word: its starter only loads RhCore.framework, and hao refused it. Three corrections in tools/translator_fix.py (in place; the build number and the finished translations stay valid):
+  no_end_mark (libboost_thread, libIlmThread: bind lists without DONE), own_definition (RhCore: operator new and delete in the weak list), wide_text (vswprintf_l's va_list, in place of __simple_vesprintf).
+- With them RhCore loads and Rhino runs up to the start of .NET: "call to unresolved import _get_hostfxr_path". RhCore looks it up flat (ordinal -2) in libnethost.dylib, which it opens itself later; hao resolves every import at the load and then traps.
+  149 such imports: libnethost, libxamarin-dotnet-coreclr, and RhCore's own drawing parts (CRhEngine_GL...), loaded later too.
+- Next: let hao look again when a trapped flat import is called (trap_unresolved). After that .NET itself: not known whether its code written while running works.
+- To try: build/hao-try/hao PROGRAM (private copies of hao, libhao, libhao_identity). DYLD_INSERT_LIBRARIES does not help (dyld refuses ARM files).
+
+## 2026-12-23 13:24 WORKS: Preview shows photos (surface-mount-w1iacel7, owner), but slowly; cause found
+- Owner: "preview works but it is very slow and freeze". The photo: 8160x6120 with an HDR gain map; tried 2 minutes after the start.
+- ImageIO works the gain map out on the processor, 700% load, up to 1.7 GB: 15 s until drawn; without HDR 1 s. Core Image does the same picture on the graphics chip in 0.65 s. The screen reports no HDR (potential 1.0), Preview asks for it all the same.
+- ImageIO has a Metal way (HDRMetalContext) and refuses it when the device's name holds "Intel". With the name without that word all its steps work on our driver: 8 s until drawn, colours the same within 1 of 255.
+- Change: metal_bundle.py xcmDev_name: ImageIO alone gets "Iris(R) Xe Graphics (TGL GT2)". Being built with the three corrections for Rhino (translator_fix.py). The rest of the 8 s is not explained yet (4 s making, 4 s drawing).
+
+## 2026-12-23 Kernel surface-mount-i9812n32 (FLAT 5ef1a3d4), staged, NOT run yet
+- Contains: ImageIO's HDR on the graphics chip; the switch BladeChipName; the three corrections for Rhino in libhao (checked in the bytes). 
+- Downloaded with the owner's yes, kept in private/ (not published): nullmoth/nvidia-macos-driver 9b26f25 (GPL-3.0) and steelbrain/metal2vulkan 2de577c (GPL-2/3 or LGPL-3, without its recordings).
+- metal2vulkan 0.2.0 has visible functions, dynamic libraries, barycentrics (where the device can) and ray intersection through Vulkan's ray query; our library is older. To build it: Rust nightly-2026-11-03, not on this laptop.
+- NVIDIA: 25A0, 25A2, 25A5 (RTX 3050 Ti and 3050 laptop) are in the project's list. docs/HYBRID-LAPTOPS.md is about laptops as this one: the NVIDIA chip draws, the picture is copied to the panel's chip, Tiger Lake named; "has not run on a hybrid laptop".
+  There WindowServer itself runs on NVIDIA and the Intel chip is no Metal device; we want both, NVIDIA for chosen apps only. Ray tracing on its cores: written, never run, off.
+
+## 2026-12-23 13:45 curl and other programs die in macOS 27's new system calls; being built
+- curl crashes at its first connection (SIGSYS in pipe2, since 22 December at least). macOS 27 put eight calls into slots that were empty: 148 pipe2, 149 dup3, 214 fchflagsat, 215 getumask, 246 aio_readv, 247 aio_writev, 249 fsctlat,
+  352 guarded_ftruncate_np. An empty slot kills the program. Found by comparing every number in 27.3.1's libsystem_kernel with our syscalls.master.
+- rootprobe/darwin27/new_calls.inc (in nosys): pipe2, dup3 and getumask made from the kernel's own pipe, dup2, fcntl; the others answer ENOSYS. Check on the running kernel: build/new-calls (tests/new_calls.c).
+- Kernel surface-mount-1trp02uh (FLAT 39256133) has it, with everything of surface-mount-i9812n32; staged, NOT run yet. cargo dies of the same fault, so metal2vulkan's crates (the owner agreed to the download, into private/rust-home) wait for this kernel.
+- Rust nightly-2026-11-03 is in private/rust (official files, checksums right), for metal2vulkan. NVIDIA chip, by the owner: RTX 3050 Ti.
+
+## 2026-12-23 13:46 surface-mount-1trp02uh runs: new system calls right (build/new-calls "all right"), curl and cargo work
+- metal2vulkan's crates are downloaded (private/rust-home, 78 MB). The owner: a 50 megapixel HDR photo opens in about 10 s in Preview (15 before).
+- Kernel surface-mount-nnkjrdjk (loader with the change) is staged, NOT run yet. The owner about the hang: "a massive Blade and restart count down"; our only countdown is "macOS starts in 3 seconds" (entry/countdown.h), which comes after the first check.
+- **With the NVIDIA chip switched on in the firmware the laptop hangs at the start** (owner). None of the recorded starts belongs to it: it stops before macOS runs. Likely, not proven: entry/isolate.h refuses a start with an unknown bus master,
+  and the chip is not on its list. Change (being built): NVIDIA's functions (vendor 10de, graphics, sound, USB-C) are accepted and lose bus mastering before the handoff; whatever else stops the start is named on the screen
+  ("STOPPED BY address, device, class, command"). tests/isolate_nvidia.c. What the kernel and IOPCIFamily do with the chip is not known yet.
+
+## 2026-12-23 14:02 WORKS: macOS starts with the NVIDIA chip switched on (surface-mount-nnkjrdjk)
+- The loader's list was the cause of the hang; with NVIDIA's functions accepted and quietened the laptop starts. (Whether the kernel would have started without that is not known; the owner's countdown was not identified.)
+- The chip: 10de:25a0 (GA107M, RTX 3050 Ti Laptop), subsystem 1414:0054, class 0302 (no screen of its own), 243:0:0 behind RP09 (0:1d.0, 8086:a0b0), PCIe link status 0x1043 (4 lanes). No sound function. No driver on it.
+- The drive kept its place (1:0.0). The USB stick's older kernel does not know the chip: it needs a new backup, or the chip off.
+
+## 2026-12-23 14:20 NVIDIA: the memory window, and NVIDIA's core with our tools
+- The chip has BAR0 (16 MB, 0xa3000000), BAR3 (32 MB, 0x4010000000) and an I/O range, but no address for BAR1, the window into its video memory. RP09's 64-bit window holds BAR3 only.
+- nullmoth's NVRM.cpp placeLargeBar1() does exactly this job: finds a free range in the host bridge's window (this processor reaches 39 bits), sizes BAR1 to 4 or 8 GB if the chip offers it, moves BAR1 and BAR3 and the root port's window, reads back and undoes on a mismatch.
+- First step on the hardware will be boot argument -nvrmnogo: the driver loads and places the window, but does not start the chip.
+- tools/nvidia_core.py compiles open-gpu-kernel-modules 620.70.06 (downloaded with the owner's yes, private/src-nv) without make: 1120 files, nullmoth's 7 patches, mac-clang. The first 40 files: no error.
+- Then: the modeset archive (build_kms620.sh), NVRM.kext (build_nvrm.sh), into the collection as an own driver; later the GSP firmware from NVIDIA's package (ask first), NVAccel without a screen, the Metal plug-in.
+
+## 2026-12-23 14:45 Kernel surface-mount-3y67tjuf (FLAT 4ea1e1ee): NVIDIA's driver inside, chip not started. NOT run yet
+- tools/nvidia_core.py core (1121 files), modeset (225), driver (16): no error; NVRM.kext 15 MB. All 487 functions it needs are there (IOPCIFamily, IOACPIFamily, our kernel). Its settings are not permanent; it accepts Darwin 25.
+- BLADE_NVIDIA=1 bash tools/trial_translator.sh puts it into the collection (tools/nvidia_kext.py); trial_stage.py then adds -nvrmnogo: bus mastering off, BAR1 and BAR3 placed, the chip's name published, nothing more.
+- The kernel file grew to 137 MB and needs memory up to 0xa444000 (0x93a7000 before): the loader refuses ("firmware range conflict") if the firmware uses it.
+- After the start: sudo bash tools/look_nvidia.sh (reads only).
+
+## 2026-12-23 14:21 WORKS: NVIDIA's driver loads and places the chip's memory window (surface-mount-3y67tjuf, chip on, -nvrmnogo)
+- "RM names 10de:25a0 NVIDIA GeForce RTX 3050 Ti Laptop GPU"; host bridge window 0x4000000000-0x7fffffffff; BAR1 4096 MB at 0x7e00000000 (all of the chip's 4 GB), BAR3 at 0x7f00000000, RP09's window moved with them; "PLACED".
+- "armed on f3:00.0", idle. The laptop runs as before. The chip itself is not started: no GSP firmware yet.
+- It calls the laptop a desktop ("battery none"): look at when power matters. Its boot guard counts starts without a display in NVRAM and turns the driver off after 2; ours is kept in RAM only, so it begins at 1 every time.
+- NVIDIA's package 620.70.06 downloaded with the owner's yes (private/nvidia-package, checksum right); tools/nvidia_firmware.py took the four GSP files out, all checksums right.
+- No new kernel needed: the running driver starts the chip for the administrator (user client call 0, steps 1 and 2). tools/start_nvidia.sh (sudo) puts the firmware into /Library/NullMoth/nvfw and asks for step 1, then 2; report in build/nvidia-start.txt. NOT run yet.
+
+## 2026-12-23 14:29 NVIDIA step 1 (go(1), the driver's inside) crashed the laptop: black screen, no text
+- Nothing of it was saved: the log is overwritten at the next start, and our panic screen refused a crash inside a program's call (CR3 is the program's), so it stayed black.
+- Ruled out: nullmoth's fixed kernel addresses (not compiled in), weak stand-ins linked by mistake, stack use (largest frame 1576 bytes), NVIDIA's code as compiled here:
+  gpucheck/nvidia_rehearse.c loads the finished NVRM kext into an ordinary program with stand-ins for the kernel, and rm_init_rm runs through and returns 1.
+- Left: what only the real kernel does. Step 1 also reads the chip's registers (rm_is_supported_device, rm_init_private_state): "the chip is not touched" was wrong.
+- Changed: surface_marks.c panic() goes over to the kernel's own page tables and the firmware's picture first; boot_log.inc keeps the log of the start before (/private/var/db/blade-boot.before.log) and puts NVRM's lines on the disk at once.
+- Kernel surface-mount-7_p8j09a has it, staged, NOT run yet. To do then: step 1 again, photo of the panic.
+
+## 2026-12-23 15:25 NVIDIA step 1 again (surface-mount-7_p8j09a): red bar, no text
+- The panic screen starts (so it is a kernel panic), then dies before its first line. blade-boot.before.log holds that session but no NVRM lines: they went only to macOS's log.
+- Kernel surface-mount-ccovs2_q (staged, NOT run yet): NVRM's steps through blade_say (our log, on the disk at once) with 3 s between them; the start runs in a kernel thread of its own, as nullmoth's automatic one; the panic screen names a crash of its own and keeps redrawing.
+
+## 2026-12-23 15:52 NVIDIA step 1: cause found on the owner's photo, fix rehearsed
+- surface-mount-ccovs2_q: the panic screen works now for such crashes. "IOLib.cpp:1540 Assertion failed: ... IOLog called with interrupts disabled", from nv_printf <- nvDbg_vPrintf <- sysConstruct <- RmInitRm <- NVRM::go.
+- NVIDIA's message code holds a spinlock (interrupts off) while nullmoth's nv_printf calls IOLog. Apple's release kernel does not check; ours is built with assertions and panics.
+- gpucheck/nvidia_rehearse.c now follows the interrupts and names every IOLog, malloc, mutex and sleep with interrupts off: it showed the same place in the old driver. With gpucheck/nvidia_rehearse_step1.c and a pretend chip
+  (`nvidia_core.py rehearsal`) all of go(1) runs through in the corrected one, no rule broken.
+- Kernel surface-mount-ijcly4hc, staged, NOT run yet. Fix (nvidia_core.py careful()): the messages of os-xnu.cpp and os-xnu2.cpp go to our own log always, to macOS's only when interrupts are on. For nullmoth upstream this is worth a report.
+
+## 2026-12-23 16:28 WORKS: NVIDIA step 1 on the hardware (surface-mount-ijcly4hc)
+- tools/start_nvidia.sh 1: "PASS 1 REACHED: RM initialised, private state built, GSP firmware requested", 33 s with the pauses. The chip's registers answered; "this chip has a HAL and a GSP". No crash; the laptop runs on.
+- Next: step 2, rm_init_adapter: the GSP firmware starts on the chip.
+- Rehearsed of step 2 (LAX=1 build/nvidia-rehearse ... _blade_rehearse_step1 _blade_rehearse_step2, the real firmware files): up to the first memory the chip is to use (nv_alloc_pages); no crash, no rule broken. Not covered: that memory, the firmware's
+  start on the chip, its interrupts, the modeset part. NOT run on the hardware yet.
+
+## 2026-12-23 16:31 WORKS: the NVIDIA chip runs (surface-mount-ijcly4hc, tools/start_nvidia.sh by hand)
+- "rm_init_adapter -> OK", "PASS 2 REACHED: the adapter is up - GSP-RM is running on the card under macOS", at the first try of step 2; 28 s with the pauses. No crash; the laptop runs on, 45-58 degrees, fan 3000.
+- From the chip: Ampere GA107, 4096 MB of video memory, all of it in the 4096 MB window; 3D class c797, compute c7c0, copy c7b5, nvenc c7b7, nvdec c7b0. 10 interrupts arrived. nvKmsModuleLoad -> 1; one NVRMDisplay nub, no driver for it (none wanted).
+- No program can use it yet. Not looked at: what it takes from the battery now, switching it off, the lid, a restart with it running.
+- Next: NVK (Mesa's Vulkan for NVIDIA, base 90a959eb with nullmoth's patches) as a plain library, tested by one compute program without a screen; then their Metal plug-in as a second device. Missing for it: Mesa's source, meson, ninja, bindgen, cbindgen, llvm-spirv, glslang.
+
 ## Open list
+- [ ] Bambu Studio: aborts in QuartzCore CABackingStoreEndUpdate from the software OpenGL renderer (GLRendererFloat glsAssignDrawable, SLSUnlockWindowBits). Not the system calls: only curl died of those
+- [ ] Preview: HDR photos still 8 s; best would be no HDR on a screen without it
+- [ ] Full Metal 4 (owner, 2026-12-23). Read from the running driver: yes: family 5002, queue, compiler, tensors, 64 bit atomics, SIMD matrices. NO: ray tracing (shader and drawing), function pointers, dynamic libraries, barycentrics,
+  machine learning pipeline. All of it is in metal2vulkan (github.com/steelbrain/metal2vulkan), whose source is not on this laptop: ask before the download. The chip (Xe-LP) has no ray tracing hardware
+- [ ] "Apple M3 Max": built as the owner's switch, `defaults write -g BladeChipName "Apple M3 Max"` (Metal's name for the chip; what it can do stays true; WindowServer has the true name; BladeTrueNameFor lists exceptions).
+  A name alone changed nothing in two tests (Core Image, Metal's own filters). Still to do: About This Mac and System Information
+- [ ] NVIDIA chip: the owner wants it soon; needs the BIOS switch, the source (ask before the download) and the chip's exact model
+  Looked at for the owner: github.com/nvdriver/nvdriver (MIT, Rust, 2026-12-23): a Linux kernel driver that serves NVIDIA's own Linux programs; no macOS, no Metal. Ampere through GSP-RM, community-verified. Of use as a second reference for starting the chip; nullmoth stays the base
+- [ ] Core Image's software renderer (above)
+- [ ] Rhino 9 (above): late imports in hao, then .NET
+- [ ] Screen rest (debug.blade_screen_rest=2): the owner checks flicker, pointer and lid; then on by itself at the start
+- [ ] Wi-Fi link: let it rest (the driver switches it off itself, ItlIwx.cpp 4841). Its own build, off at the start, only after the screen rest is proven
+- [ ] Deeper than C3 for the whole chip; real sleep with the lid closed; the "finished" signal of the screen
+- [ ] Fan slower with the lid closed
+- [ ] SSD: let it rest between uses (WD SN740; Apple's driver seems not to do it). The owner put it off on 2026-12-23: not to be touched now
 - [ ] NVIDIA chip (above): after sleep; first the source, whether it can run beside the Intel driver, and whether it can be fully off when unused
 - [ ] Wi-Fi: the older driver's rarer drops (tools/look_wifi.sh)
 - [ ] Dynamic Island (asked for 2026-12-23): 27.3.1's MenuBarAgent has it; it asks each screen for hardwareApertureStyle and an obstruction. Next: who answers that (WindowServer, MobileGestalt?), and whether the model name is needed too. Order agreed with the owner: after Wi-Fi and sleep. Check first whether Live Activities already show in the menu bar (reported for 27.3 on other Macs)
 - [ ] AirDrop (above)
-- [ ] Low-power idle with the lid closed; the "finished" signal of the screen (needs the framebuffer's own wake)
 - [ ] Black band and dashes: gone since surface-mount-ixd47wkt; watch for a day
 - [ ] Bluetooth: resolving list, AirPods and headphone sound not checked
 - [ ] Fan: the middle mode moves hardly more air than the normal one; the owner is content for now

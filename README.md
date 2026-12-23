@@ -39,6 +39,8 @@ any other ARM program too. Working there: desktop, menu bar, Wi-Fi, sound, micro
 - **Camera** in QuickTime Player and Photo Booth (our BladeCamera driver tells macOS which camera it is).
 - **Screen sleep and the lid** (since 23 December): the screen goes dark by itself or when the lid closes, and a key or opening the lid brings it back (our kernel,
   `rootprobe/backlight.inc`, and our BladeLid driver). The laptop itself stays awake.
+- **Preview keeps its pictures** (23 December): the kernel misread every decimal number a program handed over in a list (`rootprobe/whole_number.h`). Large HDR photos are still slow (about 10 s).
+- **macOS 27's new system calls** `pipe2`, `dup3` and `getumask` (`rootprobe/darwin27/new_calls.inc`): `curl` and everything built on its library died without them.
 - **Screen brightness**: the slider, and automatic brightness from the Surface's light sensor (our BladeLight driver; a dim room reads as 0).
 - **Touch on the Dock** too: the touch driver now says that a contact is a finger; the Dock ignores anything else.
 - Screen sizes 1200x800, 1600x1067 and 2400x1600 at 120 Hz. 1600x1067 is smooth since 23 December.
@@ -49,8 +51,12 @@ any other ARM program too. Working there: desktop, menu bar, Wi-Fi, sound, micro
 - The window server's load is about halved; memory use of the graphics driver is halved.
 
 Known faults on 27.3.1: Shortcuts does not start, Spotlight's helpers crash, the play/pause key does nothing, a media helper keeps about one
-core busy. Full sleep is switched off, so an empty battery simply turns the laptop off, and it still takes a good deal of power while doing nothing: about 13 W, or 11.5 W with deeper rest for the processor (`debug.blade_idle`) and sleep for the graphics part (`debug.blade_gpu_rest`), which are off at the start for now. (An earlier version of this page said 24 W; that was a fault in our measuring script.) The black band that sometimes crossed the screen has not been seen since a change of one cache setting on 23 December; that is a few hours' experience, not a proof. Not yet: AirDrop, HEVC and AV1 video, WebGL,
+core busy. Full sleep is switched off, so an empty battery simply turns the laptop off, and it still takes a good deal of power while doing nothing: about 13 W, or 11.5 W with deeper rest for the processor (`debug.blade_idle`) and sleep for the graphics part (`debug.blade_gpu_rest`), both on by themselves since 23 December. (An earlier version of this page said 24 W; that was a fault in our measuring script.) The black band that sometimes crossed the screen has not been seen since a change of one cache setting on 23 December; that is a few hours' experience, not a proof. Not yet: AirDrop, HEVC and AV1 video, WebGL,
 Software Update. Program signature checks (AMFI) are relaxed, so open only programs you trust.
+
+**The NVIDIA chip (RTX 3050 Ti Laptop) runs, but no program can use it yet.** On 23 December NullMoth's driver, built from NVIDIA's own open kernel modules with `tools/nvidia_core.py` and linked into our
+kernel, started the chip under macOS 27.3.1 ("GSP-RM is running on the card under macOS"; 4 GB of video memory, all of it reachable). It is started by hand after the login (`tools/start_nvidia.sh`) and is an option of the build
+(`BLADE_NVIDIA=1`). The screen belongs to the Intel chip. Still to do: Vulkan, Metal, choosing the programs, switching the chip off. NVIDIA's firmware is not included; `tools/nvidia_firmware.py` takes it from NVIDIA's own package.
 
 **AirDrop does not work yet.** The newer Intel Wi-Fi driver starts, Wi-Fi works with it, Apple's direct link (AWDL) is up and data from an iPhone arrives, but
 the phone does not show the laptop. It is an option of the build and off by default. What is known: `STATUS.md`, 23 December.
@@ -103,6 +109,8 @@ This work stands on other people's projects and documentation. Thank you to all 
   https://github.com/OpenIntelWireless/IntelBluetoothFirmware
 - Linux's i915 again for the sleep of the graphics part (`rootprobe/gpu_rest.inc` follows the order and numbers of `intel_rc6.c` and `intel_uncore.c`), MIT, Intel Corporation:
   https://www.kernel.org
+- NullMoth NVIDIA Driver for macOS (GPL-3.0; not included, compiled by `tools/nvidia_core.py` with small changes made at build time): https://github.com/nullmoth/nvidia-macos-driver
+- NVIDIA open GPU kernel modules 620.70.06 (MIT and GPL-2.0; not included): https://github.com/NVIDIA/open-gpu-kernel-modules
 - Linux's `intel_idle` (the rest states of Tiger Lake and when each is worth it, `rootprobe/deep_idle.h`) and i915 (the order for switching a panel's light off and on,
   and the cache table that led to the black band's likely cause), Intel Corporation and the Linux contributors: https://www.kernel.org
 - Mesa's Intel driver (the same cache settings seen from the other side), MIT: https://gitlab.freedesktop.org/mesa/mesa
