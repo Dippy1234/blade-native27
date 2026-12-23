@@ -49,7 +49,7 @@ any other ARM program too. Working there: desktop, menu bar, Wi-Fi, sound, micro
 - The window server's load is about halved; memory use of the graphics driver is halved.
 
 Known faults on 27.3.1: Shortcuts does not start, Spotlight's helpers crash, the play/pause key does nothing, a media helper keeps about one
-core busy. Full sleep is switched off, so an empty battery simply turns the laptop off, and it takes about 24 W from the battery while doing nothing; deeper rest for the processor (`debug.blade_idle`) is there to try and off at the start. The black band that sometimes crossed the screen has not been seen since a change of one cache setting on 23 December; that is a few hours' experience, not a proof. Not yet: AirDrop, HEVC and AV1 video, WebGL,
+core busy. Full sleep is switched off, so an empty battery simply turns the laptop off, and it still takes a good deal of power while doing nothing: about 13 W, or 11.5 W with deeper rest for the processor (`debug.blade_idle`) and sleep for the graphics part (`debug.blade_gpu_rest`), which are off at the start for now. (An earlier version of this page said 24 W; that was a fault in our measuring script.) The black band that sometimes crossed the screen has not been seen since a change of one cache setting on 23 December; that is a few hours' experience, not a proof. Not yet: AirDrop, HEVC and AV1 video, WebGL,
 Software Update. Program signature checks (AMFI) are relaxed, so open only programs you trust.
 
 **AirDrop does not work yet.** The newer Intel Wi-Fi driver starts, Wi-Fi works with it, Apple's direct link (AWDL) is up and data from an iPhone arrives, but
@@ -101,6 +101,8 @@ This work stands on other people's projects and documentation. Thank you to all 
   IntelBTUnified by laguillo (the compressed pages problem; https://github.com/laguillo/IntelBTUnified)
 - OpenIntelWireless's IntelBluetoothFirmware and IntelBTPatcher (firmware, and the idea of correcting a command on its way to the chip):
   https://github.com/OpenIntelWireless/IntelBluetoothFirmware
+- Linux's i915 again for the sleep of the graphics part (`rootprobe/gpu_rest.inc` follows the order and numbers of `intel_rc6.c` and `intel_uncore.c`), MIT, Intel Corporation:
+  https://www.kernel.org
 - Linux's `intel_idle` (the rest states of Tiger Lake and when each is worth it, `rootprobe/deep_idle.h`) and i915 (the order for switching a panel's light off and on,
   and the cache table that led to the black band's likely cause), Intel Corporation and the Linux contributors: https://www.kernel.org
 - Mesa's Intel driver (the same cache settings seen from the other side), MIT: https://gitlab.freedesktop.org/mesa/mesa

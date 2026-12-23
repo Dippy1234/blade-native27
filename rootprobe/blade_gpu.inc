@@ -146,9 +146,13 @@ gpu_pages_free(gpu_pages *p)
 	gpu_free(p, sizeof(*p));
 }
 
+static void blade_gpu_hold(void);                // gpu_rest.inc
+static void blade_gpu_let_go(void);
+
 static void
 gpu_cycles(uint64_t *cycles, uint64_t *cpu, uint64_t *delta)
 {
+	blade_gpu_hold();
 	uint32_t high, low, again = blade_gpu_chip.read(GPU_BASE + 0x35c);
 
 	do {
@@ -158,6 +162,7 @@ gpu_cycles(uint64_t *cycles, uint64_t *cpu, uint64_t *delta)
 		*delta = gpu_now() - *cpu;
 		again = blade_gpu_chip.read(GPU_BASE + 0x35c);
 	} while (high != again);
+	blade_gpu_let_go();
 	*cycles = ((uint64_t)high << 32 | low) & 0xfffffffffull;
 }
 
@@ -197,8 +202,13 @@ gpu_queue_make(gpu_queue *q, uint64_t top)
 {
 	uint32_t slot = 0;
 
-	if (q->video && !blade_gpu_video_start()) {
-		return ENODEV;
+	if (q->video) {
+		blade_gpu_hold();
+		const bool good = blade_gpu_video_start();
+		blade_gpu_let_go();
+		if (!good) {
+			return ENODEV;
+		}
 	}
 	while (slot < GPU_QUEUES && (blade_gpu_slots[slot / 32] >> (slot % 32) & 1)) {
 		slot++;
@@ -308,6 +318,8 @@ blade_gpu_video_start(void)
 	    g.read(GPU_VIDEO_BASE + 0x890));
 	return true;
 }
+
+#include "gpu_rest.inc"
 
 // The clock: units of 50 MHz in the limits, a third of that in the request.
 static uint32_t blade_gpu_slow, blade_gpu_fast;
@@ -618,20 +630,36 @@ blade_gpu_worker(void *, wait_result_t)
 {
 	uint32_t reports = 0;
 	gpu_job job;
-	uint64_t since = 0, busy = 0, longest = 0;
+	uint64_t since = 0, busy = 0, longest = 0, last = 0;
 	uint32_t lists = 0;
+	bool holding = true;                            // the graphics part is kept awake: blade_rest_holds starts at 1 for this
 
 	gpu_lock();
 	for (;;) {
 		if (!gpu_next(&job)) {
-			if (!blade_gpu_hurry) {
+			if (blade_gpu_up && (blade_rest_asked != 0) != blade_rest_on) {
+				if (!holding) {
+					blade_gpu_hold();
+					holding = true;
+				}
+				blade_rest_follow();
+			}
+			const bool nap = holding && blade_rest_on;      // 20 ms without work: two pictures at 120 a second and a bit
+			if (!blade_gpu_hurry && !nap) {
 				(void)IOLockSleep(blade_gpu_mutex, &blade_gpu_event, THREAD_UNINT);
 				continue;
 			}
-			AbsoluteTime end;
-			clock_interval_to_deadline(500, NSEC_PER_MSEC, &end);
-			if (IOLockSleepDeadline(blade_gpu_mutex, &blade_gpu_event, end, THREAD_UNINT) == THREAD_TIMED_OUT) {
-				blade_gpu_clock(false);
+			const uint64_t quiet = gpu_now() - last, enough = nap ? 20 * NSEC_PER_MSEC : 500 * NSEC_PER_MSEC;
+			if (quiet < enough) {
+				AbsoluteTime end;
+				clock_interval_to_deadline((uint32_t)((enough - quiet) / 1000 + 1), NSEC_PER_USEC, &end);
+				(void)IOLockSleepDeadline(blade_gpu_mutex, &blade_gpu_event, end, THREAD_UNINT);
+				continue;
+			}
+			blade_gpu_clock(false);
+			if (nap) {
+				blade_gpu_let_go();
+				holding = false;
 			}
 			continue;
 		}
@@ -641,10 +669,15 @@ blade_gpu_worker(void *, wait_result_t)
 		if (job.fence == 1) {
 			blade_say("blade-gpu: next, the first list\n");
 		}
+		if (!holding) {
+			blade_gpu_hold();
+			holding = true;
+		}
 		blade_gpu_clock(true);
 		const uint64_t start = gpu_now();
 		bool good = !refuse && blade_gpu_job(&job);
 		const uint64_t end = gpu_now(), took = end - start;
+		last = end;
 		busy += took;
 		longest = took > longest ? took : longest;
 		lists++;
@@ -669,6 +702,34 @@ blade_gpu_worker(void *, wait_result_t)
 		gpu_lock();
 		gpu_finish(&job, !good);
 	}
+}
+
+// For rootprobe/idle_sysctl.c.
+extern "C" void blade_gpu_rest_ask(unsigned int level);
+extern "C" void
+blade_gpu_rest_ask(unsigned int level)
+{
+	if (blade_gpu_up && blade_gpu_mutex) {
+		IOLockLock(blade_gpu_mutex);
+		blade_rest_asked = level;
+		IOLockWakeup(blade_gpu_mutex, &blade_gpu_event, false);
+		IOLockUnlock(blade_gpu_mutex);
+	}
+}
+
+extern "C" void blade_gpu_rest_look(uint64_t out[8]);
+extern "C" void
+blade_gpu_rest_look(uint64_t out[8])
+{
+	const bool up = blade_gpu_up && blade_gpu_chip.regs;
+	out[0] = blade_rest_asked;
+	out[1] = blade_rest_on;
+	out[2] = up ? blade_gpu_chip.read(REST_COUNT) : 0;      // needs no wake; in 1.28 microseconds
+	out[3] = up ? blade_gpu_chip.read(REST_NOW) : 0;
+	out[4] = blade_rest_naps;
+	out[5] = blade_rest_losses;
+	out[6] = blade_rest_longest / 1000;
+	out[7] = blade_gpu_hangs + blade_gpu_video_hangs;
 }
 
 /* ---- IOKit ---- */
@@ -916,9 +977,10 @@ blade_gpu_publish(bool metal)
 		blade_gpu_chip.regs = (volatile uint8_t *)map->getVirtualAddress();
 		blade_gpu_mutex = IOLockAlloc();
 		blade_gpu_wait_lock = IOLockAlloc();
+		blade_rest_lock = IOLockAlloc();
 		service->setProperty("IOUserClientClass", "AGXDeviceUserClient");
 		service->setProperty("IOPlatformPanicAction", 1ull, 32);
-		if (blade_gpu_mutex && blade_gpu_wait_lock && kernel_thread_start(blade_gpu_worker, nullptr, &thread) == KERN_SUCCESS) {
+		if (blade_gpu_mutex && blade_gpu_wait_lock && blade_rest_lock && kernel_thread_start(blade_gpu_worker, nullptr, &thread) == KERN_SUCCESS) {
 			thread_deallocate(thread);
 			service->registerService();
 			blade_say("blade-gpu: service ready\n");

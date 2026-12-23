@@ -2,6 +2,8 @@
 // debug.blade_power: counters of the processor's own energy and rest, as numbers in a row, for the administrator only (Intel's energy counters
 // can give away secrets to other programs): time stamp, units, energy of package, cores, graphics, memory, whole laptop; package rest C2 C3 C6 C7
 // C8 C9 C10; the firmware's limit of rest (0xe2). ~0: this chip has no such counter. Nothing here writes a register.
+// debug.blade_gpu_rest: 1 lets the graphics part sleep when it has no work (gpu_rest.inc); 0 at every start. debug.blade_gpu_rest_look: asked, on,
+// time asleep in 1.28 us, state now, naps, settings lost, longest wake in us, hangs.
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kauth.h>
@@ -50,3 +52,41 @@ blade_power_sysctl SYSCTL_HANDLER_ARGS
 	return SYSCTL_OUT(req, values, sizeof(values));
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_power, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_power_sysctl, "S,blade_power", "energy and rest counters");
+
+extern void blade_gpu_rest_ask(unsigned int level);
+extern void blade_gpu_rest_look(uint64_t out[8]);
+
+static int
+blade_gpu_rest_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	uint64_t now[8];
+	int value, changed = 0;
+
+	blade_gpu_rest_look(now);
+	value = (int)now[0];
+	const int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+	if (error || !changed) {
+		return error;
+	}
+	if (value < 0 || value > 2) {
+		return EINVAL;
+	}
+	blade_gpu_rest_ask((unsigned int)value);
+	return 0;
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_gpu_rest, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_gpu_rest_sysctl, "I", "sleep of the graphics part");
+
+static int
+blade_gpu_rest_look_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	uint64_t now[8];
+
+	if (req->newptr) {
+		return EPERM;
+	}
+	blade_gpu_rest_look(now);
+	return SYSCTL_OUT(req, now, sizeof(now));
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_gpu_rest_look, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_gpu_rest_look_sysctl, "S,blade_rest", "");

@@ -2232,6 +2232,7 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - The laptop itself stays awake with the lid closed. Next: what it uses then, and what can be lowered.
 
 ## 2026-12-23 11:37 Measured: 24 W doing nothing, with the lid open or closed
+- **WRONG, corrected 12:30: the 24 W are a fault of tools/power_test.sh** (a 64-bit number below zero went through floating point: only 0 or 2048 mA could come out). The readings only say "more than 1024 mA", about 12.7 W. True: see 12:30 below.
 - tools/power_test.sh on battery (surface-mount-ho0aikf8): 23.9 W lid open, 23.7 W lid closed, 42-45 degrees, fan 3000. The screen's light hardly counts at its present strength.
 - The owner: the NVIDIA chip is switched off in the BIOS (it is not on the PCI list). It is not the cause.
 - Our kernel only halts an idle processor (C1): XNU leaves deeper rest to X86PlatformPlugin, which does not run here. How much of the 24 W that is: not known.
@@ -2243,10 +2244,33 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 ## 2026-12-23 11:50 WORKS: deeper rest, all four levels (surface-mount-kzncgyxf, tools/idle_test.sh, on the charger, one run)
 - Package 5.2 W halted, 5.3 / 4.6 / 5.0 / 4.2 W at levels 1 to 4; cores 1.7 -> 0.6 W; the chip's estimate of the whole laptop 16.3 -> 14.3 W. No freeze.
 - The package itself never rests, not even C2, at any level; the firmware's limit (0xe2 = 0x74008008) is not what stops it as far as read. Graphics 1.3-1.5 W throughout.
-- On battery the battery itself said 23.9 W before (level 0); the two figures are from different meters and were not taken together.
 - Tests: 263 run, 3 failures, 85 errors: the old ones. Next: let the graphics rest (blade_gpu.inc holds it awake with 0xa278 and 0xa188 from the start), then the SSD and Wi-Fi links, then the lowest settings under a closed lid.
-- 02a824e published. tools/save_efi.sh (the whole EFI partition and a clean Surface EFI folder, kept private) and docs/SURFACE-EFI.md added; tests/test_save_efi.py passes; not run on the real partition yet.
+- 02a824e published. tools/save_efi.sh (the whole EFI partition and a clean Surface EFI folder, kept private) and docs/SURFACE-EFI.md added; tests/test_save_efi.py passes; run by the owner 11:57, checksums right. The stick has surface-mount-kzncgyxf since 11:55.
 - Release surface-kexts-20261223 (asked for by the owner): our six kexts of surface-mount-kzncgyxf, GPL-2.0, with the build folder's user name overwritten. Not included: the kernel, BladeMetal, Apple's and other people's drivers. Never tried outside this laptop and kernel.
+
+- tools/save_efi.sh hung at the stick: `diskutil mount BLADE-DATA` waited 18 minutes (the FAT32 data part has not opened since 11:53; the stick's start-up part works). Both copies on the laptop were complete. The script no longer opens it.
+
+## 2026-12-23 Graphics sleep (RC6), built, NOT run yet
+- Why: blade_gpu_start() asked the graphics part to stay awake (0xa278, 0xa188) and never let go; the package showed no rest at any level of debug.blade_idle.
+- rootprobe/gpu_rest.inc: the worker holds the chip awake for its lists and lets it sleep after 20 ms without one; the clock reading of programs and the start of the video engine hold it too. Order and numbers from Linux 6.12 i915
+  (read 2026-12-23): gen11_rc6_enable, park, unpark, wake requests with the fallback bit. Not taken over: GUC_MAX_IDLE_COUNT (GuC is not used here) and the separate power gates (0xa210 = 0).
+- After each wake three settings are compared (0x4008, 0xb024, 0x2080); lost ones are written again; three losses or a wake that fails: awake until the next start.
+- Off at every start: debug.blade_gpu_rest 0/1, 2 also without the firmware's save area (0xd40 bit 0, 0xd48). debug.blade_gpu_rest_look: the counters. Measure with tools/gpu_rest_test.sh (sudo).
+- Kernel surface-mount-hug8r526 (FLAT 3457d4e1), staged; tests: 267 run, the 3 failures and 85 errors as before.
+- Known next obstacle: the display's refill marks for the deeper levels are off (blade-supply: only level 0 has its enable bit), so with the screen on the package may rest only lightly.
+
+## 2026-12-23 12:20 WORKS: the graphics part sleeps (surface-mount-hug8r526, tools/gpu_rest_test.sh, on the charger, about 2 minutes after the start)
+- Nothing drawn: asleep 100% of the time, 2.1 -> 0.0 W; while things moved: asleep 39%, 101 naps in 14 s, longest wake 189 us. No settings lost, no hang. Save area of the firmware: 0xd40 = 1, 0xd48 = 0x87bf7001.
+- The package rests for the first time: C2 19%, 14% while moving. Nothing deeper yet.
+- The totals (package 15.6 -> 12.2 W) are NOT the saving: start-up work was still running (cores 10 W). To measure again when quiet, on battery.
+- What the owner saw on the screen is not recorded yet.
+
+## 2026-12-23 12:30 True power on battery (both rests on, light use)
+- By charge: 3735 to 3702 mAh in 91 s (12:26:06-12:27:37), 1.3 A, about 15 to 16 W. No true value from before the two rests exists.
+- tools/saving_test.sh, off and on twice, lid open, nothing in use (12:29-12:31): off 16.4 W, on 12.3 W, off 13.2 W, on 11.5 W. The first round was still settling after the test's own start; the second is the fairer one: **about 1.7 W less**, an eighth.
+- Two minutes only, one run. macOS showed 3:28 left at 91%.
+- Owner, after about 8 minutes with both on: "picture is fine". 2102 naps, longest wake 265 us, no settings lost, no hang.
+- Battery: 3975 of 4948 mAh when new (80%), 793 cycles.
 
 ## Open list
 - [ ] NVIDIA chip (above): after sleep; first the source, whether it can run beside the Intel driver, and whether it can be fully off when unused

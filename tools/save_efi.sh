@@ -45,9 +45,11 @@ T
 full="$all/Full-copy-$when"; clean="$all/Surface-EFI-27.3.1-$when"
 mv "$new/full" "$full"; mv "$s" "$clean"; rm -rf "$new"; new=""
 if [ -z "$test" ]; then umount "$at"; rmdir "$at"; at=""; chown -R "$SUDO_UID:${SUDO_GID:-20}" "$all"; fi
+echo "   Both copies on the laptop are complete and checked. The rest is an extra."
 echo "3. A second copy on the stick"
-# An empty folder of that name can be left behind on the laptop's own drive: only a mounted one counts.
-if [ -n "$test" ]; then there=yes; else mount | grep -q " on $data (" || diskutil mount BLADE-DATA >/dev/null 2>&1 || true; there="$(mount | grep " on $data (" || true)"; fi
+# An empty folder of that name can be left behind on the laptop's own drive: only a mounted one counts. It is not
+# opened from here: "diskutil mount" of it never came back (2026-12-23, 18 minutes).
+if [ -n "$test" ]; then there=yes; else there="$(mount | grep " on $data (" || true)"; fi
 if [ -n "$there" ] && [ -w "$data" ]; then
   zip="$data/Surface-EFI-$when.zip"
   if (cd "$all" && /usr/bin/zip -qry "$zip" "$(basename "$full")" "$(basename "$clean")") && sync && /usr/bin/unzip -tq "$zip" >/dev/null; then echo "   $zip"
