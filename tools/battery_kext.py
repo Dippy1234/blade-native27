@@ -1,4 +1,4 @@
-"""Builds BladeBattery (battery/kext): the Surface's battery for macOS, read from its controller through BigSurface."""
+"""Builds BladeBattery (battery/kext): the Surface's battery for macOS and the fan's mode, through BigSurface."""
 import os,plistlib,shutil,subprocess,sys
 from pathlib import Path
 from inspect_macho import inspect,require
@@ -10,7 +10,9 @@ def info():
     return {'CFBundleExecutable':'BladeBattery','CFBundleIdentifier':IDENT,'CFBundleInfoDictionaryVersion':'6.0','CFBundleName':'BladeBattery',
         'CFBundlePackageType':'KEXT','CFBundleShortVersionString':'0.1.0','CFBundleVersion':'0.1.0','OSBundleRequired':'Root',
         'IOKitPersonalities':{'BladeBattery':{'CFBundleIdentifier':IDENT,'IOClass':'BladeBattery','IOProviderClass':'SurfaceSerialHubDriver',
-            'IOMatchCategory':'BladeBattery'}},
+            'IOMatchCategory':'BladeBattery'},
+        # its own driver beside the battery's: if the fan's part fails, the battery stays
+        'BladeFan':{'CFBundleIdentifier':IDENT,'IOClass':'BladeFan','IOProviderClass':'SurfaceSerialHubDriver','IOMatchCategory':'BladeFan'}},
         'OSBundleLibraries':{'com.xavier.BigSurface':'1.0',**{f'com.apple.kpi.{k}':'18.0.0' for k in
             ('bsd','iokit','libkern','mach','private','unsupported')}}}
 

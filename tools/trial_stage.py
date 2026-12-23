@@ -17,6 +17,11 @@ W.paired=lambda system:folder
 require(W.INTERNAL_ARGS.count(' blade-setup-done=1')==1)
 W.INTERNAL_ARGS=' -v'+W.INTERNAL_ARGS.replace(' blade-setup-done=1','')+f' blade-translator=1 blade-cryptexes={new["build"]} blade-log=MenuBarAgent,containermanager,secinitd'
 W.INTERNAL_ARGS+=' blade-gpu-clock=1350'            # the owner's wish, 2026-12-22; above the chip's own limit the driver would stay at 200 MHz
+# The Wi-Fi driver with AirDrop's direct link, off without this argument (tools/wireless_kexts.py, BLADE_WIFI=awdl)
+if (folder/'wifi-awdl').exists():
+    require(W.INTERNAL_ARGS.count('xprotectd,rapportd,')==1)
+    # rapportd (finds the owner's other devices) is ARM-only: it was skipped on the Razer, which had no translator then
+    W.INTERNAL_ARGS=W.INTERNAL_ARGS.replace('xprotectd,rapportd,','xprotectd,')+' -itlawdl'
 out=Path('build/trial-26C91')
 if out.exists():shutil.rmtree(out)
 out.mkdir()

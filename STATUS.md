@@ -2109,3 +2109,102 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - **Brightness**: rootprobe/backlight.inc is running ("native backlight set to 166"); whether the slider changes the picture has not been confirmed by the owner.
 - Boot arguments blade-camera=0, blade-light=0. Tests: 229 run, 3 failures, 85 errors, 10 skipped (the same old ones). Checked in the finished kernel: eventReceived in vtable slot 266 as in the keyboard's driver; graphics files unchanged.
 - To read UVCAssistant's log ("compose failure"): take senderProgramCounter from `log show --style ndjson` and look the format string up in the x86 cache.
+
+## 2026-12-23 Speed at 1600x1067: kernel surface-mount-160isycr (FLAT eea07691)
+- Measured (ws_load.sh, 1600x1067): box 30 a second 497% of a core, 60 a second 501%. The "nothing moving 293%" beside it was wrong: Terminal was drawing. Truly still: idle (sample, 4 s).
+- Read in CoreDisplay's code: RunFullDisplayPipe makes a colour table of min(16384, the device's maxTextureWidth1D) entries times 3, on all threads, one lock. Ours answered 16384 (checked with a program).
+  That it is remade for EVERY picture is taken from the earlier drag sample (33 of 43), not counted here.
+- Change: CoreDisplay inside WindowServer is told 256 (tools/metal_bundle.py, xcmDev_maxTextureWidth1D). Tested with a stand-in library; not on the screen. Exact for 8-bit; with Night Shift and a plain 2.2 profile the darkest shades up to 6 of 255 off (computed).
+- Open: Commit marks all colours changed while the WSAA state is 2 to 4. The state arrives as 'wsrv', not 'wsaa': the old blade-wsaa line could never show it. Corrected; read it after the start (sudo bash tools/look_speed.sh).
+- Tests: 244 run, 3 failures, 85 errors, 10 skipped (the same old ones). Only gpu3.z (BladeMetal) differs from r0z035x1.
+
+## 2026-12-23 02:00 WORKS: 1600x1067 needs a fifth of the processor time (surface-mount-160isycr installed by the owner, running)
+- tools/ws_load.sh at 1600x1067, before -> now (one run, 3 minutes after the start, load 33 from start-up): box 30 a second 497 -> 69% of a core; 60 a second 501 -> 114%; nothing moving 14%.
+  The page's 539 changes are its own count, not pictures seen on the screen. How it feels: owner to say.
+- Shown: the only state macOS ever sent is 'wsrv' 80000013 = To_Accelerated + Transactional ("changing over"); 1 (running) never came. So Commit marks all colours changed for every picture, at every size.
+- Next for speed: what ends that state. CoreDisplay's _displayConnectChange sets the "finish at the next update" mark (MPPriv+0x3e4) when the state is 0x13, and UpdateWSAAState then sends 0x11.
+  Our screen driver never sends a connect-change notice; whether that is the missing piece is NOT shown.
+
+## 2026-12-23 Bluetooth and AirDrop: findings (nothing built yet)
+- Chip: Wi-Fi 8086:2723 (AX200 firmware cc-a0), Bluetooth USB 8087:0029; IntelBluetoothFirmware attached. blade-bt=0 is still on.
+- 27.3.1's bluetoothd has an Intel slice (cdhash 77adffdf..., so the 26B131 changes in bluetooth.inc do not touch it). The same places, read by hand: maker compare 0x102c36, connection "PCIe" 0x16d382,
+  BlueTool "boot" call 0x3a5ca5 (to be confirmed), "no Apple chip" 0x1f8bf6 or 0x1f8c09 (not decided).
+- github.com/Ersiter/Eric-BlueToolFixup (2.8.1, 7 Dec 2026): byte patterns for bluetoothd of macOS 14 to 27 with Intel chips (LE advertising, scan, address). It is a Lilu plug-in; we would only use the patterns.
+- CORRECTION: AirDrop on Intel exists. github.com/Ersiter/Eric-AirportItlwm: boot argument -itlawdl, experimental, table names our chip 2723 and macOS 27; transfers seen on BE200 only. kgp's
+  AirportItlwm-Tahoe 2.1.0 Beta 1: both directions on BE200 and AX210. Our Fix31 driver does NOT have it (no -itlawdl in the file). Bluetooth LE must work first. No report with AX200 or with macOS 27.
+- WSAA: only a wake of the display (displayDidWake) or an "online" connect change marks the state as to be finished; the next picture then sends 0x11. Test without a build: display sleep and wake.
+- 02:11: `pmset displaysleepnow` does nothing: macOS holds the screen for asleep already (IODisplayWrangler, framebuffer and AppleBacklightDisplay all at power state 0, no activity tickle since the start). So the wake that ends
+  state 0x13 never came. Next: tools/wake_test.sh (owner), then find why the wrangler gets no tickle at the start or from keys and touch.
+
+## 2026-12-23 02:20 Bluetooth on the Surface: built, NOT yet run (surface-mount-qlxt1_34)
+- rootprobe/darwin27/bluetooth.inc: 19 changes for 27.3.1's bluetoothd (its Intel half runs; hash 77adffdf...), each checked against the installed program by tests/test_bluetooth.py. blade-bt=1 is now in the start-up arguments.
+- bluetooth/kext (BladeBluetooth): IOUSBHostDevice::deviceRequest goes through it; it gives the chip a random address before scans and advertisements. Likely cause of the Razer's loop
+  ("LE_Scan STATUS 718" = 700 + 18, HCI "invalid parameters", which the standard asks for when no random address is set). Inferred, not proven.
+- bsd/vm/vnode_pager.c: changed pages of bluetoothd are thrown out before APFS reads their compressed 64 KiB block again (Eric-BlueToolFixup's finding: SIGBUS otherwise).
+- After the start: sudo bash tools/look_bluetooth.sh. Way back: install_main.sh --undo, or blade-bt=0.
+- Left out: Eric's resolving-list translation (known devices with changing addresses may not be recognised) and spatial audio.
+## AirDrop: state of the research
+- The ready test driver of 16 November must NOT be used with -itlawdl: panic at start-up, reported by three people (Eric-AirportItlwm issues 6 and 10). To do: build the source (private/ersiter/airportitlwm, 4b7d667, 21 Dec) for
+  Tahoe with our compiler; MacKernelSDK 3f750085 is in it (owner's OK). Check first whether issue 6 (setCOMPANION_SKYWALK_IF_CREATE) is fixed there.
+- macOS 27 lacks awdl_d2d.bundle for Intel (DeviceToDeviceManager.framework has no PlugIns folder; mDNSResponder loads it). Apple's signed one is in macOS 26.7.x; our translator file list could serve it. Never commit it.
+- rapportd is in blade-skip; AirDrop may need it.
+
+## 2026-12-23 02:40 Bluetooth WORKS (owner, surface-mount-qlxt1_34); AirDrop: driver compiled, nothing run yet
+- bluetoothd: one process since the start, 0.1% CPU, about 9 log lines a second. Devices and sound tried: not known.
+- tools/airportitlwm_build.py compiles private/ersiter/airportitlwm (4b7d667) without Xcode: 85 files, author's vtable check against OUR IO80211Family 25G342: 0 misaligned in 4 classes.
+  Both start-up panics of issue 6 are handled in this source (address taken as a pointer; registration records freed in the wrong zone). Read in the code, not run.
+- BLADE_WIFI=awdl bash tools/trial_translator.sh builds a kernel with it; trial_stage.py then adds -itlawdl and takes rapportd out of blade-skip (ARM-only, needs the translator). Without BLADE_WIFI: Fix31 as before.
+- CORRECTION: awdl_d2d.bundle is in 27.3.1 (DeviceToDeviceManager.framework/PlugIns), but its program is ARM only, while mDNSResponder runs its Intel half and cannot load it. Needed: Apple's Intel one of 26.7.3,
+  served by translator.c in place of that file. translator.c answers only for /usr/lib and /usr/libexec now: one more folder to add. Source: SimpleBCM fcec84c Resources/GoldenGate/EAPOLPayload.hpp.gz (284 KB); check Apple's signature. Asked the owner.
+
+## 2026-12-23 02:40 AirDrop kernel built: surface-mount-24osrcbn (NOT installed, NOT run)
+- Wi-Fi driver compiled here from Ersiter's source + -itlawdl; rapportd no longer skipped; Apple's Intel awdl_d2d of 26.7.3 (Apple's signature checked, a damaged copy is refused; sha256 31b8b573...) given by translator.c in place of 27's ARM-only one (blade_tr_d2d).
+- clang 22 needs `-mllvm -disable-atexit-based-global-dtor-lowering`: otherwise global destructors go through ___cxa_atexit, which the kernel does not have. All 1145 symbols found; vtables 0 misaligned.
+- EFI 8b893f7a..., FLAT 1e28ad37... (124.6 MB, was 119.9). gpu0-7 as before, Bluetooth hook in place.
+- Open: whether mDNSResponder accepts the plug-in; whether AWDL works on an AX200 at all (no report found). After the start: sudo bash tools/look_airdrop.sh
+- Way back: install_main.sh --undo (surface-mount-qlxt1_34), or the stick.
+
+## 2026-12-23 03:00 Fan: BladeFan written (NOT run)
+- The owner: laptop hot, fan hardly moves. Nothing in macOS ever told the Surface's controller a mode. BladeFan (battery/kext, beside BladeBattery) reads the processor's package sensor every 5 s and sends the controller's mode:
+  1 normal, 3 from 58 C, 4 from 70 C, back down one step after a minute below 62 / 50. Command group 3, instance 0, command 3 (Linux surface_platform_profile.c, MSHW0123; BigSurface sends the same). Never a fan speed.
+- NOT KNOWN: whether the mode moves the fan on this model (BigSurface's author saw no effect on older ones), and whether it also allows more power, so more heat. tools/fan_test.sh shows it; the fan's speed is asked for too, Linux does not list it here.
+- Boot argument blade-fan=0: off. sudo sysctl debug.blade_fan_held=N holds a mode, 0 is by temperature.
+- Trap found before any run: SYSCTL_INT with the kernel's own headers sets CTLFLAG_PERMANENT, and sysctl_register_oid() from a driver panics on it. Defined by hand; tests/test_fan.py watches.
+- Tests before this: 250 run, 3 failures, 85 errors, 10 skipped (all old ones, 4 more tests than before).
+- 02:45 fan kernel surface-mount-rqdh4qsj staged in build/trial-26C91 (EFI 3e36e67c, FLAT f743ad34): qlxt1_34 plus BladeFan, old Wi-Fi driver, no -itlawdl. Stick backup of qlxt1_34 made by the owner 02:34. Next: the same with BLADE_WIFI=awdl.
+
+## 2026-12-23 02:47 The fan follows macOS (measured, surface-mount-rqdh4qsj installed and running)
+- fan_test.sh: mode 4 held 7640-7950 turns a minute at 47-61 C; mode 1 let it fall from 7425 to 4459 within 20 s at 45 C. The controller tells the speed on this model (Linux does not list it).
+- Good kernel now: surface-mount-rqdh4qsj (Bluetooth + fan). Not known: noise the owner likes, battery cost of modes 3 and 4.
+- AirDrop kernel with the fan is being built (BLADE_WIFI=awdl).
+
+## 2026-12-23 AirDrop + fan kernel staged: surface-mount-c58pcurz (NOT run). Way back: --undo gives surface-mount-rqdh4qsj. Then: sudo bash tools/look_airdrop.sh
+
+## 2026-12-23 03:00 AirDrop, first run (surface-mount-c58pcurz, AX200): link up, AirDrop itself not working yet
+- Works: starts, no panic, Wi-Fi active on en0; awdl0 and llw0 exist and are up; an Apple device nearby is heard (539 sync frames, 28 multicast data frames, mDNS answers over awdl0); "AirDrop's plug-in given", mDNSResponder calls the AWDL transport.
+- build/airdrop-look.txt of 02:52 was made BEFORE the restart (old kernel): not evidence. The script now stops when -itlawdl is not running.
+- Fault: rapportd killed at every start (OS_REASON_EXEC, every ~10 s): "Hardened Runtime relaxation entitlements disallowed on System Extensions". AMFI: an entry of _systemExtensionEntitlements together with allow-jit or
+  disable-library-validation, which hao adds. rapportd has com.apple.developer.driverkit.userclient-access. Shown with a do-nothing program: with it killed (137), without it runs.
+  The only programs with such an entry: rapportd, centaurid, wifiFirmwareLoader, xprotectd, eslogger: four of them are/were in blade-skip.
+- Change: translator_files.WITHOUT / drop(): our slice of rapportd is signed without that one permission. Apple's file and AMFI's rule are not changed. NOT run yet.
+- To watch: unicast data received over awdl0 is 0 so far, 190 frames waited for a common channel (home channel 64, link on 6).
+- 03:10 surface-mount-0zfm2peb staged (rapportd without the driver permission), NOT run. Before it: sharingd had no TCP door open and did not announce _airdrop; the phone did not see the laptop.
+- 03:02 the owner tried again WITHOUT a restart (up since 02:53, still c58pcurz): phone does not show the laptop. With the AirDrop window open sharingd now has 1 TCP door open on awdl0 and _airdrop is announced; plug-in loaded in mDNSResponder. rapportd still killed (old slice). Unicast received still 0; 11 of 245 sent frames confirmed heard.
+
+## 2026-12-23 03:10 AirDrop postponed by the owner; state for later
+- surface-mount-0zfm2peb is running: **rapportd now runs** (one start, never exited; before: killed 45 times). The phone still does not show the laptop (tried within 3 minutes of the start).
+- New with it: **33 unicast data frames received** over awdl0 (always 0 before), 21 sent. So the phone talks to the laptop directly. Next to look at: do its TCP connections to sharingd's door on awdl0 get answered in time?
+  The common channel is one slot in 16 (home channel 64, link on 6): a home network on channel 6, 44 or 149 is worth a try before any code. Then the TLS part of sharingd (its log is empty: private).
+- Bluetooth discovery is there: bluetoothd scans for AirDrop. Saved: build/airdrop-later/ (not published).
+- `--undo` now gives surface-mount-c58pcurz. surface-mount-rqdh4qsj is the good kernel without AirDrop.
+- Wi-Fi with this driver: 6 of 6 pings to the router, 2.8 ms on average; speed not measured.
+
+## Open list
+- [ ] AirDrop (above)
+- [ ] Sleep and the "finished" signal of the screen: next
+- [ ] Parts of windows turn black (screenshot needed)
+- [ ] Bluetooth: resolving list, AirPods and headphone sound not checked
+- [ ] Fan: the middle mode moves hardly more air than the normal one; the owner is content for now
+- [ ] Shortcuts, Spotlight's helpers; play/pause key, Control Centre's pause, the media helper's loop
+- [ ] Lid, WebGL, HEVC, AV1, Software Update, macOS 28
+- Tests: 255 run, 3 failures, 85 errors, 10 skipped: the old ones (test_refused, test_driver_core_under_real_mesa, test_build).

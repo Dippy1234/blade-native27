@@ -17,14 +17,14 @@ import pe
 
 OUT=Path('build/surface-stage')
 # Start-up speed (owner, 2026-12-21): no start-up text (-v), no service tracing or extra logs, no hold screen at shutdown.
-# A crash still stops on its own screen (BLADE_STOP_ON_PANIC). Bluetooth is not touched (blade-bt=0).
+# A crash still stops on its own screen (BLADE_STOP_ON_PANIC). Recovery does not touch Bluetooth (blade-bt=0).
 RECOVERY_ARGS=(' halt_restart_timeout=10 blade-crash=1 blade-exits=1 msgbuf=1048576 dk=0 amfi_get_out_of_my_way=1'
                ' blade-bt=0 phyreadmaxus=2000000 phywritemaxus=2000000')
 # macOS 27 from the internal drive (root_mount --internal): the Blade's desktop arguments (the Blade starts without -v too).
 INTERNAL_ARGS=(' halt_restart_timeout=10 blade-crash=1 blade-exits=1'
                ' blade-skip=modelmanagerd,xprotectd,rapportd,IOMFB_bics_daemon,centaurid,wifiFirmwareLoader,findmylocateagent'
                ' msgbuf=1048576 dk=0 amfi_get_out_of_my_way=1 blade-setup-done=1'
-               ' blade-bt=0 phyreadmaxus=2000000 phywritemaxus=2000000')
+               ' blade-bt=1 phyreadmaxus=2000000 phywritemaxus=2000000')
 TEXT_ONLY=False        # --text-only
 BASIC='EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'
 ESP_TYPE='C12A7328-F81F-11D2-BA4B-00A0C93EC93B'

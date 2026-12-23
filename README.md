@@ -25,7 +25,7 @@ System Information shows Metal 4, but it is not complete: no ray tracing and no 
 Known faults: at display sizes larger than the panel WindowServer uses a lot of processor time (dragging a window: 337 % of a core at 1680x1120,
 47 % at 1200x800, so use 1200x800 for now). It also stops now and then, probably out of graphics memory (back to the login screen).
 Not tested: headphones and the headset microphone.
-Not yet: screen brightness, Bluetooth, full speed (the desktop still feels slow), USB sticks inside
+Not yet on 27.2.1 (27.3.1 below has more): screen brightness, Bluetooth, full speed, USB sticks inside
 macOS 27 (FAT does not mount yet; Recovery reads them), Recovery on the internal drive, Software Update.
 
 **macOS 27.3.1 (26C91), on the internal drive since 22 December 2026.** Apple's system volume is not patched and the Surface starts it without
@@ -39,12 +39,19 @@ any other ARM program too. Working there: desktop, menu bar, Wi-Fi, sound, micro
 - **Camera** in QuickTime Player and Photo Booth (our BladeCamera driver tells macOS which camera it is).
 - **Screen brightness**: the slider, and automatic brightness from the Surface's light sensor (our BladeLight driver; a dim room reads as 0).
 - **Touch on the Dock** too: the touch driver now says that a contact is a finger; the Dock ignores anything else.
-- Screen sizes 1200x800, 1600x1067 and 2400x1600 at 120 Hz; 1600x1067 costs a lot of processor time, so use 1200x800.
+- Screen sizes 1200x800, 1600x1067 and 2400x1600 at 120 Hz. 1600x1067 is smooth since 23 December.
+- **Bluetooth** (23 December): the Surface's Intel chip, with a small driver of ours (BladeBluetooth) and changes to Apple's Bluetooth program in memory,
+  both after Eric-BlueToolFixup. Confirmed by the owner; which kinds of devices work, and headphone sound, is not recorded yet.
+- **Fan** (23 December): our BladeFan driver tells the Surface's controller which mode to use for the processor's temperature. Measured: about
+  7,900 turns a minute in the strongest mode, about 4,400 in the normal one.
 - The window server's load is about halved; memory use of the graphics driver is halved.
 
 Known faults on 27.3.1: Shortcuts does not start, Spotlight's helpers crash, the play/pause key does nothing, a media helper keeps about one
-core busy. Sleep is switched off, so an empty battery simply turns the laptop off. Parts of windows sometimes turn black (cause unknown). Not yet: Bluetooth, HEVC and AV1 video, WebGL,
+core busy. Sleep is switched off, so an empty battery simply turns the laptop off. Parts of windows sometimes turn black (cause unknown). Not yet: AirDrop, HEVC and AV1 video, WebGL,
 Software Update. Program signature checks (AMFI) are relaxed, so open only programs you trust.
+
+**AirDrop does not work yet.** The newer Intel Wi-Fi driver starts, Wi-Fi works with it, Apple's direct link (AWDL) is up and data from an iPhone arrives, but
+the phone does not show the laptop. It is an option of the build and off by default. What is known: `STATUS.md`, 23 December.
 
 Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**. Handing the work to another AI
 assistant: **`docs/HANDOFF.md`** (state, rules, next steps).
@@ -83,6 +90,21 @@ This work stands on other people's projects and documentation. Thank you to all 
 - metal2vulkan by steelbrain (Metal shaders translated to Vulkan): https://github.com/steelbrain/metal2vulkan
 - Mesa (Intel "anv" Vulkan driver, built for macOS here): https://gitlab.freedesktop.org/mesa/mesa
 - Linux's Surface battery driver by Maximilian Luz (the controller's battery commands and their layout): https://github.com/linux-surface/linux-surface
+- Linux's Surface platform profile and fan drivers, Maximilian Luz, Ivor Wanders and the linux-surface contributors (the controller's performance modes and
+  the question for the fan's speed, used by `battery/kext/BladeFan.cpp`): https://github.com/linux-surface/linux-surface and https://www.kernel.org
+- Eric-BlueToolFixup by Ersiter (GPL-2.0, `bluetooth/kext/LICENSE`): the places in Apple's Bluetooth program that Intel chips need changed, found with its
+  patterns, and `bluetooth/kext/BtdAdvAddress.hpp`, copied unchanged: https://github.com/Ersiter/Eric-BlueToolFixup
+- and the work it stands on: BlueToolFixup / BrcmPatchRAM by Acidanthera and Dhinak G (https://github.com/acidanthera/BrcmPatchRAM), BTLEAdvFixup,
+  crazyhulk (https://github.com/crazyhulk), ForbiddenItlwm by retropineaple (https://github.com/retropineaple/ForbiddenItlwm),
+  IntelBTUnified by laguillo (the compressed pages problem; https://github.com/laguillo/IntelBTUnified)
+- OpenIntelWireless's IntelBluetoothFirmware and IntelBTPatcher (firmware, and the idea of correcting a command on its way to the chip):
+  https://github.com/OpenIntelWireless/IntelBluetoothFirmware
+- For AirDrop: Eric-AirportItlwm by Ersiter, source of 21 December (GPL-2.0; compiled by `tools/airportitlwm_build.py`, not included), which stands on itlwm by
+  zxystd / OpenIntelWireless, laobamac's itlwm (https://github.com/laobamac/itlwm), OpenBSD's drivers by Stefan Sperling and others, ForbiddenItlwm and
+  OWL by seemoo-lab (the open AWDL; https://github.com/seemoo-lab/owl); its README names everyone
+- SimpleBCM by laobamac (how the missing AirDrop plug-in can be given to macOS 27; the plug-in is Apple's and is not included):
+  https://github.com/laobamac/SimpleBCM
+- MacKernelSDK by Acidanthera (headers for building kernel drivers; not included): https://github.com/acidanthera/MacKernelSDK
 - Linux kernel `xe` / DRM interface headers, Intel Corporation and others, MIT (`rootprobe/gpu/drm-uapi`):
   https://www.kernel.org
 - UniXNU: https://github.com/UniXNU/UniXNU , https://github.com/UniXNU/AdrenoMetal and https://unixnu.com

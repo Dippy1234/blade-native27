@@ -327,6 +327,27 @@ PLUGIN+=(('    MTLTextureUsage _usage;\n','    MTLTextureUsage _usage;\n    BOOL
                 return live;
             }
             if (!(desc.usage""",1))
+# At a size larger than the panel CoreDisplay shrinks each picture (RunFullDisplayPipe) and makes its colour table anew for every one, as long as the
+# device's widest 1D texture (16384, times three colours), on eight threads that wait for one lock: 3 to 5 cores. CoreDisplay alone is told 256.
+# Its shader reads between the entries: exact for 8-bit pictures. When colours are also mixed (Night Shift) the darkest shades can be off by up to 6 of 255
+# with a plain 2.2 profile, by less than one with an sRGB one.
+PLUGIN+=(('static NSUInteger xcmDev_maxBufferLength(id self, SEL) {\n',"""static NSUInteger xcmDev_maxTextureWidth1D(id, SEL) {
+    if (!xcmIsWindowServer()) return 16384;
+    static std::atomic<void *> known{nullptr};
+    void *const from = __builtin_return_address(0);
+    if (known.load(std::memory_order_relaxed) == from) return 256;
+    Dl_info in = {};
+    const size_t size = dladdr(from, &in) && in.dli_fname ? strlen(in.dli_fname) : 0;
+    if (size < 12 || strcmp(in.dli_fname + size - 12, "/CoreDisplay")) return 16384;
+    known.store(from, std::memory_order_relaxed);
+    os_log(OS_LOG_DEFAULT, "BladeMetal: CoreDisplay's colour table is 256 long");
+    return 256;
+}
+static NSUInteger xcmDev_maxBufferLength(id self, SEL) {
+""",1),
+    ('            {"maxBufferLength", (IMP)xcmDev_maxBufferLength, "Q16@0:8"},\n',"""            {"maxBufferLength", (IMP)xcmDev_maxBufferLength, "Q16@0:8"},
+            {"maxTextureWidth1D", (IMP)xcmDev_maxTextureWidth1D, "Q16@0:8"},
+""",1))
 KEXTS=HOSTED/'x86/kexts'
 # The hosted accelerator, its display pipe and its screen, for a screen in the graphics chip's own memory: mapped
 # write-combined, exactly as large as it is (no second picture and no header of Linux's behind it), at 60 Hz for now.
@@ -655,11 +676,11 @@ PANEL+=(('	SInt32 fValue = 768;\n	bool fSaid = false;\n	void publish();\n',
     ("""	case 0x77736161u: // 'wsaa' (kIOWSAA)
 		return kIOReturnSuccess;
 ""","""	case 0x77736161u: // 'wsaa' (kIOWSAA)
-		if (attribute == 0x77736161u) {
+		{                                       // CoreDisplay sends it as 'wsrv'
 			static uint32_t said;
 			if (said < 40) {
 				said++;
-				IOLog("blade-wsaa: %x\\n", (unsigned)value);
+				IOLog("blade-wsaa: %x (%x)\\n", (unsigned)value, (unsigned)attribute);
 			}
 		}
 		return kIOReturnSuccess;

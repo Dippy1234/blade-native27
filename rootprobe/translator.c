@@ -58,6 +58,10 @@ static const uint8_t *blade_tr_pack;
 static struct blade_tr_node *blade_tr_nodes;                    /* one for each entry of the pack */
 static mount_t blade_tr_mount;
 static vnode_t blade_tr_root, blade_tr_lib, blade_tr_libexec;   /* the last two: Apple's /usr/lib and /usr/libexec */
+/* AirDrop's direct link: 27's plug-in for mDNSResponder is ARM only, mDNSResponder runs its Intel half. With Apple's Intel plug-in of 26.7.3
+ * in the pack (BLADE_D2D when building), it is given in this folder. */
+static vnode_t blade_tr_d2d;
+static const char blade_tr_d2d_in[] = "System/Library/PrivateFrameworks/DeviceToDeviceManager.framework/PlugIns/awdl_d2d.bundle/Contents/MacOS/";
 static bool blade_tr_on;
 static char blade_tr_cryptexes[24];                             /* another name for Preboot's Cryptexes; empty: none */
 static int (**blade_tr_ops)(void *);
@@ -587,6 +591,22 @@ blade_translator_start(void)
 	(void)vnode_ref(blade_tr_libexec);
 	cache_purge(blade_tr_libexec);
 	vnode_put(blade_tr_libexec);
+	char plugin[sizeof(blade_tr_d2d_in) + 8];
+	snprintf(plugin, sizeof(plugin), "%sawdl_d2d", blade_tr_d2d_in);
+	if (blade_tf_find(blade_tr_pack, 0, plugin, strlen(plugin)) != NULL) {
+		char folder[sizeof(blade_tr_d2d_in) + 1];
+		snprintf(folder, sizeof(folder), "/%s", blade_tr_d2d_in);
+		folder[strlen(folder) - 1] = 0;
+		const int missing = vnode_lookup(folder, 0, &blade_tr_d2d, ctx);        /* without it everything else goes on */
+		if (missing == 0) {
+			(void)vnode_ref(blade_tr_d2d);
+			cache_purge(blade_tr_d2d);
+			vnode_put(blade_tr_d2d);
+		} else {
+			blade_tr_d2d = NULLVP;
+		}
+		blade_tr_tell("blade-translator: AirDrop's plug-in %s (error %d)\n", missing ? "NOT given" : "given", missing);
+	}
 	char build[12] = "";
 	if (PE_parse_boot_argn("blade-cryptexes", build, sizeof(build)) && build[0] != 0) {
 		snprintf(blade_tr_cryptexes, sizeof(blade_tr_cryptexes), "Cryptexes-%s", build);
@@ -697,16 +717,16 @@ blade_translator_name(const char *name)
 bool
 blade_translator_lookup(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, int *error)
 {
-	char path[64];
+	char path[sizeof(blade_tr_d2d_in) + 48];
 	const struct blade_tf_entry *e;
 
 	if (!os_atomic_load(&blade_tr_on, acquire) || (cnp->cn_flags & ISDOTDOT) || cnp->cn_namelen <= 0 || cnp->cn_namelen > 40) {
 		return false;
 	}
-	if (dvp != blade_tr_lib && dvp != blade_tr_libexec) {
+	if (dvp != blade_tr_lib && dvp != blade_tr_libexec && (dvp != blade_tr_d2d || dvp == NULLVP)) {
 		return blade_tr_cryptex_lookup(dvp, vpp, cnp, error) || blade_tr_cache_lookup(dvp, vpp, cnp, error);
 	}
-	const char *in = dvp == blade_tr_lib ? "usr/lib/" : "usr/libexec/";
+	const char *in = dvp == blade_tr_lib ? "usr/lib/" : dvp == blade_tr_libexec ? "usr/libexec/" : blade_tr_d2d_in;
 	const size_t n = strlen(in);
 	memcpy(path, in, n);
 	memcpy(path + n, cnp->cn_nameptr, (size_t)cnp->cn_namelen);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The translator's files for rootprobe/translator_files.h: hao's own files and one Intel slice for each ARM-only program.
 python3 tools/translator_files.py OUT EMBED SYSTEM PACK     (hao's output folder, the slices with manifest.json, the macOS volume, the pack to write)"""
-import hashlib,json,os,struct,subprocess,sys,zlib
+import hashlib,json,os,plistlib,struct,subprocess,sys,tempfile,zlib
 from pathlib import Path
 CRYPTEXES='System/Volumes/Preboot/Cryptexes/'
 FILE,FOLDER,STUB=1,2,3;PAGE=4096;SLICE=1<<30
@@ -26,6 +26,27 @@ def slice_facts(b):
         if length<8:raise ValueError('bad load command')
         at+=length
     raise ValueError('not signed')
+
+# macOS's rule (AppleMobileFileIntegrity): a program with a driver's or system extension's permission may not have the two hao needs, and is
+# killed at the start. rapportd (finds the owner's other devices, AirDrop) has this one for Apple's Broadcom Wi-Fi driver, which is not here.
+WITHOUT={'usr/libexec/rapportd':'com.apple.developer.driverkit.userclient-access'}
+
+def permissions(b):
+    """What the thin program's signature lists: (identity, flags, size of its pages as a power of two, permissions)."""
+    _,_,o,_=slice_facts(b);n=struct.unpack_from('>I',b,o+8)[0]
+    at={k:o+v for k,v in (struct.unpack_from('>II',b,o+12+8*i) for i in range(n))};cd=at[0];name=cd+struct.unpack_from('>I',b,cd+20)[0]
+    return b[name:b.index(0,name)].decode(),struct.unpack_from('>I',b,cd+12)[0],b[cd+39],plistlib.loads(b[at[5]+8:at[5]+struct.unpack_from('>I',b,at[5]+4)[0]])
+
+def drop(b,key):
+    """The slice signed again without one permission. Everything else stays."""
+    name,flags,page,own=permissions(b);want={k:v for k,v in own.items() if k!=key}
+    if len(want)!=len(own)-1 or flags!=0x10002:raise ValueError('not the slice this was made for')
+    with tempfile.TemporaryDirectory() as d:
+        f,e=Path(d,'slice'),Path(d,'list');f.write_bytes(b);e.write_bytes(plistlib.dumps(want))
+        subprocess.run(['/usr/bin/codesign','-f','-s','-','-i',name,'-o','runtime','--entitlements',e,f],check=True,capture_output=True)
+        subprocess.run(['/usr/bin/codesign','--verify','--strict',f],check=True,capture_output=True);new=f.read_bytes()
+    if permissions(new)!=(name,flags,page,want):raise ValueError('signing changed something else')
+    return new
 
 def arm_facts(b):
     """(where Apple's own ARM part starts, its fingerprint as the kernel gives it, the kind of hash). macOS's programs look a running program up by these."""
@@ -82,10 +103,16 @@ def collect(out,embed,system):
         parent=rel.rsplit('/',1)[0]
         while parent.startswith('usr/lib/hao'):folders.add(parent);parent=parent.rsplit('/',1)[0]
     files+=[(f,0o755,None) for f in sorted(folders)]
+    # Apple's Intel plug-in for AirDrop's direct link, from macOS 26.7.3 (signature checked, 23 December; never published). translator.c, blade_tr_d2d.
+    if plugin:=os.environ.get('BLADE_D2D'):
+        b=Path(plugin).read_bytes()
+        if hashlib.sha256(b).hexdigest()!='31b8b573ca29c91935ac2f8dc267ab2231730e0c5a936de4b75faf94137df099':raise ValueError('another awdl_d2d')
+        files.append(('System/Library/PrivateFrameworks/DeviceToDeviceManager.framework/PlugIns/awdl_d2d.bundle/Contents/MacOS/awdl_d2d',0o755,b))
     stubs=[]
     for x in json.loads((embed/'manifest.json').read_text())['files']:
         b=(embed/x['stub']).read_bytes()
         if hashlib.sha256(b).hexdigest()!=x['stub_sha256']:raise ValueError('damaged slice for '+x['path'])
+        if x['path'] in WITHOUT:b=drop(b,WITHOUT[x['path']])
         where=system/x['path']
         if x['path'].startswith(CRYPTEXES):where=Path(os.environ.get('BLADE_TRANSLATOR_CRYPTEXES','/'+CRYPTEXES))/x['path'][len(CRYPTEXES):]
         try:own=where.read_bytes()

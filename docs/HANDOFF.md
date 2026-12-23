@@ -78,7 +78,7 @@ multi-finger touch gestures; **the start-up picker**; Use the Whole Drive (2 TB)
    msdosfs in the collection. Do EFI work from Recovery until fixed.
 5. Trackpad click still slightly too firm (levels 150/180/230 in `tools/surface_kexts.py`; owner's resting finger ~138).
 6. Later: Recovery on the internal drive (now only on the stick), a loader that finds its partition at run time (the
-   current one has the partition UUID built in, so it cannot be shared yet), brightness, Bluetooth (off: `blade-bt=0`),
+   current one has the partition UUID built in, so it cannot be shared yet), (brightness and Bluetooth work on 27.3.1; the open list is at the end of `STATUS.md`),
    NTFS, our own Software Update, an in-macOS updater app.
 
 **Working from macOS on the Surface:** reading logs and settings, the diagnostic commands in `docs/SURFACE-GUIDE.md`

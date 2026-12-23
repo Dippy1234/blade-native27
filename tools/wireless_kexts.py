@@ -1,5 +1,5 @@
 """The owner's Wi-Fi and Bluetooth firmware drivers for the Intel BE200, copied from the OCUSB stick: pinned, and described for the collection."""
-import hashlib,plistlib
+import hashlib,os,plistlib
 from pathlib import Path
 from inspect_macho import inspect,require
 
@@ -9,6 +9,10 @@ FOLDER=Path('private/opencore-wireless/Kexts')
 # Lilu, BlueToolFixup and IntelBTPatcher stay out: they rewrite the running kernel.
 KEXTS={'AirportItlwm-Tahoe-BE200.kext':(Path('private/eric-airportitlwm/x'),'04d64499e8d84a2316935b1c70c20cd088d0853cf428c343e6a4e5bdad67df46'),
        'IntelBluetoothFirmware.kext':(FOLDER,'397376f7')}
+# BLADE_WIFI=awdl: the same driver's source of 21 December, compiled here (tools/airportitlwm_build.py). It has AirDrop's direct link behind the
+# boot argument -itlawdl. No digest: it must pass the author's vtable check against our IO80211Family, which the build script runs.
+if os.environ.get('BLADE_WIFI')=='awdl':
+    KEXTS['AirportItlwm.kext']=(Path('build/airportitlwm'),'');del KEXTS['AirportItlwm-Tahoe-BE200.kext']
 
 def bundles():
     rows=[]

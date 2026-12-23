@@ -29,6 +29,7 @@ import light_kext
 import sound_kexts
 import surface_stage
 import wireless_kexts
+import bluetooth_kext
 from collection_probe import DARWIN27,MODEL,DISK_IMAGES,build as build_collection
 from image import make_esp
 from inspect_macho import inspect, require
@@ -314,7 +315,7 @@ def signature_object(folder,build,objects):
 \t\t\t\t*nx_p = VMP_CS_ALL_TRUE;
 \t\t\t}
 \t\t\tif (subrange_validated && !subrange_tainted) {
-\t\t\t\tblade_bluetooth(blobs, page_offset, data);
+\t\t\t\tblade_bluetooth(vp, blobs, page_offset, data);
 \t\t\t}
 ''')
     local.write_text(text)
@@ -327,6 +328,19 @@ def signature_object(folder,build,objects):
 
 
 DARWIN27_UNITS = {
+    # Changed pages of a compressed program go before APFS reads their block again (rootprobe/darwin27/bluetooth.inc).
+    'remaining-retry/bsd__vm__vnode_pager.c.o': [
+        ('\tif (UBCINFOEXISTS(vp) == 0) {\n\t\tresult = PAGER_ERROR;\n\t\terror  = PAGER_ERROR;\n\n\t\tif (upl && must_commit) {\n',
+         '''\t{
+\t\textern void blade_bt_pagein(vnode_t, memory_object_offset_t, memory_object_offset_t);
+\t\tblade_bt_pagein(vp, f_offset, size);
+\t}
+\tif (UBCINFOEXISTS(vp) == 0) {
+\t\tresult = PAGER_ERROR;
+\t\terror  = PAGER_ERROR;
+
+\t\tif (upl && must_commit) {
+''')],
     # Names of the translator's files are answered from memory (rootprobe/translator.c), only with blade-translator=1.
     'retry/bsd__vfs__kpi_vfs.c.o': [
         ('\ta.a_context = ctx;\n\n\t_err = (*dvp->v_op[vnop_lookup_desc.vdesc_offset])(&a);\n','''\ta.a_context = ctx;
@@ -884,8 +898,8 @@ def main():
     # builds never get it (the Arch NVMe stays invisible to macOS there).
     providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS) if options.surface else ())) \
         if options.desktop else ()
-    collection = build_collection(kernel,folder/'collection',*(((*DARWIN27,*((*DISK_IMAGES,*MODEL) if options.surface and options.desktop else ())),providers) if options.launchd else ()),
-                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
+    collection = build_collection(kernel,folder/'collection',*(((*DARWIN27,*((*DISK_IMAGES,*MODEL,*(() if options.recovery else bluetooth_kext.HOOK)) if options.surface and options.desktop else ())),providers) if options.launchd else ()),
+                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [*([bluetooth_kext.kext(folder)] if options.desktop else []),battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
                                   wifi27=not options.recovery)
     config = folder/'binding.h'
     config.write_text(firmware_binding)
