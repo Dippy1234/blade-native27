@@ -28,6 +28,6 @@ class Bluetooth(unittest.TestCase):
         ours=''.join(re.findall(r'0x([0-9a-f]{2})',TEXT.split('blade_bt_cdhash_26c91[CS_CDHASH_LEN] = {',1)[1].split('};',1)[0]))
         if 'CDHash='+ours not in about:self.skipTest('another macOS build')
         for at,n,was,now,what in table('blade_bt_changes_26c91'):
-            self.assertEqual(data[offset+at:offset+at+n],was,what)
+            self.assertIn(data[offset+at:offset+at+n],(was,now),what)        # now: read under our kernel, which has changed it already
 
 if __name__=='__main__':unittest.main()

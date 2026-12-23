@@ -25,4 +25,11 @@ class Pools(unittest.TestCase):
         self.assertEqual([i for i in range(0x80000) if old[i]!=new[i]],[0x9d4f,0xb596,0xc3a2,0x7349f,0x734a4])
         self.assertEqual(old[0x80000:],new[0x80000:])
         with self.assertRaises(BaseException):g.small_pools(new)
+class Pictures(unittest.TestCase):
+    @unittest.skipUnless(g.MESA.is_file(),'the library is not here')
+    def test_cache_number(self):                             # only the number for memory from outside, 61 to 2 (both doubled)
+        old=g.MESA.read_bytes();new=g.shared_pictures(old);self.assertEqual(len(old),len(new))
+        self.assertEqual([(i,old[i],new[i]) for i in range(0xa81800,0xa81a00) if old[i]!=new[i]],[(0xa818e4,122,4)])
+        self.assertEqual((old[:0xa81800],old[0xa81a00:]),(new[:0xa81800],new[0xa81a00:]))
+        with self.assertRaises(BaseException):g.shared_pictures(new)
 if __name__=='__main__':unittest.main()

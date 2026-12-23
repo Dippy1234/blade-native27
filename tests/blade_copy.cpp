@@ -22,4 +22,17 @@ int main(){
 	printf("not in the cache after the kernel's memcpy %d%%, after bladeScreenCopy %d%%\n",before,after);
 	auto time=[&](auto f){double best=1e9;for(int i=0;i<30;i++){auto t=std::chrono::steady_clock::now();f();best=std::min(best,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count());}return best;};
 	printf("a whole picture: memcpy %.2f ms, bladeScreenCopy %.2f ms\n",time([&]{memcpy(b,a,n);}),time([&]{bladeScreenCopy(b,a,n);}));
+	memset(a,0xff,n);memset(a+64*1000,0,64*5);const BladeBlank blank=bladeScreenCopy(b,a,n);
+	ok=ok&&blank.lines==5&&blank.first==64000&&blank.last==64*1004&&!memcmp(a,b,n)&&!bladeScreenCopy(b,a,64000).lines;
+	static uint8_t *late;late=a;uint32_t useless=0;		// painted during the wait: the second try brings it
+	BladePicture p=bladePictureCopy(b,9600,a,9600,9600,1600,[](unsigned){memset(late+64000,0xff,320);},&useless);
+	ok=ok&&p.tried&&p.found.lines==5&&p.emptied==5&&p.later==0&&!useless&&!memcmp(a,b,n);
+	memset(a,0,64);int tries=0;for(int i=0;i<200;i++)tries+=bladePictureCopy(b,4096,a,4096,4096,1,[](unsigned){},&useless).tried;		// blank in truth
+	printf("blank lines %s, %d tries of 200\n",ok?"right":"WRONG",tries);ok=ok&&tries>=8&&tries<=12;
+	const size_t row=9728,rows=1500;for(size_t i=0;i<row*rows;i++)a[i]=(uint8_t)(i*7+(i>>8))|1;		// as WindowServer's: longer rows than the screen's
+	for(size_t y=0;y<rows;y++)memset(a+y*row+9600,0,128);memset(a+700*row+128,0,128);memset(a+900*row,0,64);
+	p=bladePictureCopy(b,9600,a,row,9600,rows,[](unsigned){},&(useless=0));bool same=true;for(size_t y=0;y<rows;y++)same=same&&!memcmp(b+y*9600,a+y*row,9600);
+	printf("longer rows: %s, %zu blank, rows %zu to %zu\n",same?"right":"WRONG",p.found.lines,p.found.first/9600,p.found.last/9600);
+	ok=ok&&same&&p.found.lines==3&&p.found.first/9600==700&&p.found.last/9600==900;
+	printf("a picture with the cache emptied: %.2f ms\n",time([&]{bladeForget(a,n);bladeScreenCopy(b,a,n);}));
 	puts(ok&&after>before+40?"all checks passed":"FAILED");return !(ok&&after>before+40);}

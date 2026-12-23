@@ -237,6 +237,26 @@ import json, hashlib
                        relocations=len(rebases),uuid=kc_uuid.hex()),f)
 '''+section(445,523 if detours else 486)+''.join(lines[524:]))
 
+# IOHIDFamily tells the screen's power about input itself only while no IOHIDEventService client listens: then hidd is expected to do it, and
+# macOS 27's (made for Apple's chips) does not. So the screen's idle clock ran from the start, whatever was typed, and nothing would wake it.
+# ShouldPostDisplayActivityTickles (keyboards and pointers only, PrimaryUsagePage 1): a found client no longer changes the answer.
+TICKLES=(bytes.fromhex('4c89e74c89fe'),bytes.fromhex('4885c074dc4531f6'),bytes.fromhex('4885c074dc909090'))
+
+def input_wakes(data,header):
+    """Keyboards and pointers always count as somebody being there; returns the changed collection."""
+    call,old,new=TICKLES
+    result=bytearray(data);hits=[]
+    for tag,c in commands(data,header,12):
+        if tag!=0x80000035 or c[32:].rstrip(b'\0')!=b'com.apple.iokit.IOHIDFamily':continue
+        for tag2,c2 in commands(data,struct.unpack_from('<Q',c,16)[0],11):
+            if tag2!=25:continue
+            _,a,b=segment(c2,len(data))
+            hits+=[m.start()+11 for m in re.compile(re.escape(call)+b'\xe8.{4}'+re.escape(old),re.S).finditer(data,a,b)]
+    require(len(set(hits))==1)
+    at=hits[0];require(data[at:at+8]==old)
+    result[at:at+8]=new
+    return bytes(result)
+
 def build(kernel=KERNEL,out=OUT,detours=(),extra=(),own=(),wifi27=True):
     out.mkdir(exist_ok=True)
     graph=scan(ROOT,extra=extra)
@@ -262,7 +282,7 @@ def build(kernel=KERNEL,out=OUT,detours=(),extra=(),own=(),wifi27=True):
             data=windows_2015(hide_ec(image.read_bytes(),meta['header']),meta['header'])
             if wifi27:      # macOS 27's airportd only; Apple's 26 Recovery speaks the family's own layout
                 data=wifi_join(wifi_results(data,meta['header']),meta['header'],symbol(kernel,'_blade_join_send'))
-            if macos_build()=='26C91':data=usb_buffer(data,meta['header'])
+            if macos_build()=='26C91':data=input_wakes(usb_buffer(data,meta['header']),meta['header'])
             image.write_bytes(data)
         meta.update(verify(image.read_bytes(),meta,graph,info["rip"]))
         meta.update(kernel=info['sha256'],sha256=hashlib.sha256(image.read_bytes()).hexdigest(),transfer=False)

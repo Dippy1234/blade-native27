@@ -1,0 +1,52 @@
+// debug.blade_idle: how deeply an idle processor may rest (deep_idle.h), 0 to 4; 0 at every start.
+// debug.blade_power: counters of the processor's own energy and rest, as numbers in a row, for the administrator only (Intel's energy counters
+// can give away secrets to other programs): time stamp, units, energy of package, cores, graphics, memory, whole laptop; package rest C2 C3 C6 C7
+// C8 C9 C10; the firmware's limit of rest (0xe2). ~0: this chip has no such counter. Nothing here writes a register.
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/kauth.h>
+#include <sys/sysctl.h>
+
+extern int rdmsr64_carefully(uint32_t msr, uint64_t *value);
+extern unsigned int blade_idle_level, blade_idle_can;
+
+static int
+blade_idle_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	int value = (int)blade_idle_level, changed = 0;
+	const int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+
+	if (error || !changed) {
+		return error;
+	}
+	if (value < 0 || value > 4) {
+		return EINVAL;
+	}
+	blade_idle_level = (unsigned int)value;
+	return 0;
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_idle, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_idle_sysctl, "I", "rest of an idle processor");
+SYSCTL_UINT(_debug, OID_AUTO, blade_idle_can, CTLFLAG_RD | CTLFLAG_LOCKED, &blade_idle_can, 0, "1: deep rest works, 2: this processor has none");
+
+static int
+blade_power_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	static const uint32_t counters[] = { 0x10, 0x606, 0x611, 0x639, 0x641, 0x619, 0x64d, 0x60d, 0x3f8, 0x3f9, 0x3fa, 0x630, 0x631, 0x632, 0xe2 };
+	uint64_t values[sizeof(counters) / sizeof(counters[0])];
+
+	if (!kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
+	if (req->newptr) {
+		return EPERM;
+	}
+	for (unsigned i = 0; i < sizeof(counters) / sizeof(counters[0]); i++) {
+		if (rdmsr64_carefully(counters[i], &values[i])) {
+			values[i] = ~0ULL;
+		}
+	}
+	return SYSCTL_OUT(req, values, sizeof(values));
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_power, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_power_sysctl, "S,blade_power", "energy and rest counters");

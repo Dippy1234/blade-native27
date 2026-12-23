@@ -95,6 +95,17 @@ def small_pools(data):
         data[at:at+len(new)]=new
     return bytes(data)
 
+# Mesa gives memory from outside (every picture of the window system) cache number 61, meant for pictures the screen chip reads itself.
+# Intel's table calls it a "HW Special Case (Displayable)", so our own setting for it (rootprobe/gpu/engine.h) may not count. Here the processor
+# copies every picture to the screen, so it gets number 2, as all other memory. In Mesa numbers are doubled; the table is, in order: ours,
+# from outside, not cached, shaders'. (isl_device_setup_mocs)
+CACHES=(0xa818e0,struct.pack('<4I',2<<1,61<<1,3<<1,48<<1),struct.pack('<4I',2<<1,2<<1,3<<1,48<<1))
+
+def shared_pictures(data):
+    at,old,new=CACHES
+    require(data.count(old)==1 and data[at:at+16]==old)
+    return data[:at]+new+data[at+16:]
+
 def for_safari(data):
     """Mesa's door to the kernel opens /dev/null for reading and writing, only to have a file number to go by. Safari's graphics program
     (com.apple.WebKit.GPU) may not, and so found no GPU. It may read /usr/lib, as every program may: open that, for reading."""
@@ -114,7 +125,7 @@ def signed(*files):
 def build(folder,surface=False):
     """Compiles and packs. Returns the object to link."""
     driver,check=folder/'libvulkan_intel.dylib',folder/'gpu-check'
-    driver.write_bytes(for_safari(for_chip(small_pools(MESA.read_bytes()),surface)))     # before the signature is renewed (strip, fixnulls.py)
+    driver.write_bytes(for_safari(for_chip(shared_pictures(small_pools(MESA.read_bytes())),surface)))     # before the signature is renewed (strip, fixnulls.py)
     started=[metal_bundle.start_plugin(folder),metal_bundle.start_check(folder)]
     subprocess.run(['llvm-strip','-x',driver],check=True)
     print(clear_missing(driver))

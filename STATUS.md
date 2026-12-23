@@ -2199,12 +2199,76 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - `--undo` now gives surface-mount-c58pcurz. surface-mount-rqdh4qsj is the good kernel without AirDrop.
 - Wi-Fi with this driver: 6 of 6 pings to the router, 2.8 ms on average; speed not measured.
 
+## 2026-12-23 Wi-Fi drops: back to the older driver, kernel surface-mount-b_bwomhk (FLAT a6e88350), NOT run yet
+- Owner: Wi-Fi disconnects at random. configd's "en0 link" lines: with the AirDrop driver (since 02:53) a drop every few minutes, 0 to 41 s each; six between 10:48 and 10:54.
+  With the older one (Fix31) on 22 December, 14:36-16:57: every 15 to 45 minutes, 3 to 15 s each. 17:16-01:41 has no lines at all, so nothing is known of it.
+- At the drops looked at, AWDL is on (home channel 64, listening on 6). That it is the cause is a fit in time, not proven. The driver's own reason is not known.
+- b_bwomhk: without BLADE_WIFI: Fix31, no -itlawdl, rapportd skipped again; has the cache number fix, the corrected blank-line check, and the fan.
+- New: tools/look_wifi.sh (sudo, read only): the drops since the start and the driver's own lines, to find the reason of the older driver's drops.
+
+## 2026-12-23 Screen sleep, kernel surface-mount-_sybfih2 (FLAT cad493d4), NOT run yet
+- tools/wake_test.sh on b_bwomhk (11:03): the display wrangler goes 2 (since the start) -> 4 with "somebody is here", 1 with displaysleepnow, 4 again. The owner saw nothing: our framebuffer and backlight are not in its power tree (state 0 throughout).
+  WindowServer's state 0x13 did not end with it: that needs the framebuffer's own wake, still open.
+- No input reached the wrangler since the start (HIDIdleTime = time since boot): IOHIDFamily leaves it to hidd when an IOHIDEventService client listens, and 27's hidd does not do it.
+- Change 1: IOPMrootDomain::displayWranglerNotification -> blade_screen_power (rootprobe/backlight.inc): panel switch (PP_CONTROL bit 2) and strength off, back in reverse. blade-screen-off=0 switches it off.
+- Change 2: collection_probe.input_wakes: 3 bytes in the collection's copy of IOHIDFamily (ShouldPostDisplayActivityTickles), so keyboards and pointers count; BladeTouch calls requestUserActive for a finger. At most twice a second.
+- Safety: the screen goes dark only after input has reached the wrangler once since the start.
+- Test after the install: tools/screen_off_test.sh (sudo): dark, a key wakes it, by itself after 40 s. Times are macOS's: 10 minutes on the charger, 2 on battery.
+- Firmware tables name PNP0C0D (lid), PNP0D80 and INT33A1 (idle sleep, "modern standby"). Whether S3 exists is not known; the start-up log has no "sleep states" line. Full sleep stays refused.
+- Next: lid (screen off when closed), then what a low-power idle would need.
+- Tests: 258 run, 3 failures and 85 errors, the old ones. Wi-Fi on b_bwomhk: no drop in the first 11 minutes.
+
+## 2026-12-23 11:23 WORKS: the screen goes dark and a key wakes it (surface-mount-_sybfih2, running since 11:18)
+- Owner: "screen went fully dark and key woke it". build/screen-off-test.txt: wrangler 1 when asleep, woken by input after 9 s, 4 again. Input reached the wrangler from 11:19:15 on (89 times by 11:21).
+- Not checked: the trackpad and a finger as waker, the 10 and 2 minute times, a film keeping it on.
+- Wi-Fi after this start: link only at 11:21:36, 2.5 minutes after the first look (2 s the start before). Whether it joined by itself is not known.
+- Kernel surface-mount-ho0aikf8 (FLAT 532f684f) has it; tests: 261 run, 3 failures and 85 errors, the old ones; try it with tools/lid_test.sh.
+- Lid, NOT run yet: lid/kext BladeLid reads _LID of LID0 (PNP0C0D) once a second; closed: light out and the wrangler asked to idle; open: light on. macOS is not told of a lid. A lid that reads closed from the start is not believed;
+  a key or the trackpad 3 s after closing puts the light on again. blade-lid=0 leaves it out. The reading is the property LidOpen.
+
+## 2026-12-23 11:32 WORKS: the lid (surface-mount-ho0aikf8, running since 11:29)
+- Two closings, 11:31:34 (9 s) and 11:32:22 (12 s): the firmware reports each change at once, the wrangler goes 4 -> 1 on closing and 1 -> 4 on opening, no key pressed in the test (build/lid-test.txt).
+- Wi-Fi joined 2.6 s after the first look this time. No drop so far; on for a few minutes only.
+- The laptop itself stays awake with the lid closed. Next: what it uses then, and what can be lowered.
+
+## 2026-12-23 11:37 Measured: 24 W doing nothing, with the lid open or closed
+- tools/power_test.sh on battery (surface-mount-ho0aikf8): 23.9 W lid open, 23.7 W lid closed, 42-45 degrees, fan 3000. The screen's light hardly counts at its present strength.
+- The owner: the NVIDIA chip is switched off in the BIOS (it is not on the PCI list). It is not the cause.
+- Our kernel only halts an idle processor (C1): XNU leaves deeper rest to X86PlatformPlugin, which does not run here. How much of the 24 W that is: not known.
+- Built next, off at every start: rootprobe/deep_idle.inc in pmCPU.c (MWAIT, levels 1 to 4: C1E, C6, C8, C10), debug.blade_idle to set it, debug.blade_power (administrator only) for the energy and rest counters.
+- Kernel surface-mount-kzncgyxf has it (staged, NOT run); try it with tools/idle_test.sh (sudo).
+- NVIDIA, wanted by the owner: github.com/nullmoth/nvidia-macos-driver, in our kernel's collection, used only for heavy apps. From its pages (2026-12-23): GPL-3.0 with source; x86_64; macOS 15.5+ and 26, macOS 27 is not named;
+  RTX 30 laptop chips "Pending" (untested by them); idle deep sleep on laptops (nvrtd3=1) is experimental and off; nothing is said of a chip without a screen. The chip's exact model here is not known.
+
+## 2026-12-23 11:50 WORKS: deeper rest, all four levels (surface-mount-kzncgyxf, tools/idle_test.sh, on the charger, one run)
+- Package 5.2 W halted, 5.3 / 4.6 / 5.0 / 4.2 W at levels 1 to 4; cores 1.7 -> 0.6 W; the chip's estimate of the whole laptop 16.3 -> 14.3 W. No freeze.
+- The package itself never rests, not even C2, at any level; the firmware's limit (0xe2 = 0x74008008) is not what stops it as far as read. Graphics 1.3-1.5 W throughout.
+- On battery the battery itself said 23.9 W before (level 0); the two figures are from different meters and were not taken together.
+- Tests: 263 run, 3 failures, 85 errors: the old ones. Next: let the graphics rest (blade_gpu.inc holds it awake with 0xa278 and 0xa188 from the start), then the SSD and Wi-Fi links, then the lowest settings under a closed lid.
+
 ## Open list
+- [ ] NVIDIA chip (above): after sleep; first the source, whether it can run beside the Intel driver, and whether it can be fully off when unused
+- [ ] Wi-Fi: the older driver's rarer drops (tools/look_wifi.sh)
+- [ ] Dynamic Island (asked for 2026-12-23): 27.3.1's MenuBarAgent has it; it asks each screen for hardwareApertureStyle and an obstruction. Next: who answers that (WindowServer, MobileGestalt?), and whether the model name is needed too. Order agreed with the owner: after Wi-Fi and sleep. Check first whether Live Activities already show in the menu bar (reported for 27.3 on other Macs)
 - [ ] AirDrop (above)
-- [ ] Sleep and the "finished" signal of the screen: next
-- [ ] Parts of windows turn black (screenshot needed)
+- [ ] Low-power idle with the lid closed; the "finished" signal of the screen (needs the framebuffer's own wake)
+- [ ] Black band and dashes: gone since surface-mount-ixd47wkt; watch for a day
 - [ ] Bluetooth: resolving list, AirPods and headphone sound not checked
 - [ ] Fan: the middle mode moves hardly more air than the normal one; the owner is content for now
 - [ ] Shortcuts, Spotlight's helpers; play/pause key, Control Centre's pause, the media helper's loop
 - [ ] Lid, WebGL, HEVC, AV1, Software Update, macOS 28
 - Tests: 255 run, 3 failures, 85 errors, 10 skipped: the old ones (test_refused, test_driver_core_under_real_mesa, test_build).
+
+## 2026-12-23 Black band and dashes: likely cause found, kernel surface-mount-ixd47wkt (FLAT 7258888e), NOT run yet
+- Owner's video 20261223_021813.mp4, picture by picture: the broken picture stays the same for many frames, so it is in memory, not a fault of the moment. Edges are dashes of 32 dots = 128 bytes = two cache lines.
+- Mesa gives memory from outside (every IOSurface) cache number 61. Intel's table: "HW Special Case (Displayable)". Our own setting for 61 (keep it in the shared cache, engine.h) is suspected not to count:
+  then the graphics chip writes to memory while the processor's copy to the screen still reads old, empty lines from its cache. NOT proven.
+- Change 1: gpu_payload.shared_pictures: number 2, as all other memory (one number in the driver, 0xa818e4).
+- Change 2: metal/kext/blade_copy.h bladePictureCopy: counts lines that hold nothing at all; if there are any, the picture is taken again with the cache emptied, then 4 ms later.
+- Proof in the log (sudo bash tools/screen_log.sh): "blade-picture: N: X blank lines, rows a to b; with the cache emptied Y; 4 ms later Z". Y=0: the cache was it. Y=X, Z=0: taken too early. No such lines and no band: change 1 was enough.
+- Band still there and no such lines: the black was painted (solid black), look at what WindowServer draws.
+- Tests: 256 run, 3 failures, 85 errors, 10 skipped: the old ones. (test_bluetooth failed only because it read bluetoothd already changed by our running kernel; it now takes both.)
+- 10:51 surface-mount-ixd47wkt runs (up since 10:42, installed driver checked by its hash): about 16000 pictures, 0 blank lines, 0 never drawn, 0 drawn into while shown, screen never dry (14336 pictures).
+  **The 0 blank lines mean nothing:** pictures have rows of 9728 bytes, not 9600, and went the other way (row by row), where the check was missing. Corrected for the next build.
+- **Owner, 2026-12-23 about 11:00: "i dont see black line any more"**, on surface-mount-ixd47wkt. Only change 1 (cache number 61 to 2) was active in it, so that is the likely cure. It came and went before: a day without it settles it.
+- The corrected check (blade_copy.h bladeRowsCopy, longer rows) goes into the next build; no install is needed for it alone.

@@ -26,6 +26,7 @@ import sse_thunks
 import battery_kext
 import camera_kext
 import light_kext
+import lid_kext
 import sound_kexts
 import surface_stage
 import wireless_kexts
@@ -140,6 +141,18 @@ def surface_marks(folder,build,members):
     subprocess.run([*flags,'-include','meta_features.h','-std=gnu17','-I'+str(source.parent.resolve()),'-c',local,
                     '-o',work/'i386_init.o'],check=True)
     subprocess.run(['llvm-ar','rD',archive,work/'i386_init.o'],check=True)
+    # Deeper rest for an idle processor (rootprobe/deep_idle.inc), off until debug.blade_idle is set (rootprobe/idle_sysctl.c).
+    source = Path('src/xnu/osfmk/i386/pmCPU.c')
+    text = source.read_text()
+    halt = '\t\tpal_hlt();\n\t\t/* Once woken, re-disable interrupts. */\n\t\tpal_cli();\n'
+    require(text.count(halt)==1 and text.count('\n#define DELAY_UNSET ')==1)
+    text = text.replace(halt,'\t\tblade_rest(ctime, ehdeadline);\n').replace('\n#define DELAY_UNSET ','\n#include "deep_idle.inc"\n#define DELAY_UNSET ')
+    local = folder/'pmCPU.c'
+    local.write_text(text)
+    require('pmCPU.o' in subprocess.check_output(['llvm-ar','t',archive],text=True).split())
+    subprocess.run([*flags,'-include','meta_features.h','-std=gnu17','-Irootprobe','-I'+str(source.parent.resolve()),*APPLE,*NO_SSE,'-c',local,
+                    '-o',work/'pmCPU.o'],check=True)
+    subprocess.run(['llvm-ar','rD',archive,work/'pmCPU.o'],check=True)
     # Inside the Intel archive: copies of its members with the same renaming, replaced in place.
     for member,names in (('locore.o',{'_vstart_trap_handler':'_blade_vstart_trap_orig'}),
                          ('pal_routines.o',{'_pal_i386_init':'_blade_pal_i386_init_orig'}),
@@ -159,6 +172,9 @@ def surface_marks(folder,build,members):
     obj = folder/'surface_marks.o'
     compile_unit(build/'core/ubc_subr.json',Path('src/xnu/bsd/kern/ubc_subr.c').resolve(),
                  Path('rootprobe/surface_marks.c').resolve(),obj,['-I'+str(folder),'-fno-stack-protector'])
+    members.append(obj)
+    obj = folder/'idle_sysctl.o'
+    compile_unit(build/'core/ubc_subr.json',Path('src/xnu/bsd/kern/ubc_subr.c').resolve(),Path('rootprobe/idle_sysctl.c').resolve(),obj)
     members.append(obj)
 
 
@@ -527,7 +543,89 @@ DARWIN27_UNITS = {
 		}
 	}
 #endif
-''')],
+'''),
+        # The screen's sleep reaches the backlight, and it goes dark only once input has been seen to reach the wrangler since the start:
+        # a screen nobody can wake would be worse than one that stays lit.
+        ('''	displayPowerState = params->stateNumber;
+''','''	displayPowerState = params->stateNumber;
+#ifdef BLADE_SURFACE
+	if (messageType == kIOMessageDeviceHasPoweredOn && displayPowerState == kWranglerPowerStateMax) {
+		if (!blade_lid_closed) {        // a program can wake the screen under a closed lid: no light for that
+			blade_screen_power(true);
+		}
+	} else if (messageType == kIOMessageDeviceWillPowerOff && displayPowerState <= kWranglerPowerStateSleep) {
+		if (blade_input_seen) {
+			blade_screen_power(false);
+		} else {
+			IOLog("Blade Native 27: screen left lit, no input has been seen since the start\\n");
+		}
+	}
+#endif
+'''),
+        ('''IOPMrootDomain::requestUserActive(IOService *device, const char *reason)
+{
+#if DISPLAY_WRANGLER_PRESENT
+''','''IOPMrootDomain::requestUserActive(IOService *device, const char *reason)
+{
+#ifdef BLADE_SURFACE
+	{       // from every key press, trackpad and touch report: twice a second is enough
+		static uint64_t blade_last, blade_closed_at;
+		uint64_t now, ns;
+
+		// The lid (lid/kext/BladeLid.cpp). Closed: the light goes at once, and macOS is asked to let the screen sleep as "pmset displaysleepnow"
+		// does; something that keeps the screen on (a film) can refuse that, the light stays out all the same.
+		if (reason && !strcmp(reason, "blade-lid-closed")) {
+			if (!blade_input_seen) {
+				IOLog("Blade Native 27: lid closed, screen left lit, no input has been seen since the start\\n");
+				return;
+			}
+			clock_get_uptime(&blade_closed_at);
+			blade_lid_closed = true;
+			blade_screen_power(false);
+			OSSharedPtr<OSDictionary> idle = OSDictionary::withCapacity(1);
+			if (wrangler && idle) {
+				idle->setObject(kIORequestWranglerIdleKey, kOSBooleanTrue);
+				wrangler->setProperties(idle.get());
+			}
+			return;
+		}
+		if (reason && !strcmp(reason, "blade-lid-open")) {
+			blade_lid_closed = false;
+			blade_screen_power(true);
+			blade_last = 0;
+		} else if (blade_lid_closed) {
+			// A finger on the glass is the lid's other half. A key or the trackpad a while after closing: the lid is not closed, whatever it says.
+			clock_get_uptime(&now);
+			absolutetime_to_nanoseconds(now - blade_closed_at, &ns);
+			if (!reason || !strcmp(reason, "touch") || ns < 3000000000ULL) {
+				return;
+			}
+			IOLog("Blade Native 27: input under a closed lid (%s): light on\\n", reason);
+			blade_lid_closed = false;
+			blade_screen_power(true);
+			blade_last = 0;
+		}
+		clock_get_uptime(&now);
+		absolutetime_to_nanoseconds(now - blade_last, &ns);
+		if (blade_input_seen && ns < 500000000ULL) {
+			return;
+		}
+		if (!blade_input_seen) {
+			IOLog("Blade Native 27: input reaches the screen's power (%s)\\n", reason ? reason : "?");
+		}
+		blade_last = now;
+		blade_input_seen = true;
+	}
+#endif
+#if DISPLAY_WRANGLER_PRESENT
+'''),
+        ('''IOReturn
+IOPMrootDomain::displayWranglerNotification(''','''#ifdef BLADE_SURFACE
+extern "C" void blade_screen_power(bool on);    // rootprobe/backlight.inc
+static bool blade_input_seen, blade_lid_closed;
+#endif
+IOReturn
+IOPMrootDomain::displayWranglerNotification(''')],
     'remaining/security__mac_file.c.o': [
         ('int\nmac_file_check_mmap(struct ucred *cred, struct fileglob *fg, int prot,','#include "darwin27/safari_gpu.inc"\nint\nmac_file_check_mmap(struct ucred *cred, struct fileglob *fg, int prot,'),
         ('\tMAC_CHECK(file_check_mmap, cred, fg, NULL, prot, flags, offset, &maxp);\n',
@@ -899,7 +997,7 @@ def main():
     providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS) if options.surface else ())) \
         if options.desktop else ()
     collection = build_collection(kernel,folder/'collection',*(((*DARWIN27,*((*DISK_IMAGES,*MODEL,*(() if options.recovery else bluetooth_kext.HOOK)) if options.surface and options.desktop else ())),providers) if options.launchd else ()),
-                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [*([bluetooth_kext.kext(folder)] if options.desktop else []),battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
+                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [*([bluetooth_kext.kext(folder)] if options.desktop else []),battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*([lid_kext.kext(folder)] if options.desktop else []),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
                                   wifi27=not options.recovery)
     config = folder/'binding.h'
     config.write_text(firmware_binding)

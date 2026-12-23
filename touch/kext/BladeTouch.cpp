@@ -102,12 +102,18 @@ BladeTouch::newReportDescriptor(IOMemoryDescriptor **descriptor) const
 	return *descriptor ? kIOReturnSuccess : kIOReturnNoMemory;
 }
 
+// A finger wakes the screen and keeps it on, as a key does (our kernel's IOPMrootDomain, at most twice a second).
+extern "C" void blade_root_active(void *root, IOService *device, const char *reason) __asm("__ZN14IOPMrootDomain17requestUserActiveEP9IOServicePKc");
+
 void
 BladeTouch::deliver(const TouchReport &report)
 {
 	fLast = report;
 	fReport->writeBytes(0, &report, sizeof(report));
 	handleReport(fReport, kIOHIDReportTypeInput, 0);
+	if (report.count) {
+		blade_root_active(IOService::getPMRootDomain(), this, "touch");
+	}
 }
 
 IOReturn

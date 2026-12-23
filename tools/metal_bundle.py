@@ -586,8 +586,24 @@ PLUGIN+=(('    BOOL _displayOnly;   // every surface it draws','    NSArray<XcmT
     [self _endSurfaceUses];""",1))
 # The display chip reads memory, not the processor's caches (metal/kext/blade_copy.h).
 ACCELERATOR+=(('void XnuDisplayPipeUserClient::copySurface(IOSurface *surface)\n','#include "blade_copy.h"\nvoid XnuDisplayPipeUserClient::copySurface(IOSurface *surface)\n',1),
-    ('memcpy(dstBase, srcBase + base, copyH * rowBytes);','bladeScreenCopy(dstBase, srcBase + base, copyH * rowBytes);',1),
-    ('memcpy(dstBase + y * fVideo.v_rowBytes, srcBase + base + y * rowBytes, lineBytes);','bladeScreenCopy(dstBase + y * fVideo.v_rowBytes, srcBase + base + y * rowBytes, lineBytes);',1),
+    ('''		} else if (rowBytes == fVideo.v_rowBytes && copyW == fVideo.v_width) {
+			memcpy(dstBase, srcBase + base, copyH * rowBytes);
+		} else {
+			size_t lineBytes = (size_t)copyW * 4;
+			for (uint64_t y = 0; y < copyH; y++) {
+				memcpy(dstBase + y * fVideo.v_rowBytes, srcBase + base + y * rowBytes, lineBytes);
+			}
+		}
+''','''		} else {
+			static uint32_t useless, seen, checked;
+			const size_t lineBytes = (size_t)copyW * 4;
+			const BladePicture p = bladePictureCopy(dstBase, fVideo.v_rowBytes, srcBase + base, rowBytes, lineBytes, copyH, [](unsigned ms) { IOSleep(ms); }, &useless);
+			if (!(++checked & 4095)) IOLog("blade-picture: %u pictures checked, %u had blank lines\\n", checked, seen);
+			if (p.tried && (++seen <= 20 || !(seen & (seen - 1))))
+				IOLog("blade-picture: %u: %u blank lines, rows %u to %u; with the cache emptied %u; 4 ms later %u\\n", seen, (uint32_t)p.found.lines,
+				    (uint32_t)(p.found.first / lineBytes), (uint32_t)(p.found.last / lineBytes), (uint32_t)p.emptied, (uint32_t)p.later);
+		}
+''',1),
     ('memcpy(dst, fLineBuf, (size_t)copyW * 4);','bladeScreenCopy(dst, fLineBuf, (size_t)copyW * 4);',1))
 PANEL=(('XnuCpuMetalAccelerator','BladeMetalAccelerator',4),
     ('kDefaultRefreshHz = 144','kDefaultRefreshHz = 240',1),

@@ -9,6 +9,7 @@
  *   blade-backlight=2      force eDP DPCD AUX mode
  *   blade-backlight=3      force South Display PWM1
  *   blade-backlight=4      force South Display PWM2
+ *   blade-screen-off=0     the backlight stays on when macOS puts the screen to sleep
  *   blade-backlight-off=1  allow level 0 to turn backlight fully off (default 0 keeps a ~2% safe floor)
  */
 
@@ -52,6 +53,8 @@ static bool blade_bl_dpcd16;
 static bool blade_bl_product;
 static bool blade_bl_allow_off;
 static uint32_t blade_bl_logged;
+static bool blade_bl_dark, blade_bl_panel_lit;         // off because macOS put the screen to sleep; the panel's own switch was on before
+static uint32_t blade_bl_slept;
 
 static bool
 blade_dp_aux_xfer_locked(const uint8_t *tx, uint32_t tx_len, uint8_t *rx, uint32_t *rx_len_out)
@@ -200,6 +203,10 @@ blade_backlight_set(uint32_t level)
 	}
 	IOLockLock(blade_bl_lock);
 	blade_bl_level = level;
+	if (blade_bl_dark) {                    // asleep: only remembered, for when it wakes
+		IOLockUnlock(blade_bl_lock);
+		return;
+	}
 
 	const uint32_t min_hw = blade_bl_allow_off ? 0u : (blade_bl_max_hw / 50u ? blade_bl_max_hw / 50u : 1u);
 	uint32_t raw = 0;
@@ -237,6 +244,59 @@ blade_backlight_set(uint32_t level)
 		    (uint32_t)blade_bl_mode, ok ? 1 : 0);
 	}
 	IOLockUnlock(blade_bl_lock);
+}
+
+// macOS's display wrangler put the screen to sleep or woke it (IOPMrootDomain::displayWranglerNotification). The picture stays; the light goes.
+// Order as Linux' intel_pps_backlight_off and intel_backlight_disable: the panel's switch (PP_CONTROL bit 2), then the strength; back in reverse.
+extern "C" void blade_screen_power(bool on);
+extern "C" void
+blade_screen_power(bool on)
+{
+	enum : uint32_t { LIGHT = 1u << 2 };
+	uint32_t wanted = 1;
+
+	PE_parse_boot_argn("blade-screen-off", &wanted, sizeof(wanted));
+	if (!blade_bl_lock || blade_bl_mode == BL_NONE || !blade_bl_max_hw || !blade_gpu_chip.regs || (!on && !wanted)) {
+		return;
+	}
+	IOLockLock(blade_bl_lock);
+	if (blade_bl_dark == !on) {
+		IOLockUnlock(blade_bl_lock);
+		return;
+	}
+	const uint32_t panel = blade_gpu_chip.read(BL_PP_CONTROL);
+	const uint32_t duty = blade_bl_mode == BL_PWM1 ? BL_PWM_DUTY1 : BL_PWM_DUTY2;
+	uint8_t enable = 0;
+	if (!on) {
+		blade_bl_panel_lit = panel != 0xffffffffu && (panel & LIGHT);
+		if (blade_bl_panel_lit) {
+			blade_gpu_chip.write(BL_PP_CONTROL, panel & ~LIGHT);
+		}
+		if (blade_bl_mode != BL_DPCD) {
+			blade_gpu_chip.write(duty, blade_bl_invert ? blade_bl_max_hw : 0u);
+		} else if (blade_dpcd_read_locked(0x720u, &enable, 1u)) {
+			enable &= (uint8_t)~1u;
+			blade_dpcd_write_locked(0x720u, &enable, 1u);
+		}
+		blade_bl_dark = true;
+		blade_bl_slept++;
+		IOLockUnlock(blade_bl_lock);
+	} else {
+		if (blade_bl_mode == BL_DPCD && blade_dpcd_read_locked(0x720u, &enable, 1u)) {
+			enable |= 1u;
+			blade_dpcd_write_locked(0x720u, &enable, 1u);
+		}
+		blade_bl_dark = false;
+		const uint32_t level = blade_bl_level;
+		IOLockUnlock(blade_bl_lock);
+		blade_backlight_set(level);
+		if (blade_bl_panel_lit) {
+			blade_gpu_chip.write(BL_PP_CONTROL, blade_gpu_chip.read(BL_PP_CONTROL) | LIGHT);
+		}
+	}
+	if (blade_bl_slept <= 20 || !(blade_bl_slept & (blade_bl_slept - 1))) {
+		blade_say("blade-backlight: screen %s, %u (panel %#x)\n", on ? "awake" : "asleep", blade_bl_slept, panel);
+	}
 }
 
 // Called after blade_gpu_start(), before XnuAppleIntelFramebuffer starts.
