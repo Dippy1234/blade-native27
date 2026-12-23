@@ -2245,6 +2245,7 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - The package itself never rests, not even C2, at any level; the firmware's limit (0xe2 = 0x74008008) is not what stops it as far as read. Graphics 1.3-1.5 W throughout.
 - On battery the battery itself said 23.9 W before (level 0); the two figures are from different meters and were not taken together.
 - Tests: 263 run, 3 failures, 85 errors: the old ones. Next: let the graphics rest (blade_gpu.inc holds it awake with 0xa278 and 0xa188 from the start), then the SSD and Wi-Fi links, then the lowest settings under a closed lid.
+- 02a824e published. tools/save_efi.sh (the whole EFI partition and a clean Surface EFI folder, kept private) and docs/SURFACE-EFI.md added; tests/test_save_efi.py passes; not run on the real partition yet.
 
 ## Open list
 - [ ] NVIDIA chip (above): after sleep; first the source, whether it can run beside the Intel driver, and whether it can be fully off when unused

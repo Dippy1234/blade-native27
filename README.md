@@ -55,7 +55,7 @@ Software Update. Program signature checks (AMFI) are relaxed, so open only progr
 **AirDrop does not work yet.** The newer Intel Wi-Fi driver starts, Wi-Fi works with it, Apple's direct link (AWDL) is up and data from an iPhone arrives, but
 the phone does not show the laptop. It is an option of the build and off by default. What is known: `STATUS.md`, 23 December.
 
-Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**. Handing the work to another AI
+The Surface's start-up files, how to make and save them: **`docs/SURFACE-EFI.md`**. Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**. Handing the work to another AI
 assistant: **`docs/HANDOFF.md`** (state, rules, next steps).
 
 ## Razer Blade 15 Advanced (2021)
