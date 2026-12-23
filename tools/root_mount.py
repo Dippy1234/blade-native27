@@ -24,6 +24,8 @@ import surface_kexts
 import touch_kext
 import sse_thunks
 import battery_kext
+import camera_kext
+import light_kext
 import sound_kexts
 import surface_stage
 import wireless_kexts
@@ -883,7 +885,7 @@ def main():
     providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS) if options.surface else ())) \
         if options.desktop else ()
     collection = build_collection(kernel,folder/'collection',*(((*DARWIN27,*((*DISK_IMAGES,*MODEL) if options.surface and options.desktop else ())),providers) if options.launchd else ()),
-                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [battery_kext.kext(folder),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
+                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
                                   wifi27=not options.recovery)
     config = folder/'binding.h'
     config.write_text(firmware_binding)

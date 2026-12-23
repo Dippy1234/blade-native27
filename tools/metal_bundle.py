@@ -290,6 +290,43 @@ static void xcmPresentNow(IOSurfaceRef surf, uint32_t why) {      // on the pres
             xcmSetOpenSlot(driverHandle, 0);
             if (!d) {
 """,1))
+# A window's picture (CAMetalLayer) is asked for with usage 0, "unknown: anything". It was made for reading and drawing only, and said so; Core Image
+# then refuses to write to it ("texture usage must include MTLTextureUsageShaderWrite": Photo Booth without video). Now writing is part of "anything",
+# for the formats the chip can write. A later user in the same program that only reads or draws gets that same texture, as its state on the chip is
+# known to that one only. WindowServer never asks so, and is left out.
+PLUGIN+=(("""    if (!xd || !desc) return nil;
+    // Two-plane YCbCr IOSurface formats""","""    if (!xd || !desc) return nil;
+    if (surface && desc.usage == MTLTextureUsageUnknown && desc.sampleCount <= 1 && xcmSharedSurfaceFormat(desc.pixelFormat) &&
+        desc.pixelFormat != MTLPixelFormatBGRA8Unorm_sRGB && !xcmIsWindowServer()) {
+        desc = [desc copy];
+        desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
+    }
+    // Two-plane YCbCr IOSurface formats""",1),
+    ("""            if (live && live->_iosurface == surface && live->_buffer == backing) return live;
+""","""            if (live && live->_iosurface == surface && live->_buffer == backing) return live;
+            if (!(desc.usage & ~(MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget))) {
+                live = [gSurfaceTextureCache objectForKey:[xcmSurfaceTextureKey(desc, surface, plane) stringByAppendingFormat:@"/in place/%lu",
+                        (unsigned long)MTLTextureUsageShaderWrite]];
+                if (live && live->_iosurface == surface && live->_buffer == backing) return live;
+            }
+""",1))
+# macOS marks a window's picture in its description (isDrawable), and Core Image asks the texture: it then draws the right way up. Without that answer
+# Photo Booth's video was upside down. A texture that is shared with an earlier user becomes the window's from then on.
+PLUGIN+=(('    MTLTextureUsage _usage;\n','    MTLTextureUsage _usage;\n    BOOL _bladeDrawable;\n',1),
+    ('        _usage = desc.usage;\n','        _usage = desc.usage;\n        _bladeDrawable = bladeForWindow(desc);\n',1),
+    ('- (BOOL)isDrawable { return NO; }\n','- (BOOL)isDrawable { return _bladeDrawable; }\n',1),
+    ('@implementation XcmTexture\n',"""static BOOL bladeForWindow(MTLTextureDescriptor *desc) {
+    static const SEL ask = sel_registerName("isDrawable");
+    return [desc respondsToSelector:ask] && ((BOOL (*)(id, SEL))objc_msgSend)(desc, ask);
+}
+@implementation XcmTexture
+""",1),
+    ("""            if (live && live->_iosurface == surface && live->_buffer == backing) return live;
+            if (!(desc.usage""","""            if (live && live->_iosurface == surface && live->_buffer == backing) {
+                if (bladeForWindow(desc)) live->_bladeDrawable = YES;
+                return live;
+            }
+            if (!(desc.usage""",1))
 KEXTS=HOSTED/'x86/kexts'
 # The hosted accelerator, its display pipe and its screen, for a screen in the graphics chip's own memory: mapped
 # write-combined, exactly as large as it is (no second picture and no header of Linux's behind it), at 60 Hz for now.
@@ -604,7 +641,7 @@ PANEL+=(('	SInt32 fValue = 768;\n	bool fSaid = false;\n	void publish();\n',
 			for (const auto &by : kLarger) {
 				IODetailedTimingInformationV2 t = own.detailedInfo.v2;
 				t.horizontalScaled = (UInt32)(fVideo.v_width * by.up / by.down) & ~15u;
-				t.verticalScaled = (UInt32)((uint64_t)t.horizontalScaled * fVideo.v_height / fVideo.v_width);
+				t.verticalScaled = ((UInt32)((uint64_t)t.horizontalScaled * fVideo.v_height / fVideo.v_width) + 1) & ~1u;
 				fScaled[fScaledCount] = t;
 				fScaledID[fScaledCount] = kScaledBaseID + 100 + (IODisplayModeID)fScaledCount;
 				fScaledCount++;
@@ -911,6 +948,52 @@ SURFACES=(('#include "XnuIntelSurfaceClient.h"\n','#include "XnuIntelSurfaceClie
 INFO=(('<string>org.xnulinux.XnuCpuMetal</string>','<string>local.blade.BladeMetal</string>',1),
       ('<string>XnuCpuMetal</string>','<string>BladeMetal</string>',2))
 
+# Core Image filters given as text (CIKernel kernelsWithString:; Photo Booth closed at its first one, FishEye, 2026-12-22): the
+# compiler did not get the options Core Image adds, and a function could not say what it takes and returns.
+PLUGIN+=(("""    [args addObject:xcmQuoteArg([@"-fmodules-cache-path=" stringByAppendingString:""","""    SEL moreSel = sel_registerName("additionalCompilerArguments");
+    if (options && [options respondsToSelector:moreSel]) {
+        NSString *more = ((id (*)(id, SEL))objc_msgSend)(options, moreSel);
+        if ([more isKindOfClass:[NSString class]] && more.length) [args addObject:more];        // already in the compiler's form
+    }
+    [args addObject:xcmQuoteArg([@"-fmodules-cache-path=" stringByAppendingString:""",1),
+ ('static XcmFunction *xcmLookupCIKernelFunction(','#include "function_facts.h"\nstatic XcmFunction *xcmLookupCIKernelFunction(',1),
+ ('@implementation XcmLibrary\n',"""@implementation XcmFunction (BladeFacts)
+- (NSArray *)bladeFacts {
+    static char key;
+    @synchronized (self) {
+        NSArray *known = objc_getAssociatedObject(self, &key);
+        if (!known) {
+            blade_facts::Answer a = blade_facts::describe(_library ? _library->_metallibData : nil, _sourceName ?: _name);
+            known = a.returns ? @[a.arguments, a.returns] : @[a.arguments];
+            objc_setAssociatedObject(self, &key, known, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return known;
+    }
+}
+- (id)returnType { NSArray *f = [self bladeFacts]; return f.count > 1 ? f[1] : nil; }
+- (NSArray *)arguments { return [self bladeFacts][0]; }
+@end
+
+@implementation XcmLibrary
+""",1))
+
+# Automatic brightness (CoreBrightness' DisplayALSManager) starts only for a display that says which part of its range is usable.
+PANEL+=(('		fDisplay->setProperty(fParams, d);\n',"""		if (const OSSymbol *usable = OSSymbol::withCString("usable-linear-brightness")) {
+			IODisplay::addParameter(d, usable, 16, kMax);
+			usable->release();
+		}
+		fDisplay->setProperty(fParams, d);
+""",1),
+# The slider's number and the light's are one light here: when macOS sets one, the other follows (else the slider stays at 100%).
+("	if (v) fValue = (SInt32)v;      // 0 is the display going to sleep, not what the user chose\n","""	if (v) {                        // 0 is the display going to sleep, not what the user chose
+		fValue = (SInt32)v;
+		// in place, as IODisplay::setProperties does with the one it was asked for (its dictionary here holds only that one)
+		OSObject *have = fDisplay ? fDisplay->copyProperty(fParams) : nullptr;
+		if (OSDictionary *d = OSDynamicCast(OSDictionary, have)) IODisplay::setParameter(d, name == fBrightness ? fLinear : fBrightness, fValue);
+		OSSafeReleaseNULL(have);
+	}
+""",1),)
+
 def changed(path,pairs):
     text=path.read_text()
     for old,new,count in pairs:
@@ -955,7 +1038,7 @@ def start_plugin(folder):
     """Starts the compiler; returns its process."""
     source=folder/'XnuCpuMetalPlugin.mm'
     source.write_text(changed(SOURCE/source.name,PLUGIN))
-    return subprocess.Popen([CXX,'-O2','-std=c++20','-fobjc-arc','-w',f'-I{SOURCE}','-Itouch','-bundle','-o',folder/'BladeMetal',source,
+    return subprocess.Popen([CXX,'-O2','-std=c++20','-fobjc-arc','-w',f'-I{SOURCE}','-Itouch','-Imetal','-bundle','-o',folder/'BladeMetal',source,
         'private/metal/libxnu_m2v.dylib','-Wl,-rpath,@loader_path/../Frameworks',f'-F{SDK}/System/Library/PrivateFrameworks',
         *(x for f in ('Foundation','Metal','IOKit','IOSurface','IOGPU') for x in ('-framework',f))])
 
@@ -976,7 +1059,11 @@ def for_surface(patches):
     require(sum(a!=b for a,b in zip(patches,out))==(2 if patches is ACCELERATOR else 1))
     if patches is PANEL:
         out+=(('kPanelWidthMM = 344','kPanelWidthMM = 304',1),
-              ('kPanelHeightMM = 194','kPanelHeightMM = 203',1))
+              ('kPanelHeightMM = 194','kPanelHeightMM = 203',1),
+              # Dippy, 2026-12-22: 1200x800 and 2400x1600 (the panel's own size) and 1600x1067. A new number, so that a
+              # remembered old size is not taken for it.
+              ('kLarger[] = {{6, 5}, {5, 4}, {7, 5}}','kLarger[] = {{4, 3}}',1),
+              ('kScaledBaseID + 100 + ','kScaledBaseID + 110 + ',1))
     return out
 
 def kext(folder,surface=False):

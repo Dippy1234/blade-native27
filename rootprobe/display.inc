@@ -40,6 +40,9 @@ static void blade_publish_display(bool metal)
     if (metal && blade_backlight_start(&backlight)) nub->setProperty("BladeBacklight", (void *)&backlight, sizeof(backlight));
     uint64_t (*vbl)(uint64_t, bool) = nullptr;
     if (metal && blade_vbl_start(&vbl)) nub->setProperty("BladeVBL", (void *)&vbl, sizeof(vbl));
+    const uint8_t *edid = metal ? blade_panel_start() : nullptr;
+    // For a colour profile. Not as macOS's IODisplayEDID: the display would get another identity, and touch belongs to the one it has.
+    if (edid) nub->setProperty("BladePanelEDID", (void *)(uintptr_t)edid, EDID_BLOCK);
 #endif
     IODeviceMemory *memory = IODeviceMemory::withRange(video.v_baseAddr & ~3ULL,
         (IOByteCount)video.v_rowBytes * video.v_height);
@@ -52,6 +55,12 @@ static void blade_publish_display(bool metal)
         IOLog("Blade Native 27: display personality refused\n");
     }
     if (nub->attach(platform)) {
+#ifndef BLADE_VM_DISK
+        // A second parent: About and System Information name the graphics by the screens found below its chip. The first parent stays
+        // the platform, so the panel's path, which macOS remembers its settings by, does not change.
+        IOService *chip = metal && blade_gpu_service ? blade_gpu_service->getProvider() : nullptr;
+        if (chip && !nub->attach(chip)) IOLog("Blade Native 27: the screen is not listed under the graphics\n");
+#endif
         nub->registerService();
         IOLog("Blade Native 27: screen %lux%lu, %lu bits, at %#llx\n", video.v_width, video.v_height, video.v_depth,
             (unsigned long long)video.v_baseAddr);

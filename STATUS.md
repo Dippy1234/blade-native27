@@ -2030,3 +2030,82 @@ stick); the internal loader reads it (BLADE_WRITABLE_ROOT). Not run yet (stick i
 ## 2026-12-22 14:57 WORKS: Maps, on kernel surface-mount-d3ut_i53
 - Owner: "it workes". Log 14:55:50: "blade-sse: Maps: address not a multiple of 16 at ... carried out" at 16 places (the log's limit, so other programs do not appear). No crash report of Maps, Find My, Weather or Journal since this start.
 - Not confirmed one by one: Find My, Weather, Journal. corespotlightd and Shortcuts are open as above.
+
+## 2026-12-22 17:45 Finger taps on the Dock, slider follows the light (RAN, kernel `surface-mount-r0z035x1`: the owner confirms finger taps on the Dock and automatic brightness)
+
+- The Dock ignored finger taps although WindowServer sent them to it: it takes only contacts of type finger (2), ours were hand (3). IOHIDEventDriver says finger only if the report has "touch valid" (usage 0x47) = 1. `touch/kext/touch_report.h` now has that bit, also on lifting. Tests: `tests/test_touch_report.py`; `touch/TouchRaw.m` shows raw touches in a strip.
+- Slider at 100% while automatic brightness had set the light to 78%: the backlight driver now keeps both numbers equal.
+- Open: WindowServer 170-260% of a core at 1600x1067 while things move (1-57% at 1200x800).
+
+## 2026-12-22 17:15 Automatic brightness again, three sizes, no 60 Hz (RAN, kernel `surface-mount-9d0js46k`: sizes right, panel read, profile made, automatic brightness decides and learns; seeing it dim and brighten is unconfirmed by the owner)
+
+- Automatic brightness: the sensor was accepted, but DisplayALSManager gives up without the display parameter `usable-linear-brightness` (min, max). The panel driver now publishes it (16 to 1024). Check: DisplayServicesHasAmbientLightCompensation, was 0.
+- Dippy: only 1200x800, 1600x1067 and 2400x1600; the 60 Hz code is removed (`rootprobe/refresh.inc` became `rootprobe/panel.inc`, which only reads the description).
+- The panel's description began right (00 ff ff ff) and then failed. Now read as Linux does: the place once, then straight on; two fallbacks. Log lines `blade-panel:`.
+
+## 2026-12-22 16:55 Automatic brightness, 60 Hz, sizes, graphics name, colour profile (RAN, kernel `surface-mount-ikdy179n`: graphics name works; 60 Hz not offered, automatic brightness off, panel not read)
+
+Kernel `surface-mount-ikdy179n`; the eight graphics parts are those of `surface-mount-ywmhmi7f`. Nothing below has run on the laptop.
+
+- Automatic brightness: `BladeLightEvents` (light/kext) offers the reading as a HID event service, usage page 0xFF00, usage 4: what CoreBrightness takes for the built-in screen's sensor. Boot argument `blade-autobright=0` leaves it out.
+- 60 Hz: `rootprobe/refresh.inc` reads the panel's description (EDID over AUX) and offers 60 only if the panel names a fitting timing. Slower clock (link M/N) or longer wait (VTOTAL), as i915 does. The rate is measured afterwards; wrong: back to 120. `blade-60hz=0` leaves it out. Log lines `blade-refresh:`.
+- Sizes (Dippy's list): 1200x800, 1600x1067, 1920x1280, 2400x1600. The last two larger ones are drawn at 3200x2134 and 3840x2560.
+- Graphics "UNKNOWN" in About: SPDisplaysReporter looks for screens below the graphics chip. The panel now has the chip as second parent; its path stays. Shown by simulation (an interposed ioreg walk), where the Intel name got its screen.
+- Colour profile: the driver publishes `BladePanelEDID` without serial numbers; `tools/panel_profile.py` makes the profile from it. Never publish it as IODisplayEDID: touch goes by the display's present UUID.
+- Mac picture: `tools/about_picture.py` makes an app that declares a type for this model with the Surface's picture. In place in ~/Applications; delete the app to undo.
+
+## 2026-12-22 16:50 Photo Booth upside down, ControlCenter crash with the camera (RAN: both work)
+
+Kernel `surface-mount-ywmhmi7f`. Against `surface-mount-4n_6p4tr` only the graphics plug-in and 53 bytes of hao's libhao.dylib differ.
+
+- Upside down: Core Image asks a texture `isDrawable` (is it a window's picture) and turns the picture if so. macOS says it in the texture's description; our plug-in always answered no. Now it passes the answer on (`PLUGIN` in `tools/metal_bundle.py`). Core Image's own plan (CI_PRINT_TREE=1) then has the turn.
+- ControlCenter (right side of the menu bar: Wi-Fi, battery, clock): its camera module calls a MenuBarClient function with 48 values, 40 of them on the stack. hao copies 16 unless the values are packed; the last 24, all types, were stale words. Reproduced with a small ARM program: wrong from the 25th value.
+- Fix: `tools/translator_fix.py` changes the finished library in place (keeps the layout it already read when there are more than 16 values), called by `tools/more_definitions.py`. The library's build number stays, so finished translations stay valid: ControlCenter's and Photo Booth's come out byte for byte as the installed ones.
+- ControlCenter's exact call, against Apple's function: the corrected library takes all 40. NOT tried: ControlCenter itself, and the picture on the screen.
+- Known limit, as before: more than about 64 stack values, or a callee whose end is not known.
+- Tests: 235 run, the same 3 failures, 85 errors, 10 skipped. New: `tests/test_translator_fix.py`.
+
+## 2026-12-22 16:20 Photo Booth without video (RAN: video, but upside down)
+
+Kernel `surface-mount-4n_6p4tr`; only the graphics plug-in changed against `surface-mount-r8ujql9a`.
+
+- Seen by the owner on r8ujql9a: Photo Booth opens and stays open, no video. The camera's pictures do reach it.
+- Cause: Core Image refused each picture ("texture usage must include MTLTextureUsageShaderWrite", "The destination is nil"). macOS asks for a window's picture with usage 0 (unknown: anything); our plug-in made that "read and draw" and said so.
+- Fix (`PLUGIN` in `tools/metal_bundle.py`): usage 0 on a surface now includes writing, for five formats (not BGRA8 sRGB) and not in WindowServer. A later user of the surface that only reads or draws gets the same texture.
+- Tried privately, stopping before the chip: the installed plug-in gives both messages, the new one neither. NOT tried: the drawing itself, and Photo Booth.
+- Tests: 233 run, the same 3 failures, 85 errors, 10 skipped.
+- Open, found on the way: ControlCenter crashed 21 times between 15:42 and 16:05, around uses of the camera, also with the kernel before; it starts again by itself. Swift's metadata check, reached from MenuBarClient+0x7231, jumps to 0xa9125bf6a91157f5, which is ARM code read as an address. Not fixed.
+
+## 2026-12-22 16:10 Photo Booth's effects, slower light readings (RAN: Photo Booth opens; light sensor works, 20,282 lux with a torch)
+
+Kernel `surface-mount-r8ujql9a`. The one before (`surface-mount-tyjmm7uz`) ran: camera works in QuickTime Player, brightness slider works (both seen by the owner), light sensor reports, but always 0 lux and 200 times a second.
+
+- Graphics plug-in: passes on the compiler options Core Image adds, and says what a stitchable function takes and returns (`metal/function_facts.h`, read from the library's RFLT/AIRR block; input numbers as Apple's own code gives them: struct 29, value 18, pointer 28, texture 2, sampler 3).
+- Tried privately with the finished plug-in, not installed, stopping before anything went to the chip: FishEye, Stretch and MirrorEdge compile; complete pictures with a plain filter, FishEye and MirrorEdge are planned and their pipelines built. NOT tried: drawing them, and Photo Booth itself.
+- Light sensor: asks for a reading every 200 ms; publishes the raw report (`BladeLightRaw`) and the highest value (`BladeLuxHighest`) to find out why it says 0.
+- Tests: 232 run, the same 3 failures, 85 errors, 10 skipped. New: `tests/test_function_facts.py` (also 40,000 damaged files under address and undefined-behaviour checks).
+
+## 2026-12-22 15:35 Camera pictures and light sensor, second try (RAN: camera works)
+
+Kernel `surface-mount-tyjmm7uz`. The first one (`surface-mount-831wgheb`) ran: macOS listed the camera but no picture came, and the light sensor answered but sent no reading.
+
+- Camera: the USB library of 27.3.1 sends two numbers when it asks for a buffer (request 10); our USB driver is 26.7's and accepted one, so every request was refused. `usb_buffer` in `tools/collection_probe.py` lets both request lists take two (only for build 26C91). Every other request of the library has the counts the driver expects.
+- Light sensor: this controller counts its lists of choices from 1 though its description says 0. We had written "send nothing" and an undefined power state; now "send all" and "full power". If nothing comes in ten seconds the driver asks once for regular readings.
+- Tests: 230 run, the same 3 failures, 85 errors and 10 skipped as before.
+- The log helper is now `tools/apple_log.py`; `tools/read_log.py` is again the older script of that name.
+
+### Photo Booth closes when opened: cause (fix: section above)
+Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithString:]`, and that list is empty: no Core Image kernel written as text compiles on our driver. Two gaps in the graphics plugin:
+1. `xcmCompileArguments` drops `additionalCompilerArguments` (Core Image sends two `-D` settings there). With them put into the text by hand it compiles.
+2. `XcmFunction` has no `returnType` and `arguments`. For these functions Apple asks its compiler service, which wants a real GPU plug-in and aborts without one. The same facts are in the compiled library's `RFLT` block (a flatbuffer marked `AIRR`: names and types); it needs a decoder that builds the objects. Work files: `build/photo-booth-work`.
+
+## 2026-12-22 15:20 Camera and ambient light sensor: kernel surface-mount-831wgheb built, NOT yet run
+- **Camera** = USB (UVC) 045e:0c1e: interfaces 0/1 colour, 2/3 infrared. macOS sees it on USB; AVFoundation lists no camera. UVCAssistant runs, starts its search (setupMatching) and finds nothing: it searches IOUSBHostInterface with
+  the property CameraAssistantBundleID (constant in UVCFamily), which Apple's UVCService.kext writes in its probe (read in the KDK's copy: it sets the properties and returns 0). Our kernel has no UVCService.
+  Fix: camera/kext BladeCamera writes the same properties on interfaces 0 and 1. No DriverKit needed. Not known: whether pictures then flow.
+- **Light sensor**: light/kext BladeLight asks the controller (group 0x15, instance 6, from Linux's surface_aggregator_registry, not yet seen here), parses the HID description, sets reporting state and power, registers for the reports.
+  Results in the registry without sudo: `ioreg -rc BladeLight -l` (BladeLightState, BladeLux in thousandths, BladeLightDescriptor6, BladeLightFeature). macOS does NOT use the reading yet: auto-brightness is the next step
+  (Apple's x86 AppleHIDALSService.kext + AppleHIDALS.plugin take a HID light sensor, usage 0x20/0x41, vendor 0x05ac or LG).
+- **Brightness**: rootprobe/backlight.inc is running ("native backlight set to 166"); whether the slider changes the picture has not been confirmed by the owner.
+- Boot arguments blade-camera=0, blade-light=0. Tests: 229 run, 3 failures, 85 errors, 10 skipped (the same old ones). Checked in the finished kernel: eventReceived in vtable slot 266 as in the keyboard's driver; graphics files unchanged.
+- To read UVCAssistant's log ("compose failure"): take senderProgramCounter from `log show --style ndjson` and look the format string up in the x86 cache.

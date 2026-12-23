@@ -6,6 +6,9 @@
 constexpr uint32_t kVoodooInputMessage = 12345;
 constexpr uint32_t kFingers = 4;            // SurfaceTHC finds up to four
 constexpr uint32_t kTouchMax = 32767;       // both axes, from the screen's top left
+// "Touch valid". Without it IOHIDEventDriver calls the contact a hand (3), not a finger (2), and the Dock takes only fingers.
+// Set for a lifted finger too, or the Dock would not see the end of the tap.
+constexpr uint8_t kReal = 4;
 constexpr int64_t kTouchJump = 8192;        // farther than this in one frame is another finger, not the same one
 
 struct VoodooCoordinates { uint32_t x, y; uint8_t pressure, width; };
@@ -26,7 +29,7 @@ struct VoodooEvent {
 static_assert(sizeof(VoodooTransducer) == 56 && sizeof(VoodooEvent) == 576, "SurfaceTHC sends 0x240 bytes");
 
 struct TouchFinger {
-	uint8_t state;          // bit 0 the tip touches, bit 1 in range
+	uint8_t state;          // bit 0 the tip touches, bit 1 in range, bit 2 a real finger (always)
 	uint8_t id;
 	uint16_t x, y;
 } __attribute__((packed));
@@ -36,11 +39,11 @@ struct TouchReport {
 } __attribute__((packed));
 static_assert(sizeof(TouchReport) == 25, "the descriptor's 25 bytes");
 
-// One finger: tip switch, in range, six bits of padding, contact identifier, x, y (absolute).
+// One finger: tip switch, in range, touch valid, five bits of padding, contact identifier, x, y (absolute).
 #define TOUCH_FINGER \
 	0x05, 0x0d, 0x09, 0x22, 0xa1, 0x02, \
-	0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x09, 0x42, 0x09, 0x32, 0x81, 0x02, \
-	0x95, 0x06, 0x81, 0x03, \
+	0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x03, 0x09, 0x42, 0x09, 0x32, 0x09, 0x47, 0x81, 0x02, \
+	0x95, 0x05, 0x81, 0x03, \
 	0x25, 0x0f, 0x75, 0x08, 0x95, 0x01, 0x09, 0x51, 0x81, 0x02, \
 	0x05, 0x01, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, \
 	0x55, 0x0d, 0x65, 0x11, 0x35, 0x00, 0x46, 0xe0, 0x0b, 0x09, 0x30, 0x81, 0x02, \
@@ -84,7 +87,7 @@ touchReport(const VoodooEvent &event, const TouchReport &last)
 	}
 	TouchReport next = last;
 	for (uint32_t s = 0; s < kFingers; s++) {
-		next.finger[s].state = 0;
+		next.finger[s].state = kReal;
 	}
 	uint32_t placed = 0;
 	for (uint32_t round = 0; round < n; round++) {
@@ -102,14 +105,14 @@ touchReport(const VoodooEvent &event, const TouchReport &last)
 		if (slot == kFingers) {
 			break;
 		}
-		next.finger[slot] = { 3, (uint8_t)slot, (uint16_t)x[finger], (uint16_t)y[finger] };
+		next.finger[slot] = { 3 | kReal, (uint8_t)slot, (uint16_t)x[finger], (uint16_t)y[finger] };
 		placed |= 1u << finger;
 	}
 	// New fingers: a slot that was free before too, so a lift is always seen first.
 	for (uint32_t i = 0; i < n; i++) {
 		for (uint32_t s = 0; !(placed & 1u << i) && s < kFingers; s++) {
 			if (!(last.finger[s].state & 1) && !(next.finger[s].state & 1)) {
-				next.finger[s] = { 3, (uint8_t)s, (uint16_t)x[i], (uint16_t)y[i] };
+				next.finger[s] = { 3 | kReal, (uint8_t)s, (uint16_t)x[i], (uint16_t)y[i] };
 				placed |= 1u << i;
 			}
 		}

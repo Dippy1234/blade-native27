@@ -1,5 +1,5 @@
 """Offline, zero-slide link experiment. Never consumed by EFI."""
-import hashlib, json, plistlib, struct, subprocess, sys, tempfile
+import hashlib, json, os, plistlib, re, struct, subprocess, sys, tempfile
 from pathlib import Path
 from drivers import scan
 from verify_collection import commands,segment,verify
@@ -58,6 +58,31 @@ PLAIN_USB={'BladeMicron_5421_62851':{
     'IOProviderClass':'IOUSBHostInterface','Physical Interconnect':'USB','Physical Interconnect Location':'External',
     'USB Mass Storage Characteristics':{'Force BOT Protocol':'true'},
     'bConfigurationValue':1,'bInterfaceNumber':0,'idProduct':0xf583,'idVendor':0x152d}}
+
+# Programs ask IOUSBHostFamily for a buffer (request 10 of its framework clients) with the size alone up to macOS 26; the IOUSBHost library
+# of 27.3.1 adds a second number, options. The family is 26.7's, the last one for Intel, and refuses two numbers with "bad argument", so
+# no camera picture ever arrived. It reads only the first, and every other request of that library has the counts it expects (compared
+# one by one, 2026-12-22). The counts of the first twelve requests, the same in the device's and the interface's list, find the place.
+USB_COUNTS=((1,0,0,0),(1,0,0,0),(7,0,1,0),(1,0,0,0),(5,0,1,0xffffffff),(0,0,1,0),(0,0,1,0),(0,0,2,0),(0,0,2,0),(0,0,2,0),(1,0,1,0),(1,0,0,0))
+USB_BUFFER=10
+
+def usb_buffer(data,header):
+    """Let request 10 of both IOUSBHost framework clients take two numbers; returns the changed collection."""
+    pattern=re.compile(b''.join(b'.{8}'+re.escape(struct.pack('<4I',*row)) for row in USB_COUNTS),re.S)
+    result=bytearray(data);hits=[]
+    for tag,c in commands(data,header,12):
+        if tag!=0x80000035 or c[32:].rstrip(b'\0')!=b'com.apple.iokit.IOUSBHostFamily':continue
+        for tag2,c2 in commands(data,struct.unpack_from('<Q',c,16)[0],11):
+            if tag2!=25:continue
+            _,a,b=segment(c2,len(data))
+            hits+=[m.start() for m in pattern.finditer(data,a,b)]
+    require(len(set(hits))==2)
+    for at in set(hits):struct.pack_into('<I',result,at+24*USB_BUFFER+8,2)
+    return bytes(result)
+
+def macos_build():
+    about=os.environ.get('BLADE_OS_PLIST')
+    return plistlib.loads(Path(about).read_bytes())['ProductBuildVersion'] if about else ''
 
 def windows_2015(data,header):
     """Let AppleACPIPlatform also answer yes to _OSI("Windows 2015"), as the owner's SSDT-XOSI and Arch do.
@@ -237,6 +262,7 @@ def build(kernel=KERNEL,out=OUT,detours=(),extra=(),own=(),wifi27=True):
             data=windows_2015(hide_ec(image.read_bytes(),meta['header']),meta['header'])
             if wifi27:      # macOS 27's airportd only; Apple's 26 Recovery speaks the family's own layout
                 data=wifi_join(wifi_results(data,meta['header']),meta['header'],symbol(kernel,'_blade_join_send'))
+            if macos_build()=='26C91':data=usb_buffer(data,meta['header'])
             image.write_bytes(data)
         meta.update(verify(image.read_bytes(),meta,graph,info["rip"]))
         meta.update(kernel=info['sha256'],sha256=hashlib.sha256(image.read_bytes()).hexdigest(),transfer=False)

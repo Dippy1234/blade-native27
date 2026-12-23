@@ -13,6 +13,7 @@ extern "C" unsigned blade_stuck_drivers(boolean_t print);
 #include "blade_gpu.inc"
 #include "pointer.inc"
 #include "backlight.inc"
+#include "panel.inc"
 #include "supply.inc"
 #include "flip.inc"
 #include "power_port.inc"

@@ -39,3 +39,6 @@ if __name__=='__main__':
         out=Path('build/more-26C91/out')
         if out.exists():shutil.rmtree(out)
         shutil.copytree('build/27.3.1/out',out,symlinks=True);add(out/'usr/lib/hao/if',uuids(NEW))
+        import translator_fix
+        library=out/'usr/lib/hao/libhao.dylib';new=translator_fix.patch(library.read_bytes())
+        library.unlink();library.write_bytes(new);library.chmod(0o755);print('libhao.dylib: calls with more than 16 stack values')

@@ -12,16 +12,16 @@ static VoodooEvent frame(std::initializer_list<P> ps) {
 int main() {
 	TouchReport r = {};
 	r = touchReport(frame({{1000, 2000}}), r);
-	assert(r.count == 1 && r.finger[0].state == 3 && r.finger[0].x == 1000 && r.finger[0].y == 2000);
+	assert(r.count == 1 && r.finger[0].state == 7 && r.finger[0].x == 1000 && r.finger[0].y == 2000);
 	r = touchReport(frame({{20000, 20000}, {1100, 2100}}), r);              // the new finger comes first in the list
 	assert(r.count == 2 && r.finger[0].x == 1100 && r.finger[1].x == 20000);
 	r = touchReport(frame({{20100, 20000}}), r);                            // the first lifts; the second keeps its slot
-	assert(r.count == 1 && r.finger[0].state == 0 && r.finger[0].x == 1100 && r.finger[1].state == 3 && r.finger[1].x == 20100);
+	assert(r.count == 1 && r.finger[0].state == 4 && r.finger[0].x == 1100 && r.finger[1].state == 7 && r.finger[1].x == 20100);
 	r = touchReport(frame({{20100, 20000, false}}), r);                     // SurfaceTHC's end: listed, not active
-	assert(r.count == 0 && r.finger[1].state == 0);
+	assert(r.count == 0 && r.finger[1].state == 4);
 	r = touchReport(frame({{100, 100}}), r);
 	r = touchReport(frame({{30000, 30000}}), r);                            // a jump is a lift and another finger
-	assert(r.count == 1 && r.finger[0].state == 0 && r.finger[1].state == 3);
+	assert(r.count == 1 && r.finger[0].state == 4 && r.finger[1].state == 7);
 	r = touchReport(frame({}), r);
 	r = touchReport(frame({{0, 0}, {9000, 0}, {18000, 0}, {27000, 0}, {5, 30000}}), r);     // four at most
 	assert(r.count == 4);

@@ -36,10 +36,14 @@ any other ARM program too. Working there: desktop, menu bar, Wi-Fi, sound, micro
 - **Video on the graphics chip in Safari**: H.264 and VP9, YouTube at 1080p.
 - **Maps**: the kernel carries out the misaligned SSE instructions in Apple's map code that Intel chips refuse. Find My, Weather and
   Journal crashed at the same place; they were not confirmed one by one.
+- **Camera** in QuickTime Player and Photo Booth (our BladeCamera driver tells macOS which camera it is).
+- **Screen brightness**: the slider, and automatic brightness from the Surface's light sensor (our BladeLight driver; a dim room reads as 0).
+- **Touch on the Dock** too: the touch driver now says that a contact is a finger; the Dock ignores anything else.
+- Screen sizes 1200x800, 1600x1067 and 2400x1600 at 120 Hz; 1600x1067 costs a lot of processor time, so use 1200x800.
 - The window server's load is about halved; memory use of the graphics driver is halved.
 
 Known faults on 27.3.1: Shortcuts does not start, Spotlight's helpers crash, the play/pause key does nothing, a media helper keeps about one
-core busy. Sleep is switched off, so an empty battery simply turns the laptop off. Not yet: brightness, Bluetooth, HEVC and AV1 video, WebGL,
+core busy. Sleep is switched off, so an empty battery simply turns the laptop off. Parts of windows sometimes turn black (cause unknown). Not yet: Bluetooth, HEVC and AV1 video, WebGL,
 Software Update. Program signature checks (AMFI) are relaxed, so open only programs you trust.
 
 Working on it from the Surface itself (with Claude Code): **`docs/SURFACE-GUIDE.md`**. Handing the work to another AI
