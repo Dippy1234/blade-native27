@@ -86,6 +86,16 @@ Only our own code, patches, tools, tests and notes. Apple's binaries (kernel col
 files), third-party driver binaries, boot logs and anything private stay on the build machine (`build/`, `private/` and
 `src/` are not part of the repository). Nothing here redistributes Apple software.
 
+## Licence
+
+Made by [Dippy](https://github.com/Dippy1234). You may use, copy, change and share the parts written for this project, under these rules:
+- **Give credit:** show "Based on Blade Native 27 by Dippy" with a link to this page.
+- **Use a new name:** a changed version needs its own name. Don't call it Blade Native.
+- **Say you changed it.**
+
+The full text is in [LICENSE](LICENSE). Files and patches that come from other projects, or that name their own licence (GPL, LGPL, MIT), stay under that licence,
+and the people listed below keep their credit.
+
 ## Credits
 
 This work stands on other people's projects and documentation. Thank you to all of them.

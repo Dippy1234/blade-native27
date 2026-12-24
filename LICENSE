@@ -1,0 +1,47 @@
+Blade Native 27 License
+
+Copyright (c) 2026 Dippy (https://github.com/Dippy1234)
+
+What this covers
+
+This license covers only the files that were written for this project and that
+do not name another license. It does not cover, and does not restrict:
+
+- files that name their own license (an SPDX line or a license notice) or lie
+  next to a license file, such as those under GPL-2.0-only, GPL-3.0-only,
+  LGPL-3.0-or-later and MIT: that license applies to them;
+- patches and edits to other projects (XNU, Mesa, hao, metal2vulkan, NullMoth's
+  driver, itlwm and others) and code taken from them: the license of that
+  project applies, and its authors keep their copyright;
+- anything of Apple's, which is not included here.
+
+README.md lists the projects this work stands on. Where another license gives
+you more rights to a file, those rights stay as they are.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the covered files (the "Software"), to use, copy, modify, merge, publish and
+distribute the Software, and to permit others to do so, provided that all of
+the following conditions are met:
+
+1. Credit. Every copy, modified version, and project that includes a substantial
+   part of the Software must keep this license and the copyright notice above,
+   and must clearly show this credit in its README or description:
+
+       Based on Blade Native 27 by Dippy - https://github.com/Dippy1234/blade-native27
+
+2. New name. A modified version that is given to others must have a different
+   name. It may not be called "Blade Native", use a name likely to be confused
+   with it, or suggest that Dippy made or endorses it. The credit in condition 1
+   is allowed and required.
+
+3. Say it was changed. A modified version must state that it was modified.
+
+Unmodified copies may keep the name "Blade Native 27".
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
