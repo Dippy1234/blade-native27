@@ -5,12 +5,12 @@ import plistlib,shutil,subprocess,sys
 from pathlib import Path
 NAME='Surface Laptop Studio'
 
-def info(model='MSFT0,2'):
+def info(models=('MSFT0,2','SurfaceLaptopStudio1964,1')):        # the firmware's own, and the one tools/trial_stage.py gives
     return {'CFBundleExecutable':'surface','CFBundleIdentifier':'local.blade.surface-picture','CFBundleInfoDictionaryVersion':'6.0','CFBundleName':NAME,
         'CFBundleIconFile':'surface','CFBundlePackageType':'APPL','CFBundleShortVersionString':'1.0','CFBundleVersion':'1','LSUIElement':True,
         'LSMinimumSystemVersion':'26.0','UTExportedTypeDeclarations':[{'UTTypeIdentifier':'local.blade.surface-laptop-studio',
             'UTTypeDescription':NAME,'UTTypeConformsTo':['com.apple.mac.laptop'],'UTTypeIconFile':'surface.icns',
-            'UTTypeIcons':{'UTTypeIconFile':'surface.icns'},'UTTypeTagSpecification':{'com.apple.device-model-code':[model]}}]}
+            'UTTypeIcons':{'UTTypeIconFile':'surface.icns'},'UTTypeTagSpecification':{'com.apple.device-model-code':list(models)}}]}
 
 def make(icon,folder,cc=Path.home()/'xnu86-kit/gpu-build/bin/mac-clang'):
     app=Path(folder)/f'{NAME}.app';inside=app/'Contents'

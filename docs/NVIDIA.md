@@ -25,6 +25,6 @@ Our changes for 2 and 3 are in `careful()` in `tools/nvidia_core.py`.
 ## Not done or not tested
 - After a restart the chip stays on until a program has used it once.
 - The saving in watts, many cycles in a row, and closing the lid with the chip off.
-- An idle time of 10 s instead of 60 is built, not yet run.
+- The idle time is now 10 s instead of 60. That kernel runs and the owner reports it working; the switch-off itself is not yet confirmed in the log.
 - Cyberpunk 2077 shows its menu, but no game starts from it.
 - Apple's machine learning on this chip: 56 of our checks right, 4 wrong.

@@ -2777,3 +2777,5 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - 10:08 Kernel surface-mount-h1dnurap with that fix: built, staged (--nv-off), NOT run.
 - 10:20 WORKS on the machine: kernel surface-mount-h1dnurap. Off after 60 s idle, on again for Geekbench 7: _ON -> 0x0, chip's own start-up done after 310 ms, BAR1 4 GB again at the first try (so "too early" was the reason), RM resume 0x0 in 997 ms. One full cycle seen. Not measured: watts. Not tried: many cycles, on battery, lid/sleep with the chip off. Still: before its first use after a restart the chip stays on.
 - 10:20 Idle time 60 -> 10 s (owner's wish), tools/nvidia_core.py; kernel building, NOT run.
+- 10:25 Kernel surface-mount-fse3ybgp (idle 10 s) built, tests as before (3 known failures). Staged with blade-model=SurfaceLaptopStudio1964,1: the laptop's own name and Microsoft's model number 1964 instead of "MSFT0,2" (no Mac's name); the picture app knows both. NOT run.
+- 10:31 Kernel surface-mount-fse3ybgp RUNS (started 10:26); hw.model is SurfaceLaptopStudio1964,1, Geekbench 7 runs on the NVIDIA chip. Owner: "it is working". Switching off after 10 s: not yet seen in the log.

@@ -60,6 +60,9 @@ is open. The screen belongs to the Intel chip. How it works, what was found and 
 **Also new on 24 December**: our own build of the ARM translator (Rhino 9 runs; ARM-only .pkg installers are still refused), Bambu Studio (Intel, OpenGL), a start with Apple's logo (text only in
 Diagnose Mode: hold space at power-on), an Intel build of Apple's keyboard filter for key repeat, Caps Lock and Print Screen (installed; not confirmed key by key), and Wi-Fi at 847 Mbit/s instead of 70 (one setting).
 
+**The model name** programs see is the laptop's own: `SurfaceLaptopStudio1964,1` (1964 is Microsoft's model number; macOS wants the form "letters digits,digits"), by the start argument
+`blade-model=`. Without it macOS makes "MSFT0,2" from the firmware. Seen in `hw.model` on 24 December.
+
 **AirDrop does not work yet.** The newer Intel Wi-Fi driver starts, Wi-Fi works with it, Apple's direct link (AWDL) is up and data from an iPhone arrives, but
 the phone does not show the laptop. It is an option of the build and off by default. What is known: `STATUS.md`, 23 December.
 

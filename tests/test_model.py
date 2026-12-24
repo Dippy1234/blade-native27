@@ -21,6 +21,7 @@ class Model(unittest.TestCase):
             say=lambda *a:subprocess.run([Path(t)/'h',*a],capture_output=True,text=True,check=True).stdout
             self.assertEqual(say('Mac17,11'),'11 Mac17,11 Mac1')
             self.assertEqual(say('MacBookPro16,2'),'11 MacBookPro16,2 MacB')
+            self.assertEqual(say('SurfaceLaptopStudio1964,1'),'11 SurfaceLaptopStudio1964,1 Surf')
             for bad in ((),('',),('Mac',),('Mac17',),('Mac17,',),('17,11',),('Mac17,11x',),('Mac17,11,2',),('A'*50+'1,1',)):
                 self.assertEqual(say(*bad),'11 MSFT0,2 MSFT',bad)
 if __name__=='__main__':unittest.main()

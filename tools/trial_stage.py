@@ -17,6 +17,7 @@ W.paired=lambda system:folder
 require(W.INTERNAL_ARGS.count(' blade-setup-done=1')==1)
 W.INTERNAL_ARGS=W.INTERNAL_ARGS.replace(' blade-setup-done=1','')+f' blade-translator=1 blade-cryptexes={new["build"]}'
 W.INTERNAL_ARGS+=' blade-idle=4 blade-gpu-rest=1'      # rest for the processor and the graphics part: tried by the owner 2026-12-23, about 1.7 W less
+W.INTERNAL_ARGS+=' blade-model=SurfaceLaptopStudio1964,1'   # the laptop's true name and Microsoft's model number, for programs that show or send the model (Geekbench); macOS wants "letters digits,digits"
 W.INTERNAL_ARGS+=' itlwm_he=1'       # Wi-Fi 6: Fix31 of the driver leaves it off without this (newer versions have it on)
 if not {'--first','--logo'}&set(sys.argv):W.INTERNAL_ARGS+=' blade-hwp-max=43'               # processor up to 4.3 GHz (it can do 4.8; 3.8 without this), a step at a time with an eye on the heat
 W.INTERNAL_ARGS+=' blade-gpu-clock=1350'            # the owner's wish, 2026-12-22; above the chip's own limit the driver would stay at 200 MHz
