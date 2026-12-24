@@ -1,0 +1,919 @@
+--- a/crates/metal2vulkan/src/pipeline/compile/stage_bound.rs
++++ b/crates/metal2vulkan/src/pipeline/compile/stage_bound.rs
+@@ -65,6 +65,11 @@
+ /// (the module docs' compiled bound).
+ pub(crate) const COMPILED_STAGE_WEIGHT: u64 = 99_109;
+ 
++/// The bound of a fragment function there. Core Animation's shaders of video pictures weigh 104,951
++/// and 104,953: on Mesa, on the Iris Xe of Tiger Lake, one pipeline of them took 1.2 to 1.7 s to
++/// build and a pair 1.6 to 2.1 s, so the compute modules' bound does not hold for them.
++const COMPILED_FRAGMENT_WEIGHT: u64 = 190_000;
++
+ /// The entry weights past which a profile with each defect is not handed a module: the measured
+ /// ones in production ([`StageBounds::MEASURED`]), others in a test, so it reaches each bound with
+ /// a small module.
+@@ -130,10 +135,15 @@
+             true => None,
+             false => {
+                 let weight = crate::spirv::roll::entry_weight(&emitted.module, m)?;
++                let fragment = matches!(analyzed.spec.ep.stage, super::AbiStage::Fragment { .. });
+                 bounded
+                     .iter()
+-                    .find(|&&(_, cap)| weight > cap)
+-                    .map(|&(defect, cap)| (defect, weight, cap))
++                    .map(|&(defect, cap)| match cap {
++                        COMPILED_STAGE_WEIGHT if fragment => (defect, COMPILED_FRAGMENT_WEIGHT),
++                        cap => (defect, cap),
++                    })
++                    .find(|&(_, cap)| weight > cap)
++                    .map(|(defect, cap)| (defect, weight, cap))
+             }
+         };
+         let Some((defect, weight, bound)) = past else {
+--- a/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
++++ b/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
+@@ -108,7 +108,7 @@
+ use super::program_objects;
+ use super::queue::{QueueGen, Slot};
+ use super::rebind::{Holds, SubmittedHolds, Taken};
+-use super::render::{Carried, EndInFlight, NoneKept};
++use super::render::{opening_now, Carried, EndInFlight, NoneKept};
+ use super::replay::Replay;
+ use super::residency::Residency;
+ use super::resource::{ObjectId, ResourceKey};
+@@ -773,6 +773,11 @@
+     ending: Option<EndInFlight>,
+     /// The device's lowering thread lowered the end it holds (`ending`).
+     end_lowered: bool,
++    /// The ends handed to the lowering thread and not lowered: more than one where encoders open
++    /// on that thread (`CommandBuffer::open_later`).
++    ends_held: u32,
++    /// An encoder that opens on the lowering thread is open to the program.
++    opening: bool,
+     /// The kept draw its last render encoder carried for its next render encoder, with that
+     /// encoder's bind state (`render/carried.rs`): let go by every call that settles the end
+     /// ([`CommandBuffer::settle_end`]) but a render encoder's opening, which takes it.
+@@ -1779,10 +1784,20 @@
+     pub(super) fn refusal(&self) -> Option<Problem> {
+         match self.queued_commit {
+             Some(_) => Some(Problem::AlreadyCommitted),
++            None if self.opening => Some(Problem::EncoderOpen),
+             None => self.commit_refusal(),
+         }
+     }
+ 
++    /// [`refusal`](Self::refusal) of an encoder's opening: where it opens on the lowering thread,
++    /// its call made the program's checks (`CommandBuffer::open_later`).
++    pub(crate) fn opening_refusal(&self) -> Option<Problem> {
++        match opening_now() {
++            true => self.commit_refusal(),
++            false => self.refusal(),
++        }
++    }
++
+     /// [`refusal`](Self::refusal), but of a commit whose own work waited
+     /// (`render/queued_commits.rs`), as it runs.
+     fn commit_refusal(&self) -> Option<Problem> {
+@@ -2618,6 +2633,8 @@
+                 abandoned: false,
+                 ending: None,
+                 end_lowered: false,
++                ends_held: 0,
++                opening: false,
+                 carried: None,
+                 none_kept: None,
+                 #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
+@@ -3087,8 +3104,29 @@
+         let held = state.ending.replace(ending);
+         debug_assert!(held.is_none(), "two render encoders' ends in flight");
+         state.end_lowered = false;
++        state.ends_held += 1;
+     }
+ 
++    /// The program opens a render encoder that is opened on the lowering thread: Metal's checks of
++    /// the command buffer, and the end in flight of the encoder before it, which goes with it.
++    pub(crate) fn open_later(&self, call: &'static str) -> Result<Option<EndInFlight>, Error> {
++        let mut state = self.state();
++        state.refuse_protected(call)?;
++        let in_flight = state.ending.is_some() && !state.end_lowered && !state.opening;
++        match state.refusal() {
++            None => {}
++            Some(Problem::EncoderOpen) if in_flight => {}
++            Some(problem) => return Err(invalid(call, problem)),
++        }
++        state.opening = true;
++        Ok(state.ending.take())
++    }
++
++    /// The encoder [`open_later`](Self::open_later) opened ended, or goes, to the program.
++    pub(crate) fn opened_later_ends(&self) {
++        self.state().opening = false;
++    }
++
+     /// The render encoder's end the command buffer holds was lowered (`render/deferral.rs`), on
+     /// the device's lowering thread (`by_thread`) or the program's: a commit whose own work
+     /// waited for it runs now, on this thread, with those ready behind it
+@@ -3097,8 +3135,9 @@
+     pub(crate) fn end_lowered(self, by_thread: bool) {
+         let queued = {
+             let mut state = self.state();
+-            state.end_lowered = true;
+-            state.queued_commit.is_some()
++            state.ends_held = state.ends_held.saturating_sub(1);
++            state.end_lowered = state.ends_held == 0;
++            state.end_lowered && state.queued_commit.is_some()
+         };
+         let commits = self.0.device.shared().deferred.commits();
+         if let Some(commits) = commits.filter(|commits| queued && commits.ready(&self)) {
+@@ -3141,7 +3180,11 @@
+     /// lock is let go of, the end settled, and the lock taken again; else nothing is, and the
+     /// lock is the one taken (an encoder's opening after a compute or blit encoder).
+     pub(crate) fn settled<'a>(&'a self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+-        if state.ending.is_none() && state.carried.is_none() && state.none_kept.is_none() {
++        // An encoder whose opening was left to this moment settled what came before it; the end
++        // held now is its own, or a later encoder's (`render/deferral.rs`).
++        if opening_now()
++            || state.ending.is_none() && state.carried.is_none() && state.none_kept.is_none()
++        {
+             return state;
+         }
+         drop(state);
+--- a/crates/metal2vulkan-runtime/src/device/create.rs
++++ b/crates/metal2vulkan-runtime/src/device/create.rs
+@@ -2503,12 +2503,14 @@
+     // the queue family binds sparse memory (every family taken is equivalent to the primary).
+     // SAFETY: `physical` was enumerated from the instance.
+     let available = unsafe { instance.raw.get_physical_device_features(physical) };
+-    let sparse_features = families
++    let mut sparse_features = families
+         .get(queue_family as usize)
+         .filter(|family| family.queue_flags.contains(vk::QueueFlags::SPARSE_BINDING))
+         .map_or_else(vk::PhysicalDeviceFeatures::default, |_| {
+             sparse::device::wanted(&available)
+         });
++    // Beside them, the depth bounds test (`RenderCommandEncoder::set_depth_bounds`).
++    sparse_features.depth_bounds = available.depth_bounds;
+     enables.enable_sparse(&sparse_features);
+     // The device of the plan's queues, else, where the driver refuses it for want of its
+     // resources, of the least plan's (`made_within_resources`).
+--- a/crates/metal2vulkan-runtime/src/device/mod.rs
++++ b/crates/metal2vulkan-runtime/src/device/mod.rs
+@@ -469,6 +469,8 @@
+     /// and `shaderDrawParameters` and one command may draw at least two regions
+     /// (`rate_mapped_pass.rs`).
+     pub(super) multi_draws: Option<MultiDraws>,
++    /// The device was made with `depthBounds`.
++    pub(super) depth_bounds: bool,
+     /// `vkCmdPushDescriptorSet`, from Vulkan 1.4 or `VK_KHR_push_descriptor`
+     /// (`binding::push_set`). Where the driver has `RuntimeDriverDefect::PushedBufferSizesUnset`
+     /// only the variants `pipeline::objects::pushes_set_zero` names push with it there, and no
+@@ -1709,6 +1711,11 @@
+         (self.invariant().extensions.iter()).any(|enabled| enabled.as_c_str() == name)
+     }
+ 
++    /// Whether an encoder's depth bounds are tested (`RenderCommandEncoder::set_depth_bounds`).
++    pub fn has_depth_bounds(&self) -> bool {
++        self.shared().depth_bounds
++    }
++
+     /// The generation a generation handle holds (`line.rs`). The runtime reaches a device's
+     /// generation through generation handles: every public call of a root handle goes to the
+     /// generation that serves first ([`Device::current`]). A root handle answers with the one
+@@ -3146,6 +3153,7 @@
+             sized_index_bind,
+             mesh_draws,
+             multi_draws,
++            depth_bounds: sparse_features.depth_bounds == vk::TRUE,
+             push_descriptor,
+             pushes_after_pipeline_binds,
+             color_write_masks,
+--- a/crates/metal2vulkan-runtime/src/enables.rs
++++ b/crates/metal2vulkan-runtime/src/enables.rs
+@@ -1520,6 +1520,7 @@
+     pub(super) fn enable_sparse(&mut self, features: &vk::PhysicalDeviceFeatures) {
+         let core = &mut self.chain.core;
+         core.sparse_binding |= features.sparse_binding;
++        core.depth_bounds |= features.depth_bounds;
+         core.sparse_residency_image2_d |= features.sparse_residency_image2_d;
+         core.sparse_residency_image3_d |= features.sparse_residency_image3_d;
+         core.sparse_residency2_samples |= features.sparse_residency2_samples;
+--- a/crates/metal2vulkan-runtime/src/encoder.rs
++++ b/crates/metal2vulkan-runtime/src/encoder.rs
+@@ -727,7 +727,7 @@
+         }
+         // The last render encoder's end, where its call left it to the device's lowering thread.
+         let mut state = command_buffer.settled(state);
+-        if let Some(problem) = state.refusal() {
++        if let Some(problem) = state.opening_refusal() {
+             return Err(invalid(call, problem));
+         }
+         let shared = command_buffer.device().shared();
+--- a/crates/metal2vulkan-runtime/src/pipeline/flight.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline/flight.rs
+@@ -138,13 +138,13 @@
+         let (turn, leader, followed) = flights.board(twin);
+         assert!(turn.is_some() && !followed);
+         std::thread::scope(|scope| {
+-            let follower = spawn_scoped(scope, Builder::new(), || {
++            let follower = spawn_scoped(scope, Builder::new().stack_size(super::DRIVER_STACK), || {
+                 let (turn, leader, followed) = flights.board(twin);
+                 assert!(turn.is_some() && holds_turn() && followed);
+                 drop(leader);
+             })
+             .unwrap();
+-            let beside = spawn_scoped(scope, Builder::new(), || {
++            let beside = spawn_scoped(scope, Builder::new().stack_size(super::DRIVER_STACK), || {
+                 let (turn, _leader, followed) = flights.board(other);
+                 assert!(turn.is_some() && !followed);
+             })
+--- a/crates/metal2vulkan-runtime/src/pipeline/graphics.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline/graphics.rs
+@@ -203,6 +203,9 @@
+     /// `setLineWidth:` widens is drawn by the device's own lines (`render/line_width.rs`), never
+     /// dynamic. A pipeline of another width than 1 chains no Bresenham line mode.
+     pub(crate) line_width: u32,
++    /// The draw tests depth bounds other than `[0, 1]` (`setDepthTestMinBound:maxBound:`): the
++    /// pipeline enables the test and makes the bounds, and they alone, dynamic.
++    pub(crate) depth_bounds: bool,
+ }
+ 
+ /// The depth clip and clamp of a draw through a viewport depth range past `[0, 1]`
+@@ -351,6 +354,7 @@
+     sample_mask: Option<u32>,
+     sample_locations: Vec<vk::SampleLocationEXT>,
+     depth_test: bool,
++    depth_bounds: bool,
+     depth_write: bool,
+     depth_compare: vk::CompareOp,
+     stencil_test: bool,
+@@ -623,6 +627,11 @@
+             )
+         };
+         let named = Making::new(part.kind()).text(&graphics.dynamic_states);
++        // Named only where tested, so every other pipeline keeps the name it had.
++        let named = match key.fixed.depth_bounds {
++            true => named.text(&"depth bounds"),
++            false => named,
++        };
+         // The vertex input part takes no pass; the others are made against it, and a record
+         // names it without its attachments' formats, which reach no stage's conversion through
+         // it (`PassShape::without_formats`).
+@@ -914,6 +923,7 @@
+         }
+         let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+             .depth_test_enable(self.depth_test)
++            .depth_bounds_test_enable(self.depth_bounds)
+             .depth_write_enable(self.depth_write)
+             .depth_compare_op(self.depth_compare)
+             .stencil_test_enable(self.stencil_test)
+@@ -1047,6 +1057,7 @@
+             .dynamic_states
+             .iter()
+             .map(|&state| state.into())
++            .chain(key.fixed.depth_bounds.then_some(vk::DynamicState::DEPTH_BOUNDS))
+             .collect();
+         let dynamic_strides = dynamic.contains(&vk::DynamicState::VERTEX_INPUT_BINDING_STRIDE);
+         let input = &pipeline.vertex_input;
+@@ -1224,6 +1235,7 @@
+                 })
+                 .collect(),
+             depth_test: ds.depth_test_enable,
++            depth_bounds: key.fixed.depth_bounds,
+             depth_write: ds.depth_write_enable,
+             depth_compare: ds.depth_compare_op.into(),
+             stencil_test: ds.stencil_test_enable,
+@@ -1576,6 +1588,7 @@
+             masks_color: false,
+             provoking_last: false,
+             line_width: 1.0_f32.to_bits(),
++            depth_bounds: false,
+         }
+     }
+ 
+--- a/crates/metal2vulkan-runtime/src/pipeline/libraries.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline/libraries.rs
+@@ -394,7 +394,7 @@
+         let library = Library::new();
+         std::thread::scope(|scope| {
+             let library = &library;
+-            let maker = exit_guard::spawn_scoped(scope, Builder::new(), move || {
++            let maker = exit_guard::spawn_scoped(scope, Builder::new().stack_size(super::DRIVER_STACK), move || {
+                 library.made(|| panic!("a making panics"))
+             })
+             .unwrap();
+@@ -412,7 +412,7 @@
+         let (returned, has_returned) = mpsc::channel();
+         std::thread::scope(|scope| {
+             let library = &library;
+-            let maker = exit_guard::spawn_scoped(scope, Builder::new(), move || {
++            let maker = exit_guard::spawn_scoped(scope, Builder::new().stack_size(super::DRIVER_STACK), move || {
+                 library.made(|| {
+                     started.send(()).unwrap();
+                     finishing.recv_timeout(WAIT).unwrap();
+@@ -421,7 +421,7 @@
+             })
+             .unwrap();
+             has_started.recv_timeout(WAIT).unwrap();
+-            let waiter = exit_guard::spawn_scoped(scope, Builder::new(), move || {
++            let waiter = exit_guard::spawn_scoped(scope, Builder::new().stack_size(super::DRIVER_STACK), move || {
+                 let made = library.made(|| panic!("a library being made is made again"));
+                 returned.send(()).unwrap();
+                 made
+@@ -451,7 +451,7 @@
+         let (waiting, is_waiting) = mpsc::channel();
+         std::thread::scope(|scope| {
+             let (library, turns) = (&library, &turns);
+-            let maker = exit_guard::spawn_scoped(scope, Builder::new(), move || {
++            let maker = exit_guard::spawn_scoped(scope, Builder::new().stack_size(super::DRIVER_STACK), move || {
+                 let _turn = waited_turn(turns, ticket());
+                 library.made(|| {
+                     started.send(()).unwrap();
+@@ -461,7 +461,7 @@
+             })
+             .unwrap();
+             has_started.recv_timeout(WAIT).unwrap();
+-            let waiter = exit_guard::spawn_scoped(scope, Builder::new(), move || {
++            let waiter = exit_guard::spawn_scoped(scope, Builder::new().stack_size(super::DRIVER_STACK), move || {
+                 let _turn = waited_turn(turns, ticket());
+                 waiting.send(()).unwrap();
+                 let made = library.made(|| panic!("a library being made is made again"));
+--- a/crates/metal2vulkan-runtime/src/pipeline/mod.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline/mod.rs
+@@ -146,6 +146,10 @@
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, Mutex, OnceLock, Weak};
+ 
++/// The stack of a thread that builds pipelines: the driver's compiler recurses deeper on a large
++/// fragment function than the 2 MiB of a thread of std's holds.
++pub(crate) const DRIVER_STACK: usize = 16 << 20;
++
+ /// The `maxTotalThreadsPerThreadgroup` a compute or tile state answers. `required` is the size
+ /// its descriptor requires, `None` where it requires none (Metal's all-zero size), and `compiled`
+ /// is the compiled pipeline's answer on this device. Where a size is required, the answer is its
+--- a/crates/metal2vulkan-runtime/src/pipeline/pool.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline/pool.rs
+@@ -362,7 +362,9 @@
+         drop(state);
+         let shared = Arc::clone(&self.shared);
+         let started = exit_guard::spawn(
+-            std::thread::Builder::new().name("metal2vulkan-pipelines".into()),
++            std::thread::Builder::new()
++                .name("metal2vulkan-pipelines".into())
++                .stack_size(super::DRIVER_STACK),
+             move || serve(&shared),
+         );
+         if started.is_ok() {
+@@ -548,7 +550,9 @@
+             drop(state);
+             let shared = Arc::clone(self.0);
+             let started = exit_guard::spawn(
+-                std::thread::Builder::new().name("metal2vulkan-pipelines".into()),
++                std::thread::Builder::new()
++                .name("metal2vulkan-pipelines".into())
++                .stack_size(super::DRIVER_STACK),
+                 move || serve(&shared),
+             );
+             if started.is_err() {
+--- a/crates/metal2vulkan-runtime/src/render/call_checks.rs
++++ b/crates/metal2vulkan-runtime/src/render/call_checks.rs
+@@ -109,6 +109,35 @@
+         self.stores_set = false;
+     }
+ 
++    /// These checks made those of an encoder of `layout`'s pass that is not opened yet
++    /// (`render/deferral.rs`): the state `RenderLowering::assemble` starts from.
++    pub(super) fn reset_unopened(&mut self, layout: &PassLayout) {
++        for table in &mut self.tables {
++            table.clear();
++        }
++        self.pipeline = None;
++        *self.state = EncoderState::metal_defaults(layout.extent);
++        *self.amplification = Amplification::default();
++        self.layout.clone_from(layout);
++        self.rate_map = None;
++        self.settled = None;
++        self.stores_set = false;
++    }
++
++    /// The checks [`reset_unopened`](Self::reset_unopened) makes, new.
++    pub(super) fn unopened(layout: &PassLayout) -> CallChecks {
++        CallChecks {
++            tables: Default::default(),
++            pipeline: None,
++            state: Versioned::new(EncoderState::metal_defaults(layout.extent)),
++            amplification: Versioned::new(Amplification::default()),
++            layout: layout.clone(),
++            rate_map: None,
++            settled: None,
++            stores_set: false,
++        }
++    }
++
+     /// Whether the encoder's end is to be lowered inside `end_encoding`, which then returns its
+     /// refusal: where the end makes one of Metal's checks of its own, which the call returns. The
+     /// end checks the depth/stencil attachment's store actions as they stand then (one still
+@@ -301,6 +330,10 @@
+             C::TriangleFillMode(mode) => {
+                 let profile = device.compile_device().profile();
+                 self.state.set_fill_mode(*mode, profile).map(logged)
++            }
++            C::DepthBounds(bounds) => {
++                self.state.set_depth_bounds(*bounds);
++                Ok(Checked::Logged)
+             }
+             C::BlendColor(color) => {
+                 self.state.set_blend_color(*color);
+--- a/crates/metal2vulkan-runtime/src/render/deferral.rs
++++ b/crates/metal2vulkan-runtime/src/render/deferral.rs
+@@ -71,12 +71,13 @@
+ use super::lowering_worker::{self, LoweringWorker};
+ use super::queued_commits::QueuedCommits;
+ use super::replay::{render, DrawIndexed};
+-use super::{Lowering, RenderCall, RenderCommandEncoder, RenderLowering};
++use super::{carried, color_groups, Lowering, RenderCall, RenderCommandEncoder, RenderLowering};
+ use crate::command_buffer::{CommandBuffer, WeakCommandBuffer};
+ use crate::device::{lock, Device};
+ use crate::error::{internal, EncoderCall, Error};
+ use crate::exit_guard;
+ use crate::live_bind::LiveBind;
++use crate::render_pass::{self, PassLayout, RenderPassDescriptor};
+ use crate::replay::CallLog;
+ use metal2vulkan::device::RenderLoweringPolicy;
+ use std::collections::VecDeque;
+@@ -135,7 +136,7 @@
+     /// one refused failing the command buffer, and none after it lowered; counted as lowered on
+     /// the lowering thread (`by_thread`) or the program's.
+     fn lower(&self, lowerer: &mut Lowerer, by_thread: bool) {
+-        let Lowerer { lowering, refused } = lowerer;
++        let Lowerer { lowering, refused, .. } = lowerer;
+         let Some(lowering) = lowering else {
+             return;
+         };
+@@ -232,8 +233,32 @@
+     }
+ }
+ 
++/// Opens an encoder whose call returned before (`CommandBuffer::render_encoder_later`): its
++/// lowering, or its command buffer, failed, where it did not open.
++type Opener = Box<dyn FnOnce() -> Result<Lowering, CommandBuffer> + Send>;
++
++impl Lowerer {
++    /// Open the encoder where its call left that: before the first of its calls is lowered.
++    fn open(&mut self) {
++        let Some(opener) = self.opener.take() else {
++            return;
++        };
++        match opener() {
++            Ok(lowering) => self.lowering = Some(lowering),
++            Err(command_buffer) => {
++                self.unopened = Some(command_buffer);
++                self.refused = true;
++            }
++        }
++    }
++}
++
+ /// A slot's lowering, and whether it refused a call.
+ struct Lowerer {
++    /// The encoder's opening, left to the thread that first lowers a call of it.
++    opener: Option<Opener>,
++    /// The command buffer of an encoder that did not open, until its end.
++    unopened: Option<CommandBuffer>,
+     /// Its encoder's lowering, with its bind state: `None` once the encoder ended, and in a slot
+     /// not taken.
+     lowering: Option<Lowering>,
+@@ -336,6 +361,14 @@
+ /// slot's locks, since its drop may give the slot back (an end in flight the command buffer
+ /// held, `CommandBuffer::hold_end`).
+ fn end_lowering(lowerer: &mut Lowerer, at: u32, by_thread: bool) -> Option<CommandBuffer> {
++    if let Some(command_buffer) = lowerer.unopened.take() {
++        let shared = command_buffer.device().shared();
++        shared.counts.render_log_end_lowered(by_thread);
++        if let Some(worker) = shared.deferred.started() {
++            worker.end_done();
++        }
++        return Some(command_buffer);
++    }
+     let mut lowering = lowerer.lowering.take()?;
+     let command_buffer = lowering.core.command_buffer().clone();
+     let shared = lowering.core.device().shared();
+@@ -385,6 +418,7 @@
+                 self.handed_back.notify_all();
+                 let ended = exit_guard::lowering_program_calls(|| {
+                     let mut lowerer = lock(&self.lowerer);
++                    lowerer.open();
+                     if let Some(batch) = &turn.batch {
+                         batch.lower(&mut lowerer, true);
+                     }
+@@ -456,6 +490,7 @@
+         );
+         let state = &mut *guard;
+         let mut lowerer = lock(&self.lowerer);
++        lowerer.open();
+         for batch in state.handed.iter().chain([&state.filling]) {
+             batch.lower(&mut lowerer, false);
+         }
+@@ -494,7 +529,10 @@
+         // Before the slot is free, so no later encoder's lowering goes here.
+         let gone = {
+             let mut lowerer = lock(&self.lowerer);
++            // An encoder dropped unended abandons its command buffer: it opens for that.
++            lowerer.open();
+             lowerer.refused = false;
++            lowerer.unopened = None;
+             lowerer.lowering.take()
+         };
+         // An end handed and never lowered (its command buffer goes): room for the next.
+@@ -526,6 +564,106 @@
+     }
+ }
+ 
++thread_local! {
++    /// This thread opens an encoder whose call returned before ([`opening_now`]).
++    static OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// Whether this thread opens an encoder whose call returned before
++/// (`CommandBuffer::render_encoder_later`), which made the program's checks.
++pub(crate) fn opening_now() -> bool {
++    OPENING.with(std::cell::Cell::get)
++}
++
++/// How a slot's encoder begins: opened, or with its pass's layout and its opening, left to the
++/// thread that lowers its first call.
++enum Start<'a> {
++    Open(Lowering),
++    Later(&'a PassLayout, Opener),
++}
++
++impl CommandBuffer {
++    /// The encoder of `render_command_encoder`, its opening left to the lowering thread, so that
++    /// the program does not lower the end of the encoder before it: the descriptor and the command
++    /// buffer are checked here, and the opening takes that end along and lowers it first, on
++    /// whichever thread runs it. A failure of the opening fails the command buffer, as a refused
++    /// call does. `None` where it is to open in its call: where no call is logged, where the pass
++    /// has a rate map or draws in color groups, and while a buffer is detached.
++    pub(super) fn render_encoder_later(
++        &self,
++        descriptor: &RenderPassDescriptor,
++    ) -> Result<Option<RenderCommandEncoder>, Error> {
++        const CALL: &str = "render_command_encoder";
++        let device = self.device();
++        let shared = device.shared();
++        if device.compile_device().policy().render_lowering != RenderLoweringPolicy::Worker
++            || lowering_worker::on_the_thread()
++            || lowering::current().is_some()
++            || descriptor.rasterization_rate_map.is_some()
++            || shared.rebinds.any_detached_now()
++            || exit_guard::closed()
++            || !shared.deferred.worker().is_some_and(LoweringWorker::runs)
++        {
++            return Ok(None);
++        }
++        let layout = {
++            let taken = render_pass::surface_stencil_loads(descriptor);
++            render_pass::layout(CALL, self, &taken)?
++        };
++        if layout.fails_command_buffer.is_some() || color_groups::grouping(device, &layout).is_some()
++        {
++            return Ok(None);
++        }
++        let before = self.open_later(CALL)?;
++        let (command_buffer, given) = (self.clone(), descriptor.clone());
++        let opener: Opener = Box::new(move || {
++            if let Some(before) = before {
++                before.finish();
++            }
++            let handed = carried::Handed {
++                carried: command_buffer.take_carried(),
++                none_kept: command_buffer.take_none_kept(),
++            };
++            let identity = EncoderCall::new("renderCommandEncoderWithDescriptor:", 0);
++            let outer = OPENING.with(|opening| opening.replace(true));
++            let opened = lowering::during(identity, || {
++                let _for = command_buffer.notices_for();
++                command_buffer.open_render(&given, None, None, handed)
++            });
++            OPENING.with(|opening| opening.set(outer));
++            let refused = lowering::take_refusal();
++            let opened = match (opened, refused) {
++                (Ok(_), Some(notice)) => Err(Error::Degraded(Box::new(notice))),
++                (opened, _) => opened,
++            };
++            match opened {
++                Ok(lowering) => {
++                    // The lowering holds the command buffer: this is not its last handle.
++                    drop(command_buffer);
++                    Ok(lowering)
++                }
++                Err(error) => {
++                    command_buffer.state().refuse_end(identity, error);
++                    Err(command_buffer)
++                }
++            }
++        });
++        let slot = shared.deferred.take_with(Start::Later(&layout, opener));
++        let logged = Logged {
++            slot,
++            device: device.clone(),
++            command_buffer: self.downgrade(),
++            at_call: false,
++        };
++        Ok(Some(RenderCommandEncoder {
++            own: None,
++            logged: Some(logged),
++            next: 0,
++            unshared: PhantomData,
++        }))
++    }
++}
++
+ /// A device's slots for its render encoders' lowerings (the module docs): every slot it made,
+ /// each taken by an open encoder or kept for the next; and its lowering thread, started with the
+ /// first batch an encoder hands off.
+@@ -539,6 +677,11 @@
+     /// A slot for `lowering`'s encoder, which logs its calls, with its checks at the call: one
+     /// kept, its checks' room reused, else a new one.
+     fn take(&self, lowering: Lowering) -> Arc<LoweringSlot> {
++        self.take_with(Start::Open(lowering))
++    }
++
++    /// [`take`](Self::take) a slot for an encoder that `start` says how to begin.
++    fn take_with(&self, start: Start<'_>) -> Arc<LoweringSlot> {
+         let mut slots = lock(&self.slots);
+         let kept = slots.iter().find(|slot| !lock(&slot.state).taken).cloned();
+         let slot = match kept {
+@@ -561,6 +704,8 @@
+                         late: None,
+                     }),
+                     lowerer: Mutex::new(Lowerer {
++                        opener: None,
++                        unopened: None,
+                         lowering: None,
+                         refused: false,
+                     }),
+@@ -574,11 +719,18 @@
+         state.taken = true;
+         drop(slots);
+         state.checking = true;
+-        match &mut state.checks {
+-            Some(checks) => checks.reset(&lowering),
+-            None => state.checks = Some(CallChecks::new(&lowering)),
++        match (&mut state.checks, &start) {
++            (Some(checks), Start::Open(lowering)) => checks.reset(lowering),
++            (Some(checks), Start::Later(layout, _)) => checks.reset_unopened(layout),
++            (None, Start::Open(lowering)) => state.checks = Some(CallChecks::new(lowering)),
++            (None, Start::Later(layout, _)) => state.checks = Some(CallChecks::unopened(layout)),
+         }
+-        lock(&slot.lowerer).lowering = Some(lowering);
++        let mut lowerer = lock(&slot.lowerer);
++        match start {
++            Start::Open(lowering) => lowerer.lowering = Some(lowering),
++            Start::Later(_, opener) => lowerer.opener = Some(opener),
++        }
++        drop(lowerer);
+         drop(state);
+         slot
+     }
+@@ -942,6 +1094,9 @@
+         };
+         let slot = Arc::clone(&logged.slot);
+         let held = logged.command_buffer.upgrade();
++        if let Some(command_buffer) = &held {
++            command_buffer.opened_later_ends();
++        }
+         let worker = held.as_ref().and_then(|command_buffer| {
+             let shared = command_buffer.device().shared();
+             shared.deferred.worker().filter(|worker| worker.runs())
+--- a/crates/metal2vulkan-runtime/src/render/draw_shape.rs
++++ b/crates/metal2vulkan-runtime/src/render/draw_shape.rs
+@@ -594,6 +594,8 @@
+                 .depth_range(graphics.writes_viewport_index, bias)?,
+             (false, _) => None,
+         };
++        // A device without the test draws as with no bounds set (`Device::has_depth_bounds`).
++        fixed.depth_bounds = fixed.depth_bounds && self.device.has_depth_bounds();
+         let depth = compensation.and_then(|c| c.depth);
+         fixed.depth_clamp |= fixed.depth_range.is_some() || depth.is_some();
+         Ok(())
+@@ -663,6 +665,7 @@
+             stencil_reference: self.state.stencil_reference(),
+             depth_bias,
+             blend_color: self.state.blend_color(),
++            depth_bounds: self.state.depth_bounds(),
+             draws: 1,
+             region_box: None,
+         };
+--- a/crates/metal2vulkan-runtime/src/render/replay.rs
++++ b/crates/metal2vulkan-runtime/src/render/replay.rs
+@@ -195,6 +195,7 @@
+     DepthClipMode(DepthClipMode),
+     TriangleFillMode(TriangleFillMode),
+     BlendColor([f32; 4]),
++    DepthBounds([f32; 2]),
+     TessellationFactorBuffer(Option<Buffer>, u64, u64),
+     TessellationFactorScale(f32),
+     VertexAmplificationCount(u64, Option<Box<[VertexAmplificationViewMapping]>>),
+@@ -474,6 +475,7 @@
+             C::DepthClipMode(_) => "setDepthClipMode:",
+             C::TriangleFillMode(_) => "setTriangleFillMode:",
+             C::BlendColor(_) => "setBlendColorRed:green:blue:alpha:",
++            C::DepthBounds(_) => "setDepthTestMinBound:maxBound:",
+             C::TessellationFactorBuffer(..) => "setTessellationFactorBuffer:offset:instanceStride:",
+             C::TessellationFactorScale(_) => "setTessellationFactorScale:",
+             C::VertexAmplificationCount(..) => "setVertexAmplificationCount:viewMappings:",
+@@ -929,6 +931,10 @@
+         C::DepthBias(bias, slope, clamp) => encoder.set_depth_bias(*bias, *slope, *clamp),
+         C::DepthClipMode(mode) => encoder.set_depth_clip_mode(*mode),
+         C::TriangleFillMode(mode) => encoder.set_triangle_fill_mode(*mode),
++        C::DepthBounds([min, max]) => {
++            encoder.set_depth_bounds(*min, *max);
++            Ok(())
++        }
+         C::BlendColor([red, green, blue, alpha]) => {
+             encoder.set_blend_color(*red, *green, *blue, *alpha);
+             Ok(())
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -451,7 +451,7 @@
+ pub(crate) use bound::dynamic_compares;
+ use bound::{Bound, EqualShapes, Now, Recorded};
+ pub(crate) use carried::{Carried, NoneKept};
+-pub(crate) use deferral::{lowering, DeferredEncoders, EndInFlight};
++pub(crate) use deferral::{lowering, opening_now, DeferredEncoders, EndInFlight};
+ use deferral::{Logged, OwnLowering};
+ #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
+ pub(crate) use deferral::{BATCH_CALLS, HANDED_BATCHES};
+@@ -986,6 +986,8 @@
+     /// The depth bias's factors and the command they record by.
+     depth_bias: DepthBiasRecord,
+     blend_color: [f32; 4],
++    /// The depth bounds, recorded where its pipeline tests them (`FixedState::depth_bounds`).
++    depth_bounds: [f32; 2],
+     /// The draws one command records: 1 for a plain draw, and the regions of a rate-mapped pass a
+     /// multi-draw records several at a time (`rate_mapped_pass.rs`, `MultiDraws`), each through
+     /// the viewport and scissor at its index, at most its viewports; or, through a region-copy
+@@ -1022,6 +1024,7 @@
+             && self.stencil_reference == other.stencil_reference
+             && self.depth_bias == other.depth_bias
+             && self.blend_color == other.blend_color
++            && self.depth_bounds == other.depth_bounds
+             && self.draws == other.draws
+             && self.region_box == other.region_box
+     }
+@@ -2225,6 +2228,9 @@
+         descriptor: &RenderPassDescriptor,
+     ) -> Result<RenderCommandEncoder, Error> {
+         let _for = self.notices_for();
++        if let Some(encoder) = self.render_encoder_later(descriptor)? {
++            return Ok(encoder);
++        }
+         // The last render encoder's end, where its call left it to the device's lowering thread,
+         // and the kept draw it carried, or its end where it kept none (`render/carried.rs`),
+         // which nothing came between.
+@@ -2292,7 +2298,7 @@
+         let shape = PassShape::of(&layout)?;
+         let compatible = render_target::shared_compatible_pass(device, &shape)?;
+         if again.is_none() {
+-            if let Some(problem) = self.state().refusal() {
++            if let Some(problem) = self.state().opening_refusal() {
+                 return Err(invalid(CALL, problem));
+             }
+         }
+@@ -3744,6 +3750,12 @@
+         self.state.set_fill_mode(mode, profile)
+     }
+ 
++    /// The lowering of [`RenderCommandEncoder::set_depth_bounds`].
++    pub(crate) fn set_depth_bounds(&mut self, min: f32, max: f32) {
++        self.log_restating(|_| RenderCall::DepthBounds([min, max]));
++        self.state.set_depth_bounds([min, max]);
++    }
++
+     /// The lowering of [`RenderCommandEncoder::set_blend_color`].
+     pub(crate) fn set_blend_color(&mut self, red: f32, green: f32, blue: f32, alpha: f32) {
+         self.log_restating(|_| RenderCall::BlendColor([red, green, blue, alpha]));
+@@ -13159,6 +13171,15 @@
+         }
+     }
+ 
++    /// `setDepthTestMinBound:maxBound:`: a fragment passes only where the depth its attachment
++    /// holds is within the bounds. The device must have it (`Device::has_depth_bounds`).
++    pub fn set_depth_bounds(&mut self, min: f32, max: f32) {
++        match self.lowers_at_call() {
++            true => self.at_call_unit(|lowering| lowering.set_depth_bounds(min, max)),
++            false => self.defer_unit(|_| RenderCall::DepthBounds([min, max])),
++        }
++    }
++
+     /// `setBlendColorRed:green:blue:alpha:`.
+     pub fn set_blend_color(&mut self, red: f32, green: f32, blue: f32, alpha: f32) {
+         match self.lowers_at_call() {
+@@ -13927,6 +13948,11 @@
+                         }
+                     }
+                 }
++            }
++            // Dynamic only in the pipelines that test them, so no other draw records them.
++            if s.fixed.depth_bounds {
++                raw.cmd_set_depth_bounds(cb, s.depth_bounds[0], s.depth_bounds[1]);
++                recorded += 1;
+             }
+             if let Some(pair) = &self.pair {
+                 pair.record(raw, cb, self.layout);
+--- a/crates/metal2vulkan-runtime/src/render_state.rs
++++ b/crates/metal2vulkan-runtime/src/render_state.rs
+@@ -223,6 +223,8 @@
+     /// What Metal's depth bias, slope scale and clamp do to a triangle's depth.
+     depth_bias: DepthBiasEffect,
+     blend_color: [f32; 4],
++    /// `setDepthTestMinBound:maxBound:`; Metal's default, `[0, 1]`, tests nothing.
++    depth_bounds: [f32; 2],
+     /// `setAlphaTestReferenceValue:` (SPI); `None` until set, which Metal's test compares as 1.
+     alpha_test_reference: Option<f32>,
+     fill_mode: TriangleFillMode,
+@@ -262,6 +264,7 @@
+                 clamp: 0.0,
+             },
+             blend_color: [0.0; 4],
++            depth_bounds: [0.0, 1.0],
+             alpha_test_reference: None,
+             fill_mode: TriangleFillMode::Fill,
+             clip_mode: DepthClipMode::Clip,
+@@ -285,6 +288,7 @@
+             stencil_reference,
+             depth_bias,
+             blend_color,
++            depth_bounds,
+             alpha_test_reference,
+             fill_mode,
+             clip_mode,
+@@ -305,6 +309,7 @@
+             && *stencil_reference == other.stencil_reference
+             && depth_bias.same_bits(&other.depth_bias)
+             && blend_color.map(f32::to_bits) == other.blend_color.map(f32::to_bits)
++            && depth_bounds.map(f32::to_bits) == other.depth_bounds.map(f32::to_bits)
+             && alpha_test_reference.map(f32::to_bits)
+                 == other.alpha_test_reference.map(f32::to_bits)
+             && *fill_mode == other.fill_mode
+@@ -470,6 +475,11 @@
+         self.blend_color = color;
+     }
+ 
++    /// `setDepthTestMinBound:maxBound:`, within the depths Vulkan's test takes.
++    pub(super) fn set_depth_bounds(&mut self, bounds: [f32; 2]) {
++        self.depth_bounds = bounds.map(|bound| bound.clamp(0.0, 1.0));
++    }
++
+     /// `setAlphaTestReferenceValue:` (SPI), which a pipeline with the private alpha test compares
+     /// its fragments' alpha against (`BindState::alpha_test_reference`).
+     pub(super) fn set_alpha_test_reference(&mut self, value: f32) {
+@@ -1082,6 +1092,10 @@
+         self.blend_color
+     }
+ 
++    pub(super) fn depth_bounds(&self) -> [f32; 2] {
++        self.depth_bounds
++    }
++
+     /// The alpha test reference; `None` where the encoder never set it.
+     pub(super) fn alpha_test_reference(&self) -> Option<f32> {
+         self.alpha_test_reference
+@@ -1214,6 +1228,7 @@
+             masks_color: false,
+             provoking_last: false,
+             line_width: 1.0_f32.to_bits(),
++            depth_bounds: self.depth_bounds != [0.0, 1.0],
+         })
+     }
+ }
+
+--- a/xnu-m2v-bridge/src/lib.rs
++++ b/xnu-m2v-bridge/src/lib.rs
+@@ -4150,10 +4150,7 @@
+ 
+ #[no_mangle]
+ pub extern "C" fn xm2v_device_supports_depth_bounds(dev: *const Device) -> bool {
+-    guard(false, || { // MEASURING ONLY: depth bounds is missing in this source
+-        get(dev)?;
+-        Ok(false)
+-    })
++    guard(false, || Ok(get(dev)?.has_depth_bounds()))
+ }
+ 
+ #[no_mangle]
+@@ -4163,8 +4160,12 @@
+     max_bound: f32,
+ ) -> bool {
+     guard(false, || {
+-        get_mut(enc)?;
+-        Err(format!("set_depth_bounds {min_bound} {max_bound}: missing in this source"))
++        let enc = get_mut(enc)?;
++        if min_bound.is_nan() || max_bound.is_nan() {
++            return Err(format!("depth bounds {min_bound} {max_bound}"));
++        }
++        enc.set_depth_bounds(min_bound, max_bound);
++        Ok(true)
+     })
+ }
+ 

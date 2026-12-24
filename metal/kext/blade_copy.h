@@ -10,7 +10,8 @@
 // processor's cache in place of what the graphics chip wrote to memory.
 struct BladeBlank { size_t lines, first, last; };		// first and last: bytes from the start
 
-static inline BladeBlank bladeScreenCopy(void *to, const void *from, size_t size)
+// Without the last fence: whoever copies many rows makes one at the end.
+static inline BladeBlank bladeScreenStore(void *to, const void *from, size_t size)
 {
 	BladeBlank blank = { 0, 0, 0 };
 	uint8_t *d = (uint8_t *)to;
@@ -39,8 +40,19 @@ static inline BladeBlank bladeScreenCopy(void *to, const void *from, size_t size
 		for (uintptr_t line = (uintptr_t)(d + whole) & ~(uintptr_t)63; line < (uintptr_t)(d + size); line += 64)
 			__asm__ volatile("clflush (%0)" :: "r"(line) : "memory");
 	}
+	return blank;
+}
+
+static inline BladeBlank bladeScreenCopy(void *to, const void *from, size_t size)
+{
+	const BladeBlank blank = bladeScreenStore(to, from, size);
 	__asm__ volatile("sfence" ::: "memory");
 	return blank;
+}
+
+static inline uint32_t bladeTenToEight(uint32_t p)
+{
+	return 0xff000000u | (p >> 22 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 2 & 255);
 }
 
 // The processor forgets its copies of these lines and reads memory next time.
@@ -61,12 +73,13 @@ static inline BladeBlank bladeRowsCopy(void *to, size_t toRow, const void *from,
 	if (toRow == line && fromRow == line) return bladeScreenCopy(to, from, line * rows);
 	BladeBlank all = { 0, 0, 0 };
 	for (size_t y = 0; y < rows; y++) {
-		const BladeBlank b = bladeScreenCopy((uint8_t *)to + y * toRow, (const uint8_t *)from + y * fromRow, line);
+		const BladeBlank b = bladeScreenStore((uint8_t *)to + y * toRow, (const uint8_t *)from + y * fromRow, line);
 		if (!b.lines) continue;
 		if (!all.lines) all.first = y * line + b.first;
 		all.last = y * line + b.last;
 		all.lines += b.lines;
 	}
+	__asm__ volatile("sfence" ::: "memory");
 	return all;
 }
 

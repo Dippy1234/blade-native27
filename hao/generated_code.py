@@ -1126,3 +1126,18 @@ edit('src/loader/runtime.c',('static inline __attribute__((always_inline)) int n
     seg->nc_target = target;
     seg->nc_key = 0;
 '''))
+# --- USB sticks and SSDs with FAT or exFAT. macOS 27.3.1's disk service (diskarbitrationd, ARM only) opens them through FSKit, whose mount never ends on our kernel: its lifs driver
+# is an older macOS's. The kernel has Apple's own msdos and exfat drivers; the service takes them when these two feature flags are off (DASupport.m, Apple's source). macOS reads its
+# flags from a table made at start-up, which outside Apple does not follow /Library/Preferences/FeatureFlags. So a program we translate hears "off" for these two and the truth for all others.
+edit('src/loader/runtime.c',('static bool native_sym(void *h, const char *name, bool flat, uint64_t *addr)\n{\n','''static bool (*feature_real)(const char *domain, const char *feature);
+static bool feature_enabled(const char *domain, const char *feature)
+{
+    if (domain && feature && ((!strcmp(domain, "DiskArbitration") && !strcmp(feature, "FSKitModulesProbe")) ||
+                              (!strcmp(domain, "FSKit") && !strcmp(feature, "msdosUseFSKitModule")))) return false;
+    return feature_real(domain, feature);
+}
+
+static bool native_sym(void *h, const char *name, bool flat, uint64_t *addr)
+{
+'''),
+('    if (!p) return false;\n    if (hao_ffi_native(name, p, addr)) {\n','    if (!p) return false;\n    if (!strcmp(name, "__os_feature_enabled_impl") && p != (void *)feature_enabled) { feature_real = p; p = feature_enabled; }\n    if (hao_ffi_native(name, p, addr)) {\n'))

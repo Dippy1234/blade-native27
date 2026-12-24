@@ -18,6 +18,8 @@ from blade_cpu import archive
 from drivers import DESKTOP_PROVIDERS
 # The Surface's macOS 27 as a daily system: disk images (.dmg, "error 153" without it, 2026-12-21), FAT and exFAT sticks and
 # cards (the BLADE stick's own BLADE-DATA showed in /Volumes but could not be read), CD/DVD images inside some .dmg files.
+# USB hubs, and with them everything behind a dock or a monitor's USB sockets (without it only the hub itself shows, 2026-12-24).
+SURFACE_HUBS=('AppleUSBHub','AppleUSBHostMergeProperties')
 SURFACE_DISKS=('AppleDiskImages2','msdosfs','exfat','cd9660','udf')
 import trackpad_kexts
 import surface_kexts
@@ -28,6 +30,7 @@ import camera_kext
 import light_kext
 import lid_kext
 import nvidia_kext
+import thunder_kext
 import sound_kexts
 import surface_stage
 import wireless_kexts
@@ -487,13 +490,21 @@ DARWIN27_UNITS = {
          '#define BLADE_PSHM_MASK ((vm_map_offset_t)0x3fff)\nint\npshm_truncate(\n'),
     ],
     'extra/kern_exec.o': [
-        ('__attribute__((noinline))\nstatic int\nexec_extract_strings(','#include "darwin27/log_env.inc"\n__attribute__((noinline))\nstatic int\nexec_extract_strings('),
+        ('__attribute__((noinline))\nstatic int\nexec_extract_strings(','#include "darwin27/log_env.inc"\n#include "darwin27/spotlight_env.inc"\n__attribute__((noinline))\nstatic int\nexec_extract_strings('),
         ('\timgp->ip_endargv = imgp->ip_strendp;\n\timgp->ip_envc = 0;\n','''	imgp->ip_endargv = imgp->ip_strendp;
 	imgp->ip_envc = 0;
 	blade_setup_files(imgp);
 	if (blade_skip_wanted(imgp)) {
 		error = EPERM;
 		goto bad;
+	}
+	if (blade_spot_wanted(imgp->ip_strings) && imgp->ip_argspace > 256 && blade_spot_file()) {
+		error = exec_add_user_string(imgp, CAST_USER_ADDR_T(BLADE_SPOT_ENV), UIO_SYSSPACE, TRUE);
+		if (error) {
+			goto bad;
+		}
+		imgp->ip_argspace -= new_ptr_size;
+		imgp->ip_envc++;
 	}
 	if (blade_log_wanted(imgp) && imgp->ip_argspace > 256) {
 		error = exec_add_user_string(imgp, CAST_USER_ADDR_T("OS_ACTIVITY_DT_MODE=YES"), UIO_SYSSPACE, TRUE);
@@ -1019,10 +1030,10 @@ def main():
     # The Surface's internal 2 TB drive (WD 15b7:5015): Apple's NVMe driver, so Recovery's installer can see it (owner chose
     # to erase it for macOS 27, 2026-12-21). The firmware still parks it before the handoff; the driver resets it. Blade
     # builds never get it (the Arch NVMe stays invisible to macOS there).
-    providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS) if options.surface else ())) \
+    providers = (*DESKTOP_PROVIDERS,*(('tmpfs',) if options.recovery else ()),*(('IONVMeFamily',*SURFACE_DISKS,*(() if options.recovery else (*SURFACE_HUBS,*thunder_kext.APPLE))) if options.surface else ())) \
         if options.desktop else ()
     collection = build_collection(kernel,folder/'collection',*(((*DARWIN27,*((*DISK_IMAGES,*MODEL,*(() if options.recovery else bluetooth_kext.HOOK)) if options.surface and options.desktop else ())),providers) if options.launchd else ()),
-                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [*([bluetooth_kext.kext(folder)] if options.desktop else []),battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*([lid_kext.kext(folder)] if options.desktop else []),*([nvidia_kext.kext(folder)] if options.desktop and os.environ.get('BLADE_NVIDIA') else []),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
+                                  own=[*([*surface_kexts.bundles(),touch_kext.kext(folder),*([] if options.recovery else [*([bluetooth_kext.kext(folder)] if options.desktop else []),battery_kext.kext(folder),camera_kext.kext(folder),light_kext.kext(folder),*([lid_kext.kext(folder),thunder_kext.kext(folder)] if options.desktop else []),*([nvidia_kext.kext(folder)] if options.desktop and os.environ.get('BLADE_NVIDIA') else []),*sound_kexts.kexts(folder)])] if options.surface else trackpad_kexts.bundles()),*([*wireless_kexts.bundles(),metal_bundle.kext(folder,surface=options.surface)] if options.laptop else [])] if options.desktop else (),
                                   wifi27=not options.recovery)
     config = folder/'binding.h'
     config.write_text(firmware_binding)

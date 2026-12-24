@@ -36,6 +36,15 @@ int main(void){int r=many(1),bad=0;for(int i=0;i<20;i++){pid_t c=fork();if(!c)_e
         (at/'m.c').write_text(f'#include <dlfcn.h>\n#include <stdio.h>\nint main(void){{void*h=dlopen("{at}/out.dylib",RTLD_NOW|RTLD_LOCAL);if(!h)return 3;int(*a)(void)=dlsym(h,"inner"),(*b)(void)=dlsym(h,"outer");printf("%d %d %d\\n",a?a():-1,b?b():-1,dlsym(h,"no_such")==0);}}')
         cc('arm64','-dynamiclib','-install_name',at/'in.dylib',at/'in.c','-o',at/'in.dylib');cc('arm64','-dynamiclib','-install_name',at/'out.dylib',at/'out.c',at/'in.dylib','-o',at/'out.dylib')
         cc('arm64',at/'m.c','-o',at/'m');r=run(at/'m');self.assertEqual(r.stdout,'41 42 1\n',r.stderr)
+    def test_disk_service_uses_the_kernels_drivers(self):       # FAT and exFAT: two feature flags of macOS read as off, every other one as it is
+        at=self.at;(at/'f.c').write_text('''#include <stdbool.h>
+#include <stdio.h>
+extern bool _os_feature_enabled_impl(const char *, const char *);
+int main(void){const char *f[][2]={{"DiskArbitration","FSKitModulesProbe"},{"FSKit","msdosUseFSKitModule"},{"FSKit","useInlineData"},{"DiskArbitration","enableFSKitModules"},{"FSKit","FSKitModulesProbe"},{"SwiftUI","none"}};
+for(int i=0;i<6;i++)printf("%d",_os_feature_enabled_impl(f[i][0],f[i][1]));puts("");}''')
+        said={}
+        for arch in('arm64','x86_64'):cc(arch,at/'f.c','-Wl,-undefined,dynamic_lookup','-o',at/arch);said[arch]=run(at/arch).stdout.strip()
+        self.assertEqual(said['arm64'],'00'+said['x86_64'][2:],said)
     def test_own_signature_is_seen(self):                       # Rhino asks for it at its start
         at=self.at;(at/'s.c').write_text('''#include <Security/Security.h>
 #include <stdio.h>

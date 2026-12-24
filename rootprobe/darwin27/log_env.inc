@@ -56,6 +56,9 @@ blade_skip_wanted(struct image_params *imgp)
 	}
 }
 
+#include <kern/ipc_mig.h>
+extern mach_msg_return_t mach_msg_send_from_kernel_proper(mach_msg_header_t *msg, mach_msg_size_t send_size);
+#include "lifs.inc"
 #include "account_files.inc"
 #ifdef BLADE_VM_DISK
 #include "vm_account.inc"

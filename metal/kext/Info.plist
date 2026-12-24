@@ -23,6 +23,14 @@
 <key>IONameMatch</key><string>blade-panel</string>
 <key>IOProbeScore</key><integer>10000</integer>
 <key>IOProviderClass</key><string>IOService</string>
+</dict>
+<key>BladeOutside</key><dict>
+<key>CFBundleIdentifier</key><string>local.blade.BladeMetal</string>
+<key>IOClass</key><string>BladeOutsideFramebuffer</string>
+<key>IOMatchCategory</key><string>IOFramebuffer</string>
+<key>IONameMatch</key><string>blade-outside</string>
+<key>IOProbeScore</key><integer>10000</integer>
+<key>IOProviderClass</key><string>IOService</string>
 </dict></dict>
 <key>OSBundleLibraries</key><dict>
 <key>com.apple.AppleGraphicsDeviceControl</key><string>1.0</string>

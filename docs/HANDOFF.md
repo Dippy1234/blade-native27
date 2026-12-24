@@ -4,6 +4,14 @@ Written 21 December 2026, last updated the same evening (latest state: macOS 27 
 stick; the owner now works from macOS on the Surface). Read this first, then `docs/SURFACE-GUIDE.md` (detail, commands) and `STATUS.md` (full history,
 newest at the bottom).
 
+## Newest (24 December 2026, evening)
+
+- macOS 27.3.1 (26C91) on the internal drive; kernels are built and installed on the Surface itself (`tools/install_main.sh`). The model name is the laptop's own, `SurfaceLaptopStudio1964,1`; the Mac names below are no longer used.
+- What works and what does not: the table at the top of `README.md`. Newest facts and measurements: the end of `STATUS.md`.
+- Running: our own build of the Metal translator (`translator/`). Which kernel runs: compare `sysctl kern.uuid` with the uuid of `build/surface-mount-N/kernel.mount-probe`.
+- Next: confirm the Spotlight addition, a quiet sleep (`tools/sleep_look.sh`), lower processor use of the window server, refresh rate choice and rotation for outside monitors.
+- **For another laptop:** nothing here starts unchanged. The disks, chips, ACPI tables and firmware addresses in the tools belong to our two laptops. Read before running, and never let a script write to a disk its owner has not named.
+
 ## 0. Newer than the rest of this file (22 December 2026)
 
 The Surface now builds its own kernels (`tools/rebuild.sh`), so section 5's "Building kernels ... still need the Blade" is out of date. Details: the end of `STATUS.md`.

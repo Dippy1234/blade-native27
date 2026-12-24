@@ -642,6 +642,8 @@ blade_gpu_holders(void)
 	}
 }
 
+static uint64_t blade_gpu_worked;               // ns with work on the chip since the start, for debug.blade_gpu_use
+
 static void
 blade_gpu_worker(void *, wait_result_t)
 {
@@ -696,6 +698,7 @@ blade_gpu_worker(void *, wait_result_t)
 		const uint64_t end = gpu_now(), took = end - start;
 		last = end;
 		busy += took;
+		__atomic_fetch_add(&blade_gpu_worked, took, __ATOMIC_RELAXED);
 		longest = took > longest ? took : longest;
 		lists++;
 		if (end - since > 10000000000ull) {
@@ -732,6 +735,17 @@ blade_gpu_rest_ask(unsigned int level)
 		IOLockWakeup(blade_gpu_mutex, &blade_gpu_event, false);
 		IOLockUnlock(blade_gpu_mutex);
 	}
+}
+
+// Reads no register, so it never wakes the graphics part.
+extern "C" void blade_gpu_use_look(uint64_t out[4]);
+extern "C" void
+blade_gpu_use_look(uint64_t out[4])
+{
+	out[0] = __atomic_load_n(&blade_gpu_worked, __ATOMIC_RELAXED);
+	out[1] = gpu_now();
+	out[2] = gpu_total;
+	out[3] = 0;
 }
 
 extern "C" void blade_gpu_rest_look(uint64_t out[8]);
@@ -892,7 +906,7 @@ blade_metal_publish(void)
 	void (*const say)(const char *, ...) = blade_say;
 	nub->setProperty("model", (void *)(uintptr_t)model, sizeof(model));
 	nub->setProperty("BladeSay", (void *)(uintptr_t)&say, sizeof(say));     // metal/kext takes it away again
-	void *flip[3] = {nullptr, nullptr, (void *)(uintptr_t)blade_frame_shown};
+	void *flip[6] = {nullptr, nullptr, (void *)(uintptr_t)blade_frame_shown, nullptr, nullptr};
 	(void)blade_flip_start((blade_flip_calls *)(void *)flip);
 	nub->setProperty("BladeFlip", (void *)flip, sizeof(flip));
 	IOReturn r = nub->attach(blade_gpu_service) ? kIOReturnSuccess : kIOReturnError;

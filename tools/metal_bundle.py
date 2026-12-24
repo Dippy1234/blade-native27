@@ -702,8 +702,20 @@ ACCELERATOR+=(("""		if (guessed && fAccel && fAccel->fSwapper) {
 			return kIOReturnSuccess;""","""		if (guessed && fAccel && fAccel->fSwapper) {
 			IOLockUnlock(fLock);
 			return kIOReturnNotReady;       // thrown away: BladeMetal.bundle need not prepare the next ones""",1),)
-ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); } bladeFlip;\n',1),
-    ('	uint8_t *dstBase = fFbHdr ? (fScanout + (size_t)nextSlot * fFbSlotStride) : fScanout;\n',"""	uint8_t *const hidden = bladeFlip.next && fVideo.v_rowBytes == fVideo.v_width * 4 ? bladeFlip.next() : nullptr;   // the kernel checked the chip's screen is this one
+ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); bool (*take)(void *, uint64_t, uint32_t, uint32_t, uint64_t); bool (*settled)(void); bool (*early)(void); } bladeFlip;\n',1),
+    ('	uint8_t *dstBase = fFbHdr ? (fScanout + (size_t)nextSlot * fFbSlotStride) : fScanout;\n',"""	bool direct = false;
+	if (bladeFlip.take && format == kFormatBGRA && width == fVideo.v_width && height == fVideo.v_height && base + height * rowBytes <= memory->getLength()) {
+		outsideWatchLive(fLastSurface);
+		if (fDirectWrong < 8) {
+			// The screen reads memory, not the processor's cache. The first one only after it was taken: while this is off, nothing is emptied.
+			if (fDirectLast) bladeForget(srcBase + base, rowBytes * height);
+			direct = bladeFlip.take(memory, base, (uint32_t)width, (uint32_t)height, rowBytes);
+			if (direct && !fDirectLast) bladeForget(srcBase + base, rowBytes * height);
+		}
+	}
+	fDirectLast = direct ? fLastSurface : 0;
+	fLatch = direct;
+	uint8_t *const hidden = !direct && bladeFlip.next && fVideo.v_rowBytes == fVideo.v_width * 4 ? bladeFlip.next() : nullptr;   // the kernel checked the chip's screen is this one
 	uint8_t *dstBase = hidden ? hidden : fScanout;
 """,1),
     ('	if (fFbHdr) {\n		__atomic_store_n(&fFbHdr->activeW',"""	if (hidden) bladeFlip.show();
@@ -793,7 +805,8 @@ ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const 
 			}
 		}
 	}""",
-     """	if (format == kFormatBGRA) {
+     """	if (direct) {
+	} else if (format == kFormatBGRA) {
 		if (width != fVideo.v_width || height != fVideo.v_height) {
 			if (base + height * rowBytes <= memory->getLength()) {
 				const uint64_t dw = fVideo.v_width, dh = fVideo.v_height;
@@ -1306,6 +1319,117 @@ PLUGIN+=(("""    Xm2vLibrary *lib = xm2v_library_new_with_data(xd, nsdata.bytes,
     if (!lib) {
 """,1),('#include "XnuCpuMetalShim.h"\n','#include "XnuCpuMetalShim.h"\n#include "old_copy.h"\n',1))
 
+# The outside monitors (metal/kext/BladeOutside.cpp): screens number 1 and 2 of this driver, each with a display pipe of its own. macOS takes a screen's number from
+# its place in the answer to 0x980 and asks 0x921 and 0x711 with that number first (IOPresentment, read from 27.3.1).
+ACCELERATOR+=(('#include "blade_copy.h"\nvoid XnuDisplayPipeUserClient::copySurface(','#include "blade_copy.h"\n#include "outside_show.inc"\nvoid XnuDisplayPipeUserClient::copySurface(',1),
+    ('struct AGDCClientState_t;\n','#include "outside.h"\nstruct AGDCClientState_t;\n',1),
+    ('	IOService *lookupFramebuffer();\n','	IOService *lookupFramebuffer();\n	IOService *fOutside[2] = {};\n	IOService *screenNumber(const unsigned long *in, unsigned long inSize);\n',1),
+    ('bool XnuAGDC::start(IOService *provider)\n',"""// The screen that a question's first word names; null: there is none of that number.
+IOService *XnuAGDC::screenNumber(const unsigned long *in, unsigned long inSize)
+{
+	uint32_t number = 0;
+	if (in && inSize >= sizeof(number)) memcpy(&number, in, sizeof(number));
+	if (number > 2) return nullptr;
+	if (!number) return lookupFramebuffer();
+	IOService *&place = fOutside[number - 1];
+	IOService *known = __atomic_load_n(&place, __ATOMIC_ACQUIRE);
+	if (!known) {
+		OSDictionary *match = IOService::serviceMatching("BladeOutsideFramebuffer");
+		OSIterator *found = match ? IOService::getMatchingServices(match) : nullptr;
+		if (match) match->release();
+		IOService *now = nullptr;
+		while (OSObject *next = found ? found->getNextObject() : nullptr) {
+			IOService *one = OSDynamicCast(IOService, next);
+			OSNumber *own = one ? OSDynamicCast(OSNumber, one->getProperty("BladeOutsideNumber")) : nullptr;
+			if (own && own->unsigned32BitValue() == number - 1) now = one;
+		}
+		if (now) {
+			now->retain();
+			if (__atomic_compare_exchange_n(&place, &known, now, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) known = now;
+			else now->release();
+		}
+		if (found) found->release();
+	}
+	return known;
+}
+
+bool XnuAGDC::start(IOService *provider)
+""",1),
+    ('			memcpy(dst + 0x3c, &fbPtr, sizeof(fbPtr));\n',"""			memcpy(dst + 0x3c, &fbPtr, sizeof(fbPtr));
+			for (unsigned long more = 1; more <= 2 && outCap >= 0x44 + 8 * more; more++) {
+				IOService *outside = screenNumber(&more, sizeof(more));
+				if (!outside) break;    // no empty places
+				numFB = (uint32_t)more + 1;
+				fbPtr = (uint64_t)(uintptr_t)outside;
+				memcpy(dst + 0x30, &numFB, sizeof(numFB));
+				memcpy(dst + 0x3c + 8 * more, &fbPtr, sizeof(fbPtr));
+			}
+""",1),
+    ('		IOService *fb = lookupFramebuffer();\n		if (!out || outCap != 0xb0) {\n','		IOService *fb = screenNumber(in, inSize);\n		if (!out || outCap != 0xb0) {\n',1),
+    ('	volatile bool fIOSurfaceScanout = false;\n','	volatile bool fIOSurfaceScanout = false;\n	BladeOutsideCalls fOutside[2] {};       // screens 1 and 2, once they were offered\n	volatile uint32_t fOutsideThere = 0;    // a bit each\n',1),
+    ('	return IOAccelerator::callPlatformFunction(name, wait, p1, p2, p3, p4);\n',"""	if (name && p1 && name->isEqualTo("BladeOutsideCalls")) {
+		const BladeOutsideCalls &calls = *(const BladeOutsideCalls *)p1;
+		if (calls.number > 1) return kIOReturnBadArgument;
+		if (!(__atomic_load_n(&fOutsideThere, __ATOMIC_ACQUIRE) >> calls.number & 1)) {
+			fOutside[calls.number] = calls;
+			__atomic_fetch_or(&fOutsideThere, 1u << calls.number, __ATOMIC_ACQ_REL);
+		}
+		return kIOReturnSuccess;
+	}
+	return IOAccelerator::callPlatformFunction(name, wait, p1, p2, p3, p4);
+""",1),
+    ('	void copySurface(IOSurface *surface);\n','	void copySurface(IOSurface *surface);\n	void outsideShow(IOSurface *surface);\n	void outsideRate();\n	bool fOutside = false;                  // this pipe is an outside screen, this one:\n	uint32_t fNumber = 0;\n',1),
+    ('	args->scalarOutput[0] = 1; // 1 hardware plane (plane 0)\n',"""	if (pipeIdx > 2 || (pipeIdx && !(fAccel && __atomic_load_n(&fAccel->fOutsideThere, __ATOMIC_ACQUIRE) >> (pipeIdx - 1) & 1))) return kIOReturnUnsupported;
+	if (pipeIdx) {
+		IOLockLock(fLock);
+		fNumber = pipeIdx - 1;
+		fOutside = true;
+		fScanout = nullptr;                     // nothing of this pipe goes to the built-in screen
+		outsideRate();
+		IOLockUnlock(fLock);
+		IOLog("blade-outside: display pipe %u opened, %u Hz\\n", pipeIdx, fRefreshHz);
+	}
+	args->scalarOutput[0] = 1; // 1 hardware plane (plane 0)
+""",1),
+    ('	if (!quick && rem < 500000ULL) rem += fVBLPeriodNs;\n',"""	if (!quick && rem < 500000ULL) rem += fVBLPeriodNs;
+	if (!quick && fOutside) {
+		const uint64_t left = fAccel->fOutside[fNumber].until(fNumber, fVBLPeriodNs, false);
+		if (left) rem = left;
+	}
+""",1),
+    ('	const uint32_t size = fAccel ? fAccel->fScreenSize : 0, w = size >> 16, h = size & 0xffff;\n	if (','	const uint32_t size = fAccel ? fAccel->fScreenSize : 0, w = size >> 16, h = size & 0xffff;\n	if (fOutside || ',1),
+    ('	// Only a frame of the whole screen: any other size is a window or an offscreen image, not the display\'s surface.\n',"""	if (fOutside) {
+		outsideShow(surf);
+		reinterpret_cast<OSObject *>(surf)->release();
+		return;
+	}
+	// Only a frame of the whole screen: any other size is a window or an offscreen image, not the display's surface.
+""",1),
+    ('		if (!guessed && fAccel && fAccel->fSwapper != this) {\n','		if (!guessed && !fOutside && fAccel && fAccel->fSwapper != this) {\n',1),
+    # The built-in screen as the start found it. With an outside screen getConsoleInfo is no use: when WindowServer starts anew, IOGraphics
+    # (findConsole) can make the outside one the console, and gives a kernel address: the built-in pipe then had the wrong size and no picture.
+    ('	volatile bool fIOSurfaceScanout = false;\n','	volatile bool fIOSurfaceScanout = false;\n	PE_Video fBuiltIn {};\n	bool builtIn(PE_Video *to);\n',1),
+    ('	setProperty("MetalPluginName", "BladeMetal");\n','	PE_Video first {};\n	builtIn(&first);\n	setProperty("MetalPluginName", "BladeMetal");\n',1),
+    ('bool BladeMetalAccelerator::start(IOService *provider)\n',"""bool BladeMetalAccelerator::builtIn(PE_Video *to)
+{
+	IOLockLock(fSurfaceLock);
+	if (!fBuiltIn.v_baseAddr && !__atomic_load_n(&fOutsideThere, __ATOMIC_ACQUIRE)) {
+		PE_Video now {};
+		IOPlatformExpert *platform = getPlatform();
+		if (platform && platform->getConsoleInfo(&now) == kIOReturnSuccess && now.v_baseAddr && now.v_width && now.v_height) fBuiltIn = now;
+	}
+	*to = fBuiltIn;
+	IOLockUnlock(fSurfaceLock);
+	return to->v_baseAddr != 0;
+}
+
+bool BladeMetalAccelerator::start(IOService *provider)
+""",1),
+    ('''	IOPlatformExpert *platform = getPlatform();
+	if (platform && platform->getConsoleInfo(&fVideo) == kIOReturnSuccess &&
+	    fVideo.v_baseAddr != 0 && fVideo.v_width != 0 && fVideo.v_height != 0) {
+''','	if (fAccel->builtIn(&fVideo)) {\n',1))
+
 def changed(path,pairs):
     text=path.read_text()
     for old,new,count in pairs:
@@ -1378,10 +1502,86 @@ def for_surface(patches):
               ('kScaledBaseID + 100 + ','kScaledBaseID + 110 + ',1))
     return out
 
+# The laptop's screen keeps the size and address it had before an outside screen was offered (BladeThunder::automatic waits for this service). Opened
+# by WindowServer after an outside one, getConsoleInfo gave that one's: 3440x1440 for the panel, and no picture.
+PANEL+=(('	IOLog("XnuDisplay: pointer drawn by %s, vbl %s\\n", fPointerPixels','	if (IOPlatformExpert *platform = getPlatform()) {\n		if (platform->getConsoleInfo(&fVideo) != kIOReturnSuccess) bzero(&fVideo, sizeof(fVideo));\n	}\n	IOLog("XnuDisplay: pointer drawn by %s, vbl %s\\n", fPointerPixels',1),
+    ('	if (!platform || platform->getConsoleInfo(&fVideo) != kIOReturnSuccess ||\n','	if (!platform || (!fVideo.v_baseAddr && platform->getConsoleInfo(&fVideo) != kIOReturnSuccess) ||\n',1),
+)
+
+# Outside pictures without a copy (outside_show.inc, thunder/kext/outside.inc). A transaction is told as shown only when the chip has turned to its picture;
+# one that was passed over for a newer picture waits for that one, because its end would free the picture that is still on the screen.
+ACCELERATOR+=(
+    ('	void outsideShow(IOSurface *surface);\n',"""	void outsideShow(IOSurface *surface, uint32_t surfaceID);
+	void outsideLatch();
+	void outsideWatchLive(uint32_t surfaceID);
+	bool fLatch = false;                    // only on fSwapLoop's thread, as the next ones
+	uint32_t fDirectLast = 0, fDirectWrong = 0, fHeldCount = 0;
+	struct { uint64_t block; uint32_t id; } fHeld[8] = {};
+""",1),
+    ('		outsideShow(surf);\n','		outsideShow(surf, surfaceID);\n',1),
+    ("""			if (drawn && !self->fClosed) self->scanoutSurfaceID(swap.surface);
+		}
+		if (swap.block) {
+""","""			if (drawn && !self->fClosed) self->scanoutSurfaceID(swap.surface);
+			if (self->fLatch) {
+				self->fLatch = false;
+				IOLockUnlock(self->fLock);
+				self->outsideLatch();
+				IOLockLock(self->fLock);
+			}
+		}
+		if ((self->fOutside || self->fDirectLast) && (newerSurface || (self->fHeldCount && !swap.surface)) && self->fHeldCount < 8) {
+			if (swap.block) self->fHeld[self->fHeldCount++] = { swap.block, swap.id };
+			continue;
+		}
+		for (uint32_t i = 0; i < self->fHeldCount; i++) {
+			if (self->fShownCount == kMaxShown) self->completeShown(1);
+			self->fShown[self->fShownCount++] = { self->fHeld[i].block, self->fHeld[i].id };
+		}
+		self->fHeldCount = 0;
+		if (swap.block && !told) {
+""",1),
+    ("""		if (swap.surface && !newerSurface) {
+			IOLockUnlock(self->fLock);
+			const bool drawn = self->waitDrawn(swap.surface);
+""","""		bool told = false;
+		if (swap.surface && !newerSurface) {
+			// The picture before this one is copied by now (this thread does both), so macOS may have it back and
+			// begin the next while the chip still draws this one. That next one waits in fSwaps until this one is through.
+			told = swap.block && self->fFastComplete && !self->fOutside && !self->fDirectLast && !self->fHeldCount && bladeFlip.early && bladeFlip.early();
+			if (told) {
+				if (self->fShownCount == kMaxShown) self->completeShown(1);
+				self->fShown[self->fShownCount++] = { swap.block, swap.id };
+				self->completeShown(self->fShownCount);
+			}
+			IOLockUnlock(self->fLock);
+			const bool drawn = self->waitDrawn(swap.surface);
+""",1),
+    ("""	OSSafeReleaseNULL(fSwapLoop);
+	releaseSurfaceMaps();
+	IOUserClient::stop(provider);
+""","""	OSSafeReleaseNULL(fSwapLoop);
+	if (fOutside && fAccel) fAccel->fOutside[fNumber].home(fNumber);
+	releaseSurfaceMaps();
+	IOUserClient::stop(provider);
+""",1),
+)
+
+# About shows IOFBMemorySize, which IOFramebuffer::open takes from getVRAMRange (64 MB, only a window for addresses). The same number as the accelerator's
+# "VRAM,totalMB" instead; the range itself stays small.
+MEMORY_LABEL="""	using IOFramebuffer::setProperty;
+	bool setProperty(const char *key, unsigned long long value, unsigned int bits) override
+	{
+		return IOFramebuffer::setProperty(key, key && !strcmp(key, kIOFBMemorySizeKey) ? 1536ULL << 20 : value, bits);
+	}
+"""
+PANEL+=(('	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;\n',MEMORY_LABEL+'	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;\n',1),)
+
 def kext(folder,surface=False):
     """Builds the kernel service; returns its row for collection_probe.build(own=...)."""
     source=folder/'BladeMetal.source'
     shutil.copytree('metal/kext',source)
+    for name in ('outside.h','light_words.h'):shutil.copy(f'thunder/kext/{name}',source)
     accelerator,panel=(for_surface(ACCELERATOR),for_surface(PANEL)) if surface else (ACCELERATOR,PANEL)
     (source/'BladeMetal.cpp').write_text(changed(KEXTS/'XnuCpuMetal/XnuCpuMetal.cpp',accelerator))
     (source/'BladePanel.cpp').write_text(changed(KEXTS/'XnuDisplay/XnuDisplay.cpp',panel))

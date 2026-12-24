@@ -2,7 +2,7 @@
 WindowServer ties a touch screen to a display by the display's UUID. It is read from build/surface-install/display-uuid
 (not in git: it belongs to one screen). It comes from CGDisplayCreateUUIDFromDisplayID on the Surface.
 macOS 27.3.1 (26C91) names the same screen FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF, so a kernel for it carries that."""
-import os,plistlib,shutil,subprocess,sys,uuid
+import hashlib,os,plistlib,shutil,subprocess,sys,uuid
 from pathlib import Path
 from inspect_macho import inspect,require
 
@@ -16,15 +16,23 @@ def display_id():
     build=plistlib.loads(Path(about).read_bytes())['ProductBuildVersion'] if about else ''
     return NAMELESS.get(build) or str(uuid.UUID(UUID.read_text().strip())).upper()
 
+def display_ids(first):
+    """macOS (CoreDisplay, set_device_transfer) gives a screen the MD5 of a UUID that another screen has already. Two outside slots: three possible ones."""
+    ids=[uuid.UUID(first)]
+    for _ in range(2):ids.append(uuid.UUID(bytes=hashlib.md5(ids[-1].bytes).digest()))
+    return [str(i).upper() for i in ids]
+
 def info(display):
     family={'CFBundleIdentifier':'com.apple.iokit.IOHIDFamily','IOClass':'IOHIDEventDriver','IOProviderClass':'IOHIDInterface',
         'IOPropertyMatch':{'Manufacturer':'Blade','Product':'Surface Touch Screen'},'IOProbeScore':10000,'HIDDefaultBehavior':'',
         'DigitizerCollectionDispatch':True,'Built-In':True,'displayUUID':display}
+    twins={f'BladeTouch event driver {n}':{**family,'IOPropertyMatch':{'Manufacturer':'Blade','Product':f'Surface Touch Screen {n}'},'displayUUID':i}
+        for n,i in enumerate(display_ids(display)[1:],2)}
     return {'CFBundleExecutable':'BladeTouch','CFBundleIdentifier':IDENT,'CFBundleInfoDictionaryVersion':'6.0','CFBundleName':'BladeTouch',
         'CFBundlePackageType':'KEXT','CFBundleShortVersionString':'0.1.0','CFBundleVersion':'0.1.0','OSBundleRequired':'Root',
         'IOKitPersonalities':{
             'BladeTouch':{'CFBundleIdentifier':IDENT,'IOClass':'BladeTouch','IOProviderClass':'SurfaceTHC','IOProbeScore':10000},
-            'BladeTouch event driver':family},
+            'BladeTouch event driver':family,**twins},
         'OSBundleLibraries':{'com.apple.iokit.IOHIDFamily':'2.0.0',**{f'com.apple.kpi.{k}':'18.0.0' for k in
             ('bsd','iokit','libkern','mach','private','unsupported')}}}
 

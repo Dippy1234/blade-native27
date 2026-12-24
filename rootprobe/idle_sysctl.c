@@ -4,6 +4,7 @@
 // C8 C9 C10; the firmware's limit of rest (0xe2). ~0: this chip has no such counter. Nothing here writes a register.
 // debug.blade_gpu_rest: 1 lets the graphics part sleep when it has no work (gpu_rest.inc); at the start the boot argument blade-gpu-rest, or 0. debug.blade_gpu_rest_look: asked, on,
 // time asleep in 1.28 us, state now, naps, settings lost, longest wake in us, hangs.
+// debug.blade_gpu_use, for everybody (apps/blade-monitor): ns the graphics chip had work since the start, ns now, bytes of memory it holds, 0.
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kauth.h>
@@ -91,6 +92,22 @@ blade_gpu_rest_look_sysctl SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_gpu_rest_look, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_gpu_rest_look_sysctl, "S,blade_rest", "");
 
+extern void blade_gpu_use_look(uint64_t out[4]);
+
+static int
+blade_gpu_use_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	uint64_t now[4];
+
+	if (req->newptr) {
+		return EPERM;
+	}
+	blade_gpu_use_look(now);
+	return SYSCTL_OUT(req, now, sizeof(now));
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_gpu_use, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_gpu_use_sysctl, "S,blade_use", "work of the graphics chip");
+
 extern void blade_screen_rest_ask(unsigned int level);
 extern void blade_screen_rest_look(uint64_t out[8]);
 
@@ -130,3 +147,10 @@ blade_screen_rest_look_sysctl SYSCTL_HANDLER_ARGS
 	return SYSCTL_OUT(req, now, sizeof(now));
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_screen_rest_look, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_screen_rest_look_sysctl, "S,blade_screen", "");
+
+// debug.blade_panel_direct 1: the laptop's screen shows macOS's own pictures without a copy (flip.inc). 0 at every start.
+extern unsigned int blade_panel_direct;
+SYSCTL_UINT(_debug, OID_AUTO, blade_panel_direct, CTLFLAG_RW | CTLFLAG_LOCKED, &blade_panel_direct, 0, "pictures of the laptop's screen without a copy");
+// debug.blade_early_done 1: macOS may begin its next picture while the graphics chip still draws the last (flip.inc; not together with the one above). 0 at every start.
+extern unsigned int blade_early_done;
+SYSCTL_UINT(_debug, OID_AUTO, blade_early_done, CTLFLAG_RW | CTLFLAG_LOCKED, &blade_early_done, 0, "the next picture may begin while the chip draws the last");

@@ -2779,3 +2779,202 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - 10:20 Idle time 60 -> 10 s (owner's wish), tools/nvidia_core.py; kernel building, NOT run.
 - 10:25 Kernel surface-mount-fse3ybgp (idle 10 s) built, tests as before (3 known failures). Staged with blade-model=SurfaceLaptopStudio1964,1: the laptop's own name and Microsoft's model number 1964 instead of "MSFT0,2" (no Mac's name); the picture app knows both. NOT run.
 - 10:31 Kernel surface-mount-fse3ybgp RUNS (started 10:26); hw.model is SurfaceLaptopStudio1964,1, Geekbench 7 runs on the NVIDIA chip. Owner: "it is working". Switching off after 10 s: not yet seen in the log.
+- 10:36 USB disks. An SSD (RTL9210 case, 512 GB, GPT, EFI + Windows data partition) comes up right (UAS, disk2), but never mounts: tools/usb_look.sh shows fskitd inside mount(2) without end. lifs.kext is macOS 26's
+  (25G342) under 27.3.1's FSKit; that this mismatch is the reason is likely, not proven. macOS skips the kernel's own msdos and exfat drivers because its feature flags DiskArbitration/FSKitModulesProbe and
+  FSKit/msdosUseFSKitModule are on (DASupport.m, Apple's source; tools/disk_flags.c answers 11). tools/usb_disks.sh turns both off in /Library/Preferences/FeatureFlags/Domain, sets DAMountMethod=kext and tries the
+  disk read-only. NOT run. Does not cover NTFS. Also seen: the new model name made macOS keep its network settings under a new name (preferences-MSFT0,2.plist is the old set).
+- 10:42 Geekbench 7's GPU test finished on the NVIDIA chip (about 13 min), but its site again answers "Pre-Release Hardware Blocked", also with the laptop's own model name. So the name was not the reason. No score kept on the laptop. We do not pose as a Mac model for it.
+- 10:50 tools/usb_disks.sh's feature flag files are NOT followed: macOS answers its flags from a table in shared memory (com.apple.featureflags.shm) that /usr/libexec/init_featureflags makes at start-up, and local
+  files seem to count only on Apple's internal systems (os_variant_allows_internal_security_policies in that program). So our translator answers for diskarbitrationd (ARM only): feature_enabled in
+  hao/generated_code.py says "off" for these two flags only. DAMountMethod=kext in the disk service's own settings (written by the same script) is needed too. Test in tests/test_new_translator.py passes; the
+  kernel with it is being built, NOT run. The kernel's exfat driver itself: never tried; tools/exfat_test.sh (sudo, a 64 MB image, not a real disk), NOT run.
+- 10:50 Kernel surface-mount-cj40apg8 with it: built, staged (--logo --nv-off), NOT run.
+- 10:58 CORRECTION: after the restart of 10:55 an Intel program (tools/disk_flags.c, not translated) hears 00 too: the files in /Library/Preferences/FeatureFlags/Domain ARE followed, from the next start-up on.
+  The translator's own answer (feature_enabled) is then only a second safety and could go. Installed kernel should be surface-mount-cj40apg8. hdiutil attach/create fail with "Device not configured";
+  "diskutil image attach --noMount" works: tools/exfat_test.sh uses it now. The exfat driver itself: still not tried.
+- 11:05 tools/exfat_test.sh: ALL RIGHT. The kernel's own exFAT driver wrote and read back a practice disk twice, fsck clean. A real FAT/exFAT stick: not yet tried.
+- CORRECTION: the owner's SSD volume "WIN" is NTFS, not exFAT as first guessed. NTFS has no kernel driver; it always goes FSKit -> lifs.
+- CAUSE of the hanging mount (read from both programs' code): 26 of lifs' messages lack the 32-byte audit token at the end that fskitd of 27.3.1 demands, and "reclaim" lacks a 4-byte lookup count. fskitd drops
+  such a message without an answer; lifs waits without a time limit. Then three answers are longer than lifs accepts (attributes set 0xe0 for 0xd8, mounted 0x118 for 0x108, clone 0x208 for 0x1d0; the first two only have
+  new fields at the end). Fix: rootprobe/darwin27/lifs.inc (lifs' calls only, the automounter shares the numbers) and collection_probe.lifs_answers; tests/test_lifs.py checks each length. Reclaim sends a fixed large
+  count, as good as 26 was, without 27's protection against a lookup at the same moment. Cloning a file on such a disk is refused. NOT run.
+- OpenCore has nothing for this: it starts Apple's own Intel macOS, whose lifs and FSKit are of one version; its NTFS/exFAT drivers serve the boot menu only.
+- 11:14 Kernel surface-mount-cjv7cd1r with the lifs fix: built, checked (37 of 37 send calls go through blade_lifs_send, answer table has the new sizes), staged (--logo --nv-off), NOT run.
+- 11:17 WORKS on the machine: kernel surface-mount-cjv7cd1r. The owner's NTFS SSD opens by itself (mount: ntfs, fskit, read-only); 1 GB of a file read at 1000 MB/s. So the version mismatch in lifs was the cause. NTFS is read-only, as on every Mac. Not tried: a real FAT/exFAT stick, unplugging while in use, ejecting, many hours.
+
+## 2026-12-24: Thunderbolt 4, first step (built, not yet run)
+- Chip 8086:9a1b (TDM0, 0:d.2) is awake, no driver had it. The owner's dock (Intel hub 8087:5787, two monitors on it) works over plain USB only; no monitor is seen.
+- Route: Apple's own Intel drivers (25G342 IOThunderboltFamily 9.3.3, AppleThunderboltNHI 7.2.81). Class AppleThunderboltHALType4 (Ice Lake) does the register steps of Linux's icl_nhi_ops (0xfc force power, 0xc8 ready), which Linux also uses for 9a1b. The router should take the general class IOThunderboltSwitchUSB4 (read in the code, not seen running). Dock class IOThunderboltSwitchIntelJHL8440 is there. D3CX/D3CE exist in the firmware's TDM0.
+- Open: firmware or macOS in charge? No USB4 _OSC in the tables; Linux reads 0x39944 bit 31.
+- New: thunder/kext (BladeThunder, a hand switch), tools/thunder_kext.py, tools/thunderbolt.sh look|start, tools/thunder_ask.c, tests/test_thunder.py. Apple's rule needs the property blade-thunder, set only by "start"; nothing starts with macOS. Boot arguments tblog=1 tblogmode=1.
+- Kernel surface-mount-_qr_0uxk, staged in build/trial-26C91. Tests: 318 run, the 3 known failures, 85 known errors.
+- Missing for later: PCIe tunnels (AppleThunderboltPCI*Adapter, bus and memory room on TRP0/TRP1), monitors: DP adapters, and XnuDisplay has one built-in screen only, no outside connectors.
+
+## 2026-12-24 12:05: Thunderbolt: the laptop's firmware already connects the dock (measured)
+- Kernel surface-mount-_qr_0uxk ran `thunderbolt.sh look`: ready 0x80004703, firmware 0x800001a1 (bit 31: the firmware runs the chip). Behind TRP0 the dock's PCIe bridges are there (8086:5786, buses 245-249): the PCIe tunnel is up without any driver of ours.
+- So Apple's Thunderbolt driver is not needed for the dock and would fight the firmware; `start` now refuses. A device behind the dock's PCIe has not been tried (the bridges have no memory range yet).
+- Next is the picture: `thunderbolt.sh monitors` (thunder/kext/monitors.inc) reads the hot-plug state and asks each monitor for its name over AUX, then puts everything back. Built, not yet run. After it: PLL, link training, a second pipe and a second screen in XnuDisplay.
+- Kernel with it: see build/trial-translator.name. tools/remove_gog.sh also removes one settings and one log file.
+
+## 2026-12-24 12:17: first `thunderbolt.sh monitors` (kernel surface-mount-s6bd5nb7)
+- Ran cleanly, put everything back. Hot-plug state 0 on all four ports, before and 200 ms after the USB-C part was kept awake: no DisplayPort line, neither Thunderbolt nor USB-C. The PCIe link of the dock was up at the same time (now TRP1). The laptop's firmware had hot-plug on for ports 0 and 1 (ctl 0x88).
+- So it is not known yet whether the firmware makes a DisplayPort line at all without a driver's word. Next: `watch` (asks for 40 s while the dock is plugged in again), and whether the monitors work through this dock elsewhere / show the start-up logo.
+
+## 2026-12-24 12:25: USB hubs; monitors still unseen
+- Owner: mouse and keyboard on the dock do not work. Cause: AppleUSBHub was never in the kernel's collection, so a hub enumerated (8087:5787, 1d5c:5801) but nothing drove it. Added SURFACE_HUBS (root_mount.py), tests/test_hubs.py. Kernel surface-mount-9h4scn20, staged, not yet run.
+- `thunderbolt.sh watch`, 75 looks in 40 s while the dock was unplugged and plugged in again (macOS survived it, the PCIe bridges came back): no DisplayPort line at any time.
+- Linux's icm.c has no display step: with the firmware in charge the video tunnel should come without the system's help. GPT and agy asked: build/audit-tb-20261224/.
+
+## 2026-12-24 12:37: hard stop at 12:31, cause unknown
+- Running kernel surface-mount-s6bd5nb7. From about 12:26 new programs could not connect to WindowServer (they waited in SLSServerPort), its processor time stood still; the last system message is 12:31:05, with no shutdown and no panic report. A second, ordered restart followed at 12:34.
+- Not proven, but possible: my test_gl_empty opened windows during the full test run; mediaanalysisd was using 3.5 cores; `thunderbolt.sh watch` had written to graphics registers ten minutes earlier. The new kernel (9h4scn20) was not installed and is not the cause.
+- agy (build/audit-tb-20261224/agy.md): no DisplayPort line most likely means dock, cable or monitor give no signal, or the firmware waits for DRIVER_READY. Its best test: one monitor straight into the laptop's USB-C socket. Its claim that 8086:5786 is Barlow Ridge is marked a guess.
+- New: tools/look_crash.sh (reads our logs after a crash).
+
+## 2026-12-24 12:50: dock mouse and keyboard work; the monitor is there
+- Owner: mouse and keyboard on the dock work (kernel surface-mount-9h4scn20, hub driver). The dock calls itself "Thunderbolt 5 Docking Station".
+- 12:44, after a restart with the dock plugged in: `thunderbolt.sh monitors` finds one monitor on port 1 (state 0x2): "ZQE-CBA" 3440x1440 at 100, DisplayPort 1.2, 5.4 Gbit/s, 4 lanes. So the firmware makes the video line without a word from macOS. The second monitor is not seen yet. Why nothing was seen before the restart is not known.
+- New, untested on the chip: thunder/kext/light.inc + light_words.h, `thunderbolt.sh plan` (says only) and `light` (test picture for 30 s, then all is put back). Pipe C, second half of the picture buffer, Thunderbolt clock; refuses when something is not as expected. tests/test_thunder_light.py.
+- agy's answer had wrong values (DDI_CLK_SEL for Thunderbolt is 0xC to 0xF, not one-hot; the Thunderbolt PLL has CFGCR0/1; MBUS_CTL is 0x4438c); checked against i915 v6.12.
+- Crash of 12:31: look_crash.sh shows no panic; the log of that start was already overwritten. WindowServer held 700 to 1287 MB of graphics memory in the start after it.
+
+## 2026-12-24 13:05: test picture ready to install
+- Kernel surface-mount-5mckf2v8, staged: hub driver plus `thunderbolt.sh plan|light`. Kernel checks right; 327 tests, 3 known failures, 85 known errors (test_gl_empty left out: it opens windows on the desktop). The test picture itself has not run on the chip.
+- GPT's review (build/audit-light-20261224/gpt.md): memory is kept when the pipe does not stop, no picture on a pipe that does not run, waiting times and strengths as Linux. agy: no answer after 15 minutes.
+
+## 2026-12-24 13:06: FIRST PICTURE on an outside monitor through the Thunderbolt dock
+- Kernel surface-mount-5mckf2v8, `thunderbolt.sh light`. The owner saw the bars on one monitor. Measured: 3440x1440, 543.5 MHz, 4 lanes of 5.4 Gbit/s, link 77 77 01, 100 pictures in a second, never dry; afterwards the pipe stopped, the port idle, all put back. Kept: build/thunderbolt-first-picture.txt.
+- Works as written: pipe C + second half of the picture buffer, Thunderbolt clock 0x54/0x3000 (38.4 MHz crystal), DDI_CLK_SEL 0xE for 5.4.
+- Only port 1 has a monitor (state 0x2); the second monitor gives no line on port 0.
+- Next: a second screen for macOS: a second IOFramebuffer beside XnuAppleIntelFramebuffer (XnuDisplay.cpp), its own display pipe in XnuCpuMetal.cpp (XnuDisplayPipeUserClient), pictures of its own and flips on 0x7219c; then plugging and unplugging while running.
+
+## 2026-12-24: second screen for macOS on the outside monitor — built and staged, never run on the hardware
+
+Kernel surface-mount-3ncnglys (copy `build/trial-26C91-surface-mount-3ncnglys`). Before it: surface-mount-5mckf2v8.
+Code: `thunder/kext/outside.h`, `outside.inc`, `light.inc` (three pictures), `BladeThunder.cpp` (`screen`), `metal/kext/BladeOutside.cpp`, `outside_show.inc`, patches at the end of `ACCELERATOR` in `tools/metal_bundle.py`, `tools/thunderbolt.sh screen`.
+Reviews by GPT and agy in `build/audit-screen-20261224/`; their points are fixed, except:
+- the picture table has no common allocator: 0x08000000-0x0affffff and 0x74000000-0x79ffffff were compared by hand with our other users (0-15 MB, 0x60000000, 0x70000000, 0x71000000-0x73ffffff), and `outsideReady` refuses if the built-in screen's picture or pointer lies in the first.
+- BladeThunder's thread never ends (the driver is never unloaded; it keeps itself).
+- The refresh callback is not locked (its target, the screen, never goes away).
+Never at start-up: only `sudo bash tools/thunderbolt.sh screen`, then `thunderbolt.sh desktop` (restarts WindowServer; logging out does not on macOS 27). Software pointer, one size, one monitor. A restart ends it.
+
+### 15:27, first try (3ncnglys): refused safely, nothing was lit
+The first connected line was port 0 with 2.7 Gbit/s x 4 (at 13:06 it was port 1 with 5.4): too slow for 3440x1440 at 100. Probably both monitors are connected and the dock gives the second one what the first leaves (not proved). Report: `build/thunderbolt-screen-slow-line.txt`.
+Now `lightBest` tries every connected line at the monitor's own speed, then at 60 (CVT reduced blanking, 319.75 MHz). Staged: surface-mount-7hahwpwn.
+The crash of about 15:14 happened on the old kernel (5mckf2v8 was running before and after it); cause unknown.
+
+15:36: 7hahwpwn lit port 1 (another monitor, 2560x1440 at 60; the 3440x1440 is on port 0, slow line); both monitors are seen. macOS had not opened the screen: WindowServer (pid 174) outlived the log-out.
+
+### 15:40, WindowServer started anew (7hahwpwn): the monitor stayed black, macOS had not opened the screen
+CoreDisplay asks AppleGPUWrangler how many screens a chip has. That one walks up from each new IOFramebuffer to its graphics chip; ours hung only under the platform. Now "blade-outside" has the chip as second parent, like "blade-panel". agy found the same (`build/audit-count-20261224/agy.md`). Staged: surface-mount-8c4jfn_y.
+Next, once a picture is there: publish the screen always, early, as "no monitor" (agy: a spare mode, never 0 modes), so that no WindowServer restart is needed.
+
+### 15:50 (8c4jfn_y): still not opened
+AppleGPUWrangler's own list (`ioreg -rc AppleGPUWrangler`, "debug-gpus", "fbs") did not have the screen. It follows the first parent only up to the top; the built-in screen gets a stand-in chip, which is allowed only before WindowServer's first start. Now the screen hangs below the graphics chip alone, and `thunderbolt.sh screen` checks that list before it sends anybody on to `desktop`. Staged: surface-mount-ze7c323j.
+
+### 16:03 (ze7c323j): macOS opened the outside screen and drew on it; the laptop's own screen stood still
+Not a kernel crash: the kernel ran on until the owner powered off. After WindowServer's restart IOGraphics made the outside screen the console, so getConsoleInfo gave the built-in display pipe 2560x1440 and an address it cannot map (scanout=0): all its pictures were refused. Now the accelerator keeps the built-in screen's numbers from the start (`builtIn`). Open: the pointer was logged only once after the restart. Staged, not tried: surface-mount-o6_q0cgn.
+
+### 16:20 (o6_q0cgn): one outside monitor works as a screen for macOS
+The owner: "one monitor is working now". Running kernel checked by UUID; AppleGPUWrangler lists both screens. 2560x1440 at 60 on port 1, begun by hand (`thunderbolt.sh screen`, `desktop`). Still to hear: the laptop's own screen, the pointer across both, unplugging. Next: the second monitor (3440x1440, port 0, line 2.7 Gbit/s x 4: 60 Hz unless its line gets faster), which needs a third display pipe; then no more steps by hand.
+
+### 16:23: replugging works, the ultrawide runs at 100 Hz
+The owner unplugged and replugged the dock: the outside screen came back by itself, this time as the other monitor, 3440x1440 at 100 Hz (read from macOS; so its line is fast enough now, why it was 2.7 Gbit/s before is unknown). One at a time still.
+Displays shows no refresh rate or rotation. Refresh: Apple's IOGraphicsLib.c gives 0 Hz when a screen has only modes of about 57.5 to 62.5 Hz ("IOFB0Hz"), so that is normal for the 60 Hz monitor; a choice needs a second mode (setDisplayMode must light the line anew). Rotation: -[MPDisplay canChangeOrientation] wants bit 0x400 (kIOFBSetTransform) of a framebuffer property (name still to be read); then IOFramebuffer changes "IOFBTransform", and outside_show.inc must turn the picture itself. Not to be set before that works.
+
+### Two outside monitors: written, staged as surface-mount-9zjemwze, not yet tried on the hardware
+light.inc and outside.inc work per monitor: the first on pipe C, the second on pipe D (own power well PW_5, bits 8 and 9 of 0x45404; blocks 1024-1535 and 1536-2047 of the picture buffer; pictures at 0x74000000 and 0x7a000000; windows at 0x08000000 and 0x0b000000). The Thunderbolt clock, the buffer's second half and the plug settings are made ready by the first and put back by the last. macOS: screens 1 and 2 of the driver (0x980 lists up to 8), "BladeOutsideNumber", IOFBDependentIndex 1 and 2. tests/two_monitors.cpp runs the real code against a pretend chip. Before-copies: build/before-two-screens.
+
+### 16:38 (9zjemwze): both outside monitors work at once
+The owner: "both works". 2560x1440 at 60 (screen 1, pipe C, line 5.4 x 4) and 3440x1440 at 60 (screen 2, pipe D, line 2.7 x 4: the dock gives the second one less, so not 100 Hz this time); no picture ran dry when they were lit, no crash report.
+
+### Automatic start: written, not yet tried
+BladeThunder offers both screens dark once the built-in screen's driver is there; outsideWatch lights what is plugged in, looking only at the plug detection while the dock is away. Not in Diagnose Mode (-v), not with blade-outside=0, and not after a start that went wrong (metal_try.inc draws in software then).
+
+### Rotation of the outside monitors: written (the owner wants it before the refresh rate), not yet tried
+System Settings asks for bit 0x400 of the screen's IOFBProbeOptions, then calls IOServiceRequestProbe with it; IOGraphics keeps the turn in IOFBTransform (0x30, 0x60, 0x50 for 90, 180, 270) and reports a changed monitor. BladeOutside.cpp then offers one size for that direction (modes 1 to 4, turned ones without a detailed timing, or IOGraphicsLib strikes them off), and outside_show.inc turns each picture (metal/kext/blade_turn.h). Measured in a test program: 5.6 to 6 ms for 2560x1440, 7.6 to 8.6 ms for 3440x1440. No IOFBScalerInfo on purpose. tests/test_turn.py checks every pixel.
+The automatic start alone is surface-mount-_gavx34k (staged copy kept, full tests as before); rotation is in the build after it.
+Rotation and automatic start together: surface-mount-nzf9z6o8, staged 16:49, 338 tests with only the known failures, not yet tried.
+The owner's order after it: lower processor use with three screens (GPT was asked for a way without copying pictures: build/audit-cpu-20261224), then higher refresh rates.
+Measured 24 Dec 16:56 (9zjemwze, three screens, tools/move_test.m): 109.9/60.4/60.0 moves a second, WindowServer 64/48/48 % of a core; the owner sees 30 to 45, so pictures are probably lost after WindowServer. agy asked: build/audit-smooth-20261224.
+
+### Smoothness with three screens (24 Dec, 17:00)
+Counted (tools/smooth_look.sh, 9zjemwze): on the laptop's screen 130 pictures in about 5 s (26 a second) while the program moved its window 116 times a second; from one shown to the next handed in 22.7 ms on average, the GPU wait 1.3 ms, our copy 1.6 ms. WindowServer used 62 % of a core there = about 24 ms a picture, on the outside monitors 43 % at 60 = about 7 ms. So the laptop's screen is held up inside WindowServer, not by our copy. Suspected, not proved: 1600x1067 is drawn at 3200x2134 and shrunk to 2400x1600 by CoreDisplay; outside there is no shrinking.
+Outside copies: 3.4 ms (2560x1440) and 5.0 ms (3440x1440) on average.
+GPT (build/audit-cpu-20261224/answer.md) and agy (build/audit-smooth-20261224/agy.md) both advise to show macOS's pictures directly, without a copy (later, needs proof of when a picture may be reused). agy's claim that copying is the cause on the built-in screen is wrong (it assumed 9 ms and more).
+Fixed after GPT's review: the outside screens wrote a log line for every picture after the first 10 s; one fence for a picture instead of one for each row; a null buffer no longer leaves the drawing mark set.
+Next: build/smooth-sample.txt (WindowServer while a window moves), then e.g. shrink with the chip's pipe scaler instead of CoreDisplay.
+Staged with rotation, automatic start and these fixes: surface-mount-v0pjc792; not yet tried.
+
+### 24 Dec 17:17, v0pjc792: automatic start works for both outside monitors; rotation does NOT
+The owner turned a monitor: WindowServer aborted at 17:15:29 (SkyLight abort_for_bad_display_update, from CoreDisplay CGXRestoreDisplayConfiguration, a timer). The new WindowServer has both outside screens turned by 180 and never opened the built-in one (no IOFramebufferUserClient; framebuffer itself online, wrangler list the same as when all three worked). With turned pictures everything lags; the ultrawide runs at 100 Hz now.
+**Cause of the missing laptop screen (17:29, the owner: it happens when the laptop starts with the dock plugged in):** WindowServer opens the outside screens first; the first one opened becomes IOGraphics' console, and the panel's enableController (XnuDisplay.cpp, getConsoleInfo) then got 3440x1440 and the outside address ("XnuDisplay: the screen is 3440x1440"). Same mistake as the accelerator's on o6_q0cgn. Now the panel keeps what it read in start(), before the outside screens are offered (PANEL in metal_bundle.py, test in test_thunder_light.py).
+The WindowServer crash came right after both monitors were unplugged while the panel was already lost: no usable screen left. Turned pictures were shown on both monitors (turn 0x60, 5 to 9.5 ms), so rotation is not shown to be at fault; it stays on. Open: is text of a kernel crash visible when the console is an outside screen?
+**Touch dead while the monitors are on (owner, 17:35):** touch goes by the display's UUID, fixed as FFFFFFFF-... in BladeTouch's personality (tools/touch_kext.py). With the outside screens on, and the panel wrongly set up, CGDisplayCreateUUIDFromDisplayID gives the built-in screen another UUID (neither FFFF nor the one in display-uuid). To check on the kernel with the panel fix, docked and undocked: build/tools-bin/builtin-uuid. If it still changes, touch must follow it while running.
+Staged with the panel fix: surface-mount-yl_pc7dk (flat 42c8e6be), not yet tried.
+
+### Blade Monitor (24 Dec, 17:40)
+apps/blade-monitor, built by tools/blade_monitor.sh, installed in ~/Applications: menu bar app with processor, memory, Intel graphics, NVIDIA on/off, heat, fan and the five busiest programs. Uses 1.3 % of one core. Intel graphics needs the new sysctl debug.blade_gpu_use (idle_sysctl.c, blade_gpu.inc), in the kernel after yl_pc7dk. NVIDIA's use in per cent is not shown: asking the chip could wake it.
+About's "64 MB": IOFBMemorySize now says 1536 MB, as the accelerator's VRAM,totalMB (MEMORY_LABEL in metal_bundle.py). A label only; Metal's limit does not change.
+Staged 24 Dec: surface-mount-8y03qb_f (flat 8d5db6fc) = yl_pc7dk + debug.blade_gpu_use + 1536 MB label. Not yet run.
+GPT on processor use: build/audit-ws-20261224/gpt.md. Likely 30 % less, best 50 %, 60 % not to be promised. Order: measure the log/fence fixes, find why the panel gets 26 to 53 pictures a second, skip unchanged pictures, GPU copy to outside screens, reuse in metal2vulkan.
+
+### Outside pictures without a copy (24 Dec, evening; written, NOT run)
+thunder/kext/outside.inc (outsideDirect, Settled, Home, Drop), metal/kext/outside_show.inc, tools/metal_bundle.py. The chip shows WindowServer's own IOSurface: plain BGRA, not turned, exact size; anything else is copied as before.
+- Addresses 0x80000000 to 0x90000000, 4 places a monitor. The memory stays wired until the chip has left it (SURFLIVE). Line length is written with each address.
+- The processor's cache is flushed first (measured in a test program: 0.3 to 0.4 ms a picture; the copies took 3.4 to 5 ms).
+- A transaction is told as shown only after the chip has turned; passed over ones wait for the newer one.
+- Drawn into while shown, 8 times: copied from then on (logged). By hand: thunderbolt.sh copy | direct. Boot argument blade-direct=0.
+- Safety copy: build/before-direct. Next: the built-in screen in the same way (rootprobe/flip.inc), then turned pictures by the chip.
+Staged 24 Dec: surface-mount-p8uv7u3v (flat 6740a510) = 8y03qb_f + outside pictures without a copy. Not yet run. 8y03qb_f is kept in build/trial-26C91-surface-mount-8y03qb_f.
+
+### Run of surface-mount-p8uv7u3v (24 Dec, 17:50)
+Outside pictures without a copy work: 0.26 and 0.37 ms each, none drawn into while shown. kernel_task 15 % (one look). WindowServer unchanged: 71 % / 44 % / 45 % (panel, outside, outside); panel about 38 pictures a second. Its 12 % waits: render encoder made, waitUntilCompleted.
+**Rotation did not work, cause:** CoreDisplay's RunGPUDisplayPipe turns the pictures itself and hands them over in the monitor's own shape; our driver turned them again (180: looks unchanged) and said swapped sizes, which IOGraphicsLib swaps again (90, 270: refused). Now nothing in the driver turns, sizes are the monitor's own; turned pictures go without a copy too. NOT run.
+Touch: built-in screen's UUID is not the FFFF... that BladeTouch names. Next: how CoreDisplay makes it (generate_display_uuid_from_cfdata), then follow it.
+Rotation fix built and staged: surface-mount-hp78zurb (flat c8a4c641; copy build/trial-26C91-surface-mount-hp78zurb), tests as before. Not run.
+**Touch, cause found:** CoreDisplay gives a screen without EDID the UUID FFFF...; if another screen has it already, the MD5 of it, and so on. The two outside slots exist from the start, so the built-in screen gets one of three (now 8D79..., the first MD5: computed and seen). BladeTouch now offers the touch screen three times, one for each (BladeTouchTwin, tools/touch_kext.py display_ids). NOT run.
+Staged 24 Dec: surface-mount-39upsxxf (flat 7650c296) = hp78zurb + touch under three IDs. Tests as before. Not yet run.
+**39upsxxf runs (18:12): rotation 180 works on both monitors, touch works with the monitors on (owner).** Glitches when windows move, only on turned screens. Cause: CoreDisplay's DisplaySurfacePool lets go of a turned picture in AccessComplete of the next one, while it is still shown ("drawn into while shown" 8 times). Fix: turned screens get copies; the count of 8 no longer keeps a straight screen on copies. 90/270 not reported yet.
+Staged 24 Dec: surface-mount-mcispvn4 (flat 6e499dd4) = 39upsxxf + copies for turned screens. Not yet run.
+**mcispvn4: turned screens still glitch (owner, 24 Dec evening). Parked at the owner's wish; CPU use is next.** So the pool reuse is not the whole cause.
+**Laptop screen without a copy (written 24 Dec, NOT run):** rootprobe/flip.inc take/settled, places 0x90000000-0x98000000, sysctl debug.blade_panel_direct (0 at every start), hand-over in tools/metal_bundle.py. tools/panel_direct.sh test|on|off. Pretend chip: tests/panel_direct.cpp. Saves the copy only (about 2 ms a picture in kernel_task), not WindowServer's own time.
+Profile script tools/ws_profile.sh (spindump, 1000 looks a second), not run yet. Our translator's own C layer is only on the Razer (build/m2v): asked for it.
+Profile 24 Dec 18:36 (spindump, tools/spin_where.py; build/ws-where-1/2.txt): window moving on the panel at 2400x1600: WindowServer 50-55 % of a core, on the ultrawide at 100 Hz (runs at 100 now) 39 %. No single hot spot; our graphics driver with all it calls: see next line. Small extra: CoreDisplay asks IOFBGetGraphicsContentProtectionStatus for each picture (1-2 %).
+Staged: surface-mount-10vtvccl (flat 840c4391) = mcispvn4 + debug.blade_panel_direct (off at start). 343 tests, known failures only. Not run.
+~/Downloads/blade-handoff is no longer there (seen 24 Dec 18:37, not removed by us); docs/HANDOFF.md in the project remains.
+**Translator source found (24 Dec 19:00):** bridge and 9 patches from Dippy1234/xnulinux-intel (branch macos27-intel; private/src-bridge), base steelbrain/metal2vulkan 4c6a29c4 (15 Nov; all 19 blob marks fit, 21 neighbours possible), tree in build/m2v, tools/m2v_build.sh. Only depth bounds (2 functions) is missing in it, and the Razer's later changes (bound 190000 for fragments, 16 MB stacks). The Razer is not needed.
+RenderLoweringPolicy::AtCall by /var/tmp/xnu-cpu-metal-at-call (installed library has it): 26.09 -> 23.76 ms a picture in tools/ca_cost.m, 5 of 5 pairs, quiet machine (9 %). On the desktop: tools/at_call.sh try. NOT run.
+**10vtvccl runs (24 Dec 18:54).** tools/panel_direct.sh test: copies: WindowServer 56 %, kernel_task 0.99 s, about 227 pictures in 5 s; direct: 58 %, 0.70 s, 218 pictures; no "drawn into while shown", never dry. Whether it looked clean: not heard.
+AtCall on the desktop (tools/at_call.sh try, WindowServer from 18:57:22, lowering thread gone from the profile): 53-55 % on the panel, 37 % on the ultrawide (that one back at 60 Hz): no clear change in percent. Pictures not counted in that run, so cost per picture is unknown: repeat panel_direct.sh test in that state.
+WindowServer makes only about 45 pictures a second of 120 on the panel, one after the other: about 12.5 ms of its time each. Cheaper pictures give more pictures, not fewer percent, until 120 is reached.
+AtCall again, pictures counted (19:00): 55 %, about 45 pictures a second as before: NO gain on the desktop; dropped (goes with the next restart). Direct: kernel_task 0.86 -> 0.45 s in the test, clean in the log.
+**WindowServer's main thread is idle 61 % of the time while the window moves (2456 of 3996 looks in CGXRunOneServicesPass waiting for a message; panel, 45 of 120 pictures).** So the panel's low rate comes from WHEN it starts a picture (its timer, our refresh signals and completions), not from the processor. Correction: it does not start the next picture at once. tools/ws_timeline.sh records the pattern; NOT run yet.
+**Rhythm of WindowServer (tools/ws_timeline.sh + tools/timeline.py, 24 Dec 19:02):** 95 pictures in 2 s; start to start 16-17 ms (39 times) or 24-26 ms (42 times), never 8. Drawing 5 ms (middle), longest 10. Between them its timer runs once more at 8-9 ms and leaves without drawing (CoreDisplay::Display::IsReady seen there). Likely cause, not proven: our driver reports a picture as through only after waitDrawn (about 3.3 ms for the chip), just past the refresh.
+New switch debug.blade_early_done (0 at each start; only with copies, not with blade_panel_direct): a picture is reported before the wait; the one before it is copied by then. tools/early_done.sh test|on|off. NOT run.
+Owner has direct pictures on (panel_direct.sh on) since 19:03.
+**Staged, NOT installed: surface-mount-h6i1ff3b** (flat c6f981dd) = 10vtvccl + debug.blade_early_done. Tests: 3 known failures, 85 known errors, none new.
+**h6i1ff3b runs (24 Dec 19:10). tools/early_done.sh test:** old way 58 %, new way 58 % of a core; pictures in the log's stretch 218 -> 237, gaps over 20 ms 25 -> 5. From hand-in to hand-in both about 15.8-15.9 ms (12.4 told-to-next + 3.4 waited, against 15.9): so about 63 pictures a second while the window moves, NOT 45 (that divided by 5 s although the stretch was partly still; the 47 of ws_timeline was with the profiler running). The wait for the chip is therefore not what holds the rate at every second refresh.
+**Our own libxnu_m2v builds and runs (24 Dec 19:20):** build/m2v/out-base, same 264 functions, in tools/ca_cost.m by DYLD_LIBRARY_PATH as fast as the installed one (25.8/26.0 against 24.9/26.1 ms). For measuring only: the two depth-bounds functions refuse, the Razer's two later changes are missing. Not installed. Next: out-tuned (fat LTO, one unit, tigerlake).
+GPT and agy asked for ways to make each picture cheaper: build/audit-m2v/prompt.md, gpt.md, agy.md.
+**WindowServer's own translator counters (24 Dec 19:10-19:20, build/atcall/counts/ws-1.txt; made by creating /var/tmp/xnu-cpu-metal-counts, answer in /var/tmp/xnu-cpu-metal-counts.out):**
+17409 commits; per commit 6.8 encoders, 11.8 Vulkan command buffers, 7.4 render passes. The lowering thread is nearly useless: 97.3 % of encoder ends (96788 of 99469) and 56 % of call batches are lowered on WindowServer's own thread, because the next encoder's opening waits (CommandBuffer::settle_ended). 718224 stage tables read whole "interface" (41 per commit). About one attachment read through a copy per commit (16374).
+**GPT and agy (build/audit-m2v/gpt.md, agy.md) agree:** 1. opening the next encoder must not finish the last one (agy 1.0-1.6 ms of the main thread, GPT "potentially more than 1 ms", both guesses; high effort); 2. fewer allocations per encoder; 3. refresh_reading only for changed slots; 4. PGO + fat LTO (agy 0.25-0.5 ms, GPT 0.03-0.2). Keep panic=unwind. GPT: with the chip's 3.4 ms, 120 Hz needs real overlap.
+Plan: out-tuned measured, then PGO with ca_cost, then the encoder opening.
+out-tuned (fat LTO, one unit, tigerlake) against out-base: 26.49 against 26.55 ms, 3 of 5 rounds better: not worth it. PGO: tools/m2v_learn.sh (llvm-tools 2026-11-03 from static.rust-lang.org, 30 MB, sha256 checked, private/rust-llvm-tools, owner agreed).
+**Plan for the encoder opening (copy: build/m2v-async, nothing changed yet):** render_command_encoder must not call settle_ended. Split open_render: the descriptor's checks, the layout and CallChecks on the caller; EncoderCore::open, face swap, carried draw, residency and RenderLowering::assemble as the slot's first turn on the lowering thread. CommandBuffer.ending becomes a queue, "another encoder is open" a flag of the caller's side. Falls back to today's way for color groups, rate maps, detached buffers and ends_at_call.
+**Crash 24 Dec 19:35:30 (h6i1ff3b, up 1497 s, direct and early start: early_done unknown):** no panic, no jetsam in the log; last line "surface 0x6 not drawn after 501 ms" (only time in that start), then nothing. A build of the translator (recording, thin LTO, 6 jobs) was in its last step; free memory was at 14 MB twice in the 150 s before (2450 MB two seconds before), wired 5.5-6.8 GB, graphics memory 2.1-3.4 GB, no swap. Cause NOT proven: chip hung or memory. Builds now: 3 jobs and a memory guard. PGO postponed.
+**The start after the crash (24 Dec 19:38) runs WITHOUT Metal, by design:** metal_try.inc found the mark of a start that did not end properly. One restart from the menu brings the graphics back.
+**Encoder opening off the main thread: written in build/m2v-async** (render_encoder_later, open_later; compiles, no warnings), full build running with 3 jobs and the memory guard. NOT tested: needs a start with Metal. tools/ca_cost.m can now save pictures for comparing (ca-cost 100 FILE).
+out-async built (19:50). After the restart: bash tools/m2v_same.sh out-base out-async, then bash tools/m2v_compare.sh 5 200 out-base out-async.
+Restart 19:51: Metal is back. ca-cost's pictures are repeatable (out-base twice: 10 of 10 equal to the byte). **out-async no. 1 hung:** EncoderCore::open called settled(), which took the end in flight of the very encoder being opened (sample: build/atcall/stuck.txt). Fixed with a thread-local (opening_now). No. 2 builds, then m2v_same.sh and m2v_compare.sh.
+out-async no. 2 (20:00): pictures 10 of 10 equal to out-base; per picture all threads 9.49 against 9.88 ms, main thread works 6.30 against 6.71, is busy for 6.72 against 7.98 (middle), 8.45 against 9.81 (95 of 100). Added since: fragment bound 190000 and 16 MB stacks (the Razer's two changes), depth bounds (static flag per pipeline, bounds dynamic; tools/depth_bounds.m: installed passes, out-base fails). Building as out-async2 with tools/m2v_tests.sh after it; installer tools/install_m2v.sh (undo kept as libxnu_m2v.before-async), needs build/new-m2v/{libxnu_m2v.dylib,sha256}, not filled yet.
+out-async2 (20:14, the complete one): tools/m2v_tests.sh ALL PASSED. Against out-base: main thread busy 6.54 against 7.81 ms (middle), 7.30 against 8.50 (95 of 100), all threads 9.05 against 9.48. Copied to build/new-m2v for tools/install_m2v.sh. The translator's own unit tests were not run (they need a separate build). Next: owner installs, restarts; then tools/ws_timeline.sh for the desktop's own numbers.
+**24 Dec 20:38 start = first with the new translator (out-async2, installed by the owner).** Works; BladeMetal there, no new crash kind. Early test 20:45: WindowServer 94 % (first part) and 68 % (early on) against 58 % before; best "from one shown to next handed in" 8.7 ms against 12.5. ONE stall at 20:44:58, up ~390 s: 12 pictures (26 lines) not drawn after 500 ms, outside screens' longest wait 7503 ms, while the chip's longest list was 37 ms: nothing was handed to the chip. Same moment: new Terminal window (login 20:44:57), 101 memories/1082 MB made. Guess, not shown: one large pipeline compiled on the lowering thread (cold cache of the new version). None in the 4000 pictures after. Check: next start, open a new Terminal window, look for "not drawn".
+Fan 6094 rpm after the start = start-up load (32), down to 4077 within a minute, 48 C.
+Spotlight: agy asked (build/audit-spotlight/prompt.md) for the permanent way to load spotlight/missing.m.
+**Spotlight, permanent (24 Dec 20:55): kernel surface-mount-iqds7nlj staged** (flat 1e258b5d346a7105; = h6i1ff3b + rootprobe/darwin27/spotlight_env.inc): corespotlightd and managedcorespotlightd get DYLD_INSERT_LIBRARIES with /Library/Application Support/BladeGPU/SpotlightMissing.dylib when that file is root's and not writable by others; off with blade-spotlight=0. File by tools/install_spotlight.sh (--check, --undo). amfi_get_out_of_my_way=1 is set, so platform programs take the file (shown with mdls). The caller stores the answer unretained (movq %rax, 0x170), so "none" fits; its later use was not read. agy's answer: build/audit-spotlight/agy.md. The owner's trial script run 20:51:12 left no helper running: nothing shown. Tests: 344 expected run, same 3 failures, 85 errors.
+**iqds7nlj runs since 20:56 (kern.uuid 2C0755A4) but adds nothing: mistake in blade_spot_wanted:** ip_strings begins with "executable_path=", the folder check missed it (strrchr-only checks do not care). Fixed, the test uses the label now. `kern.uuid` = the uuid of build/surface-mount-N/kernel.mount-probe: the sure way to tell which kernel runs (BladeMetal's uuid may be equal).
+Owner (24 Dec 21:02): sleep only darkens the screen, the fan is heard. Known: full sleep is refused (checkSystemSleepAllowed). Plan: tools/sleep_look.sh (what keeps it warm in the dark, controller mode 2), then a quiet "software sleep" in the kernel for the dark/closed state. Not using debug.blade_screen_rest there: it was tried before the outside monitors existed.
+Kernel with the corrected Spotlight check staged: surface-mount-p4zg4g33, flat ec784df8701d050e, tests as before.
+24 Dec 21:10: the owner asked for an upload and a Reddit post; kernel p4zg4g33 (Spotlight) not installed yet, sleep_look.sh not run yet ("we will work on it later").

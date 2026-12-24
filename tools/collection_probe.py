@@ -4,6 +4,7 @@ from pathlib import Path
 from drivers import scan
 from verify_collection import commands,segment,verify
 from inspect_macho import inspect, require
+import thunder_kext
 
 SOURCE=Path.home()/'w/xnulinux-publish/x86/kcgen/kcgen.py'
 DIGEST='e24ae9369154f0b89e104e1327031a8a8ad3db93ff843fae400c4ce74f7a75e7'
@@ -160,6 +161,28 @@ def symbol(kernel,name):
     value,=[int(r[0],16) for r in rows if len(r)==3 and r[2]==name]
     return value
 
+# Disks through FSKit: lifs' questions go through rootprobe/darwin27/lifs.inc, which makes them as long as 27.3.1 wants them.
+LIFS_SEND={'_mach_msg_send_from_kernel_proper':'_blade_lifs_send'}
+# The answers lifs takes, by number: their sizes in 25G342. 27.3.1's lifs (read in Apple's own kernel) has three of these longer: new fields at the
+# end of "attributes set" and "mounted" (more of the volume), and another layout for a clone, which lifs then refuses itself, by the kind of request.
+LIFS_ANSWERS=(0x28,0x28,0x10,0x58,0x1d0,0x1d0,0x278,0x300,0xd8,0x28,0x1d0,0x190,0x410,0xd8,0xd8,0xc8,0x30,0x80,0x18,0x78,0x18,0x30,0x180,0x28,0x28,0x108,0x1d0)
+LIFS_LONGER={14:0xe0,25:0x118,26:0x208}
+
+def lifs_answers(data,header):
+    """Let 27.3.1's three longer answers into lifs. It copies no more than it asked for (lifs_request_done); returns the changed collection."""
+    pattern=re.compile(b''.join(b'.{8}'+re.escape(struct.pack('<4I',0,n,0,0 if i else 0x18)) for i,n in enumerate(LIFS_ANSWERS)),re.S)
+    result=bytearray(data);hits=set()
+    for tag,c in commands(data,header,12):
+        if tag!=0x80000035 or c[32:].rstrip(b'\0')!=b'com.apple.filesystems.lifs':continue
+        for tag2,c2 in commands(data,struct.unpack_from('<Q',c,16)[0],11):
+            if tag2!=25:continue
+            _,a,b=segment(c2,len(data))
+            hits|={m.start() for m in pattern.finditer(data,a,b)}
+    require(len(hits)==1)
+    at,=hits
+    for n,size in LIFS_LONGER.items():struct.pack_into('<I',result,at+24*n+12,size)
+    return bytes(result)
+
 # The family's messages, to rootprobe/darwin27/wifi_log.inc. CCLogStream::log prints keys and packets: nowhere.
 WIFI_LOG={'_IOLog':'_blade_say','__ZN11CCLogStream9shouldLogE16CCStreamLogLevel':'_blade_cc_should',
           '__ZN11CCLogStream3logE16CCStreamLogLevelPKcz':'_blade_cc_nothing',
@@ -181,7 +204,9 @@ def dormant(text):
         f"    if info['CFBundleIdentifier'] == 'com.apple.iokit.IOUSBMassStorageDriver':\n"
         f"        info['IOKitPersonalities'].update({PLAIN_USB!r})\n"
         f"    if info['CFBundleIdentifier'] == 'com.apple.iokit.IOHIDEventDriver':\n"
-        f"        info['IOKitPersonalities'].update({SURFACE_POINTER!r})\n"+old)
+        f"        info['IOKitPersonalities'].update({SURFACE_POINTER!r})\n"
+        f"    if info['CFBundleIdentifier'] == {thunder_kext.LOGS[0]!r}:\n"
+        f"        info['IOKitPersonalities'] = {thunder_kext.RULE!r}\n"+old)
 
 def adapt(detours=False):
     # GPL-2.0-only. Build a private experimental derivative of the reviewed revision.
@@ -194,9 +219,10 @@ def adapt(detours=False):
         # The laptop has no serial line, so kprintf shows nothing: these two drivers' messages go to our own boot log.
         old='            target = exports.get(name)\n'
         require(text.count(old)==1)
-        return text.replace(old,"            if im.ident in ('com.zxystd.AirportItlwm','com.zxystd.IntelBluetoothFirmware') and name in ('_kprintf','_printf','_IOLog'):\n"
+        return text.replace(old,f"            if im.ident in {('com.zxystd.AirportItlwm','com.zxystd.IntelBluetoothFirmware',*thunder_kext.LOGS)!r} and name in ('_kprintf','_printf','_IOLog'):\n"
                                 "                name = '_blade_say'\n"
-                                f"            if im.ident == 'com.apple.iokit.IO80211Family': name = {WIFI_LOG!r}.get(name, name)\n"+old)
+                                f"            if im.ident == 'com.apple.iokit.IO80211Family': name = {WIFI_LOG!r}.get(name, name)\n"
+                                f"            if im.ident == 'com.apple.filesystems.lifs': name = {LIFS_SEND if macos_build()=='26C91' else {}!r}.get(name, name)\n"+old)
     def in_kext_parents(text):
         # A class whose parent is in the same kext points at it with a local relocation, which the reviewed code does
         # not follow (VoodooI2CHID has three). The linked image holds the parent's address either way.
@@ -290,7 +316,7 @@ def build(kernel=KERNEL,out=OUT,detours=(),extra=(),own=(),wifi27=True):
             data=acpi_paths(windows_2015(hide_ec(image.read_bytes(),meta['header']),meta['header']))
             if wifi27:      # macOS 27's airportd only; Apple's 26 Recovery speaks the family's own layout
                 data=wifi_join(wifi_results(data,meta['header']),meta['header'],symbol(kernel,'_blade_join_send'))
-            if macos_build()=='26C91':data=input_wakes(usb_buffer(data,meta['header']),meta['header'])
+            if macos_build()=='26C91':data=lifs_answers(input_wakes(usb_buffer(data,meta['header']),meta['header']),meta['header'])
             image.write_bytes(data)
         meta.update(verify(image.read_bytes(),meta,graph,info["rip"]))
         meta.update(kernel=info['sha256'],sha256=hashlib.sha256(image.read_bytes()).hexdigest(),transfer=False)

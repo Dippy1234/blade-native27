@@ -1,7 +1,37 @@
 # Blade Native 27: macOS 27 on the Surface Laptop Studio and the Razer Blade 15
 
+> **This is an experiment, not a finished product. It is not fully working on the Surface Laptop Studio yet.** It can crash and lose unsaved work, real sleep does not work,
+> Software Update does not work, and Apple's program checks are relaxed. Keep a backup and a rescue USB stick, and do not use it as your only computer.
+> Short list: [what works and what does not](#what-works-and-what-does-not). Another laptop: [read this first](#on-another-laptop).
+
 A source-built Apple XNU kernel (xnu-12377, Intel) that starts macOS 27 (27.2.1 and 27.3.1) directly on the hardware: no
 OpenCore, no Linux and no virtual machine underneath.
+
+## What works and what does not
+
+Surface Laptop Studio 2021 with macOS 27.3.1, as of 24 December 2026. One laptop, one tester.
+
+| Works | Works in part | Does not work |
+|---|---|---|
+| Starts from the internal drive, no OpenCore, no virtual machine | Thunderbolt 4 dock: mouse, keyboard and two monitors; no refresh rate choice, its network and sound are not done | Real sleep: only the screen goes dark, the fan can keep running |
+| Desktop drawn by the Intel chip, 120 Hz screen | Turning a monitor: 180 degrees works but glitches; 90 and 270 not confirmed | AirDrop |
+| Wi-Fi, speakers, microphone, camera | Metal 4: no ray tracing on the Intel chip | Software Update |
+| Keyboard, trackpad, touch screen | ARM-only programs: many run through a translator (Rhino 9 does); ARM-only .pkg installers are refused | Shortcuts (a change is in, not confirmed) |
+| Battery status, brightness, light sensor, fan control | NVIDIA RTX 3050 Ti for chosen programs; Cyberpunk 2077 is not playable | Play/pause key |
+| YouTube video on the graphics chip in Safari | NTFS drives open read-only; FAT and exFAT sticks not confirmed | HEVC and AV1 video on the chip |
+| Preview, Maps, Photo Booth | Bluetooth works; not every device is tested | Spotlight's helpers crash (a fix is built, not confirmed) |
+
+Crashes still happen: on 24 December the laptop stopped several times, some of them without a known cause.
+
+## On another laptop
+
+This is made for two exact laptops: the Surface Laptop Studio 2021 and the Razer Blade 15 Advanced 2021. The kernel, drivers and tables name their chips, so **it will not start as it is on another model.**
+
+You can use it as a starting point. Give [Claude Code](https://claude.com/claude-code) or another coding assistant the link to this page, tell it your exact laptop model, and ask it to read this page, `docs/HANDOFF.md`
+and `DEVELOPMENT.md` first. Ask for a plan and a list of what your hardware needs before anything is built. Expect weeks of work, many failed starts, and parts that never work.
+
+Before you try: back up everything, use an **external** drive, have a rescue USB stick, and do not let any tool write to a disk you did not name yourself. The scripts here know our two laptops' disks, not yours.
+You bring your own macOS from Apple; nothing of Apple's is in this repository. Apple's licence allows macOS on Apple computers only, so check what that means for you.
 
 ## Surface Laptop Studio (2021): macOS 27
 
@@ -50,7 +80,7 @@ any other ARM program too. Working there: desktop, menu bar, Wi-Fi, sound, micro
   7,900 turns a minute in the strongest mode, about 4,400 in the normal one.
 - The window server's load is about halved; memory use of the graphics driver is halved.
 
-Known faults on 27.3.1: Shortcuts does not start, Spotlight's helpers crash, the play/pause key does nothing, a media helper keeps about one
+Known faults on 27.3.1: Shortcuts does not start, Spotlight's helpers crash (see above), the play/pause key does nothing, a media helper keeps about one
 core busy. Full sleep is switched off, so an empty battery simply turns the laptop off, and it still takes a good deal of power while doing nothing: about 13 W, or 11.5 W with deeper rest for the processor (`debug.blade_idle`) and sleep for the graphics part (`debug.blade_gpu_rest`), both on by themselves since 23 December. (An earlier version of this page said 24 W; that was a fault in our measuring script.) The black band that sometimes crossed the screen has not been seen since a change of one cache setting on 23 December; that is a few hours' experience, not a proof. Not yet: AirDrop, HEVC and AV1 video, WebGL,
 Software Update. Program signature checks (AMFI) are relaxed, so open only programs you trust.
 
@@ -59,6 +89,16 @@ is open. The screen belongs to the Intel chip. How it works, what was found and 
 
 **Also new on 24 December**: our own build of the ARM translator (Rhino 9 runs; ARM-only .pkg installers are still refused), Bambu Studio (Intel, OpenGL), a start with Apple's logo (text only in
 Diagnose Mode: hold space at power-on), an Intel build of Apple's keyboard filter for key repeat, Caps Lock and Print Screen (installed; not confirmed key by key), and Wi-Fi at 847 Mbit/s instead of 70 (one setting).
+
+**Later on 24 December**:
+
+- **Thunderbolt 4 dock** (`thunder/`): the firmware makes the connection, our BladeThunder driver lights up to two monitors, and they are real screens for macOS (`metal/kext/BladeOutside.cpp`).
+  Seen: 2560x1440 at 60 Hz and 3440x1440 at up to 100 Hz. macOS's pictures are shown on them without being copied first.
+- **Touch with monitors attached**: macOS gives the built-in screen another identity then; the touch driver now follows it.
+- **A smoother desktop** (`translator/`): our own build of the Metal translator, in which opening a drawing step does not wait for the one before.
+- **NTFS drives** open read-only (`rootprobe/darwin27/lifs.inc`): macOS 27.3.1's file system service and the Intel driver of macOS 26 speak slightly different versions of one language; the kernel translates.
+- **Blade Monitor** (`apps/blade-monitor/`): processor, memory, both graphics chips, heat and fan in the menu bar.
+- **Spotlight** (`spotlight/`, `rootprobe/darwin27/spotlight_env.inc`): Apple's Intel Spotlight calls a method that no Intel library of 27.3.1 has. We add it to these two programs. Built, not confirmed.
 
 **The model name** programs see is the laptop's own: `SurfaceLaptopStudio1964,1` (1964 is Microsoft's model number; macOS wants the form "letters digits,digits"), by the start argument
 `blade-model=`. Without it macOS makes "MSFT0,2" from the firmware. Seen in `hw.model` on 24 December.
@@ -123,6 +163,8 @@ This work stands on other people's projects and documentation. Thank you to all 
 - OpenIntelWireless's IntelBluetoothFirmware and IntelBTPatcher (firmware, and the idea of correcting a command on its way to the chip):
   https://github.com/OpenIntelWireless/IntelBluetoothFirmware
 - Linux's i915 again for the sleep of the graphics part (`rootprobe/gpu_rest.inc` follows the order and numbers of `intel_rc6.c` and `intel_uncore.c`), MIT, Intel Corporation:
+  https://www.kernel.org
+- Linux's Thunderbolt driver (`thunder/kext/BladeThunder.cpp`, `thunder_state.h`; GPL-2.0) and i915 (switching the monitors on, MIT), Intel Corporation and the Linux contributors:
   https://www.kernel.org
 - NullMoth NVIDIA Driver for macOS (GPL-3.0; not included, compiled by `tools/nvidia_core.py` with small changes made at build time): https://github.com/nullmoth/nvidia-macos-driver
 - NVIDIA open GPU kernel modules 620.70.06 (MIT and GPL-2.0; not included): https://github.com/NVIDIA/open-gpu-kernel-modules
