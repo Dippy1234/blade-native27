@@ -1,0 +1,16 @@
+// OpenGL in the situations of Bambu Studio. gl2 CASE
+#import <AppKit/AppKit.h>
+#import <OpenGL/gl.h>
+static NSOpenGLContext*ctx(NSOpenGLContext*s,int samples,int core){NSOpenGLPixelFormatAttribute a[24];int n=0;a[n++]=NSOpenGLPFADoubleBuffer;a[n++]=NSOpenGLPFAColorSize;a[n++]=24;a[n++]=NSOpenGLPFAAlphaSize;a[n++]=8;a[n++]=NSOpenGLPFADepthSize;a[n++]=24;a[n++]=NSOpenGLPFAStencilSize;a[n++]=8;if(core){a[n++]=NSOpenGLPFAOpenGLProfile;a[n++]=NSOpenGLProfileVersion3_2Core;}if(samples){a[n++]=NSOpenGLPFASampleBuffers;a[n++]=1;a[n++]=NSOpenGLPFASamples;a[n++]=samples;}a[n]=0;NSOpenGLPixelFormat*f=[[NSOpenGLPixelFormat alloc]initWithAttributes:a];if(!f){printf(" no format");return nil;}return [[NSOpenGLContext alloc]initWithFormat:f shareContext:s];}
+static void spin(double t){[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:t]];}
+static void draw(NSOpenGLContext*g){[g makeCurrentContext];[g update];glClearColor(1,.5,0,1);glClear(GL_COLOR_BUFFER_BIT);[g flushBuffer];spin(.05);}
+int main(int c,char**v){@autoreleasepool{int k=atoi(v[1]);const char*what[]={"view hidden","size 0","size 0, then large","resized 10 times","two views, one context","window not shown","hidden, then shown","4 samples","window closed and shown again","view taken out and put back","update before the view is in the window","large 2400x1400","moved to another window","large, then size 0, then large"};printf("case %d (%s):",k,what[k]);fflush(stdout);
+[NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];NSWindow*w=[[NSWindow alloc]initWithContentRect:NSMakeRect(300,300,320,200) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];w.releasedWhenClosed=NO;w.contentView.wantsLayer=YES;
+NSRect r=NSMakeRect(0,0,320,200);NSView*b=[[NSView alloc]initWithFrame:r],*b2=[[NSView alloc]initWithFrame:r];b.wantsBestResolutionOpenGLSurface=YES;NSOpenGLContext*g=ctx(nil,k==7?4:0,k%2);if(!g)return 3;
+if(k==0||k==6)b.hidden=YES;if(k==1||k==2)b.frame=NSZeroRect;if(k==11)b.frame=NSMakeRect(0,0,1200,700);
+if(k==10){[g setView:b];draw(g);}[w.contentView addSubview:b];if(k!=5)[w orderFrontRegardless];spin(.3);[g setView:b];draw(g);
+if(k==2){b.frame=r;draw(g);draw(g);}if(k==3)for(int i=0;i<10;i++){b.frame=NSMakeRect(0,0,200+i*30,150+i*17);draw(g);}if(k==4){[w.contentView addSubview:b2];for(int i=0;i<6;i++){[g setView:i%2?b:b2];draw(g);}}if(k==6){b.hidden=NO;draw(g);b.hidden=YES;draw(g);b.hidden=NO;draw(g);}
+if(k==8){[w orderOut:nil];draw(g);[w orderFrontRegardless];draw(g);}if(k==9){[b removeFromSuperview];draw(g);[w.contentView addSubview:b];draw(g);}
+if(k==12){NSWindow*q=[[NSWindow alloc]initWithContentRect:NSMakeRect(700,300,320,200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];[q orderFrontRegardless];spin(.2);[q.contentView addSubview:b];draw(g);draw(g);}
+if(k==13){b.frame=NSZeroRect;draw(g);draw(g);b.frame=r;draw(g);}
+if(k==2)draw(g);draw(g);{uint8_t p[4]={0};GLenum e=glGetError();glClear(GL_COLOR_BUFFER_BIT);glReadPixels(20,20,1,1,GL_RGBA,GL_UNSIGNED_BYTE,p);printf(" dot %d,%d,%d%s",p[0],p[1],p[2],g.view==b||k==4?"":" OTHER VIEW");if(e)printf(" error before %x",e);}printf(" fine, error %x\n",glGetError());fflush(stdout);return 0;}}

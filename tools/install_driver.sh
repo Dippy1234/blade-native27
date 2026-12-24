@@ -21,7 +21,7 @@ case "${1:-}" in
 [ "$(sum "$new")" = "$now" ] || stop "the new file is damaged"
 as() { if [ -n "$test" ]; then "$@"; else sudo -u "${SUDO_USER:?}" "$@"; fi; }
 if [ -z "${BLADE_NO_CHIP:-}" ]; then
-  said="$(as perl -e 'alarm 25; $ENV{DYLD_INSERT_LIBRARIES}=shift; exec @ARGV' "$PWD/build/list_engine.dylib" "$PWD/build/decode-check" run build/clip-640.bin "$PWD/$new" 3 2>&1)"
+  said="$(as perl -e 'alarm 25; $ENV{DYLD_INSERT_LIBRARIES}=shift; exec {$ARGV[0]} @ARGV' "$PWD/build/list_engine.dylib" "$PWD/build/decode-check" run build/clip-640.bin "$PWD/$new" 3 2>&1)"
   grep -q 'PASS: 3 pictures, 0 wrong' <<<"$said" || { grep decode-check <<<"$said" | tail -3; stop "the new file failed on the chip; nothing was changed"; }
   echo "tried on the chip: fine"
 fi

@@ -132,7 +132,10 @@ def surface_marks(folder,build,members):
         require(text.count(anchor)==1)
         indent = anchor[:len(anchor)-len(anchor.lstrip('\t'))]
         text = text.replace(anchor,f'{indent}blade_mark("{label}");\n'+anchor)
-    text = text.replace('#include <i386/pmap.h>\n','#include <i386/pmap.h>\nextern void blade_mark(const char *);\n',1)
+    first = '\t\tkernelBootArgs = (boot_args *)boot_args_start;\n'
+    require(text.count(first)==1)
+    text = text.replace(first,first+'\t\tblade_early_args(kernelBootArgs);\n')
+    text = text.replace('#include <i386/pmap.h>\n','#include <i386/pmap.h>\nextern void blade_mark(const char *);\nextern void blade_early_args(const boot_args *);\n',1)
     require('extern void blade_mark' in text)
     local = folder/'i386_init.c'
     local.write_text(text)
@@ -335,6 +338,17 @@ def signature_object(folder,build,objects):
 \t\t\t\tblade_bluetooth(vp, blobs, page_offset, data);
 \t\t\t}
 ''')
+    # The library cache's page checksums from a file made once, instead of reading 6.9 GB at every start (rootprobe/cs4k.h).
+    text = replace_once(text,'__attribute__((noinline))\nstatic int\ncs_native4k_prepare(vnode_t vp, struct cs_blob *blob)\n{\n',
+                        '#include "cs4k.h"\n__attribute__((noinline))\nstatic int\ncs_native4k_prepare(vnode_t vp, struct cs_blob *blob)\n{\n')
+    text = replace_once(text,'\tstruct cs_native4k_job job = {\n','''\tif (limit >= (16U << 20) && md->cs_type == CS_HASHTYPE_SHA256 && blob->csb_base_offset == 0 &&
+\t    blade_cs4k_load(blob->csb_cdhash, limit, (uint32_t)md->cs_size, (uint8_t *)storage, (uint64_t)count * md->cs_size)) {
+\t\tgoto ready;
+\t}
+\tstruct cs_native4k_job job = {
+''')
+    text = replace_once(text,'\tkr = mach_vm_protect(kernel_map, storage, allocation, TRUE, VM_PROT_READ);\n',
+                        'ready:\n\tkr = mach_vm_protect(kernel_map, storage, allocation, TRUE, VM_PROT_READ);\n')
     local.write_text(text)
     obj = folder/'ubc_subr.o'
     original = Path('src/xnu/bsd/kern/ubc_subr.c').resolve()
@@ -1033,7 +1047,7 @@ def main():
     entry_binary = entry_efi.read_bytes()
     verify(entry_binary)
     require(entry_binary.count(stub)==1 and stub not in binary)
-    require('macOS starts in 3 seconds. Any key cancels.'.encode('utf-16le') in entry_binary and 'Type HALT'.encode('utf-16le') not in entry_binary)
+    require('macOS starts in 1 second. Any key cancels.'.encode('utf-16le') in entry_binary and 'Type HALT'.encode('utf-16le') not in entry_binary)
     esp = folder/'esp.img'
     payload = folder/'collection/zero-slide.bin'
     flattened = payload.read_bytes()

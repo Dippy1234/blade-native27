@@ -107,8 +107,10 @@ blade_down_unmount(void)
 	blade_say("blade-shutdown programs ended, last unmount next\n");
 	blade_log_close();
 	blade_screen_home();
-	initialize_screen(NULL, kPETextMode);
-	initialize_screen(NULL, kPEAcquireScreen);
+	if (blade_down_hold() || ((const boot_args *)PE_state.bootArgs)->Video.v_display != GRAPHICS_MODE) {   /* else the logo of the start is there again */
+		initialize_screen(NULL, kPETextMode);
+		initialize_screen(NULL, kPEAcquireScreen);
+	}
 	printf("Blade Native 27: closing the disks\n");
 	if (blade_down_hold()) {
 		static char tail[6000];

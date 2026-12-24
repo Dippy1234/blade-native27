@@ -101,7 +101,8 @@ blade_gpu_install(void)
 		blade_say("blade-gpu-files: there already\n");
 		return;
 	}
-	error = 0;
+	/* No longer the old version: power gone in the middle must not leave its mark on half-written files (an older kernel would trust it). */
+	error = have[0] ? blade_account_item(mark, "-", 1, 0, 0, 0644, false, ctx) : 0;
 	for (int k = 0; k < (int)(sizeof(blade_gpu_folders) / sizeof(blade_gpu_folders[0])) && !error; k++) {
 		if (vnode_lookup(blade_gpu_folders[k], VNODE_LOOKUP_NOFOLLOW, &it, ctx) == 0) {
 			vnode_put(it);

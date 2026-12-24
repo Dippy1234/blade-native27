@@ -54,9 +54,11 @@ Known faults on 27.3.1: Shortcuts does not start, Spotlight's helpers crash, the
 core busy. Full sleep is switched off, so an empty battery simply turns the laptop off, and it still takes a good deal of power while doing nothing: about 13 W, or 11.5 W with deeper rest for the processor (`debug.blade_idle`) and sleep for the graphics part (`debug.blade_gpu_rest`), both on by themselves since 23 December. (An earlier version of this page said 24 W; that was a fault in our measuring script.) The black band that sometimes crossed the screen has not been seen since a change of one cache setting on 23 December; that is a few hours' experience, not a proof. Not yet: AirDrop, HEVC and AV1 video, WebGL,
 Software Update. Program signature checks (AMFI) are relaxed, so open only programs you trust.
 
-**The NVIDIA chip (RTX 3050 Ti Laptop) runs, but no program can use it yet.** On 23 December NullMoth's driver, built from NVIDIA's own open kernel modules with `tools/nvidia_core.py` and linked into our
-kernel, started the chip under macOS 27.3.1 ("GSP-RM is running on the card under macOS"; 4 GB of video memory, all of it reachable). It is started by hand after the login (`tools/start_nvidia.sh`) and is an option of the build
-(`BLADE_NVIDIA=1`). The screen belongs to the Intel chip. Still to do: Vulkan, Metal, choosing the programs, switching the chip off. NVIDIA's firmware is not included; `tools/nvidia_firmware.py` takes it from NVIDIA's own package.
+**The NVIDIA chip (RTX 3050 Ti Laptop) runs programs** (24 December): it starts by itself, draws with Metal for the programs you choose, and its power is cut when none of them
+is open. The screen belongs to the Intel chip. How it works, what was found and what is not tested: **`docs/NVIDIA.md`**. It is an option of the build (`BLADE_NVIDIA=1`).
+
+**Also new on 24 December**: our own build of the ARM translator (Rhino 9 runs; ARM-only .pkg installers are still refused), Bambu Studio (Intel, OpenGL), a start with Apple's logo (text only in
+Diagnose Mode: hold space at power-on), an Intel build of Apple's keyboard filter for key repeat, Caps Lock and Print Screen (installed; not confirmed key by key), and Wi-Fi at 847 Mbit/s instead of 70 (one setting).
 
 **AirDrop does not work yet.** The newer Intel Wi-Fi driver starts, Wi-Fi works with it, Apple's direct link (AWDL) is up and data from an iPhone arrives, but
 the phone does not show the laptop. It is an option of the build and off by default. What is known: `STATUS.md`, 23 December.
@@ -111,6 +113,12 @@ This work stands on other people's projects and documentation. Thank you to all 
   https://www.kernel.org
 - NullMoth NVIDIA Driver for macOS (GPL-3.0; not included, compiled by `tools/nvidia_core.py` with small changes made at build time): https://github.com/nullmoth/nvidia-macos-driver
 - NVIDIA open GPU kernel modules 620.70.06 (MIT and GPL-2.0; not included): https://github.com/NVIDIA/open-gpu-kernel-modules
+- The same NullMoth project's Metal driver and its shader translator, a fork of metal2vulkan (GPL-3.0 and LGPL-3.0; not included). Our changes to them are in `nullmoth/`, under
+  the licences named in each file
+- Mesa's NVK (Vulkan for NVIDIA chips), built with NullMoth's patches: https://gitlab.freedesktop.org/mesa/mesa
+- hao-patcher by lythka (MIT; not included, our changes are in `hao/`): https://github.com/lythka/hao-patcher
+- Apple's IOHIDFamily source (the keyboard filter; not included): https://github.com/apple-oss-distributions/IOHIDFamily
+- Written with Claude Code; second opinions and some drafts by OpenAI's Codex and Google's Gemini (named where a file began as such a draft)
 - Linux's `intel_idle` (the rest states of Tiger Lake and when each is worth it, `rootprobe/deep_idle.h`) and i915 (the order for switching a panel's light off and on,
   and the cache table that led to the black band's likely cause), Intel Corporation and the Linux contributors: https://www.kernel.org
 - Mesa's Intel driver (the same cache settings seen from the other side), MIT: https://gitlab.freedesktop.org/mesa/mesa

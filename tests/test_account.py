@@ -128,8 +128,11 @@ class Graphics(unittest.TestCase):
 
     def test_flip_writes_only_the_picture_address(self):
         source=Path('rootprobe/flip.inc').read_text()
-        self.assertEqual(set(re.findall(r'\.write\(([^,]+),',source)),{'0x7019c','0x70080','0x70084','0x101008'})
+        self.assertEqual(set(re.findall(r'\.write\(([^,]+),',source)),{'0x7019c','0x70080','0x70084','0x101008','0x70180'})
         self.assertEqual(set(re.findall(r'write\(0x7008[04], (\w+)\)',source)),{'0'})
+        # the picture itself: only back to what it was, and only when screen rest had put it out (the text of a crash)
+        self.assertEqual(re.findall(r'if \((\w+)\) \{[^\n]*\n\s*blade_gpu_chip\.write\(0x70180, (\w+)\);',source),[('blade_planes_off','blade_planes_control')])
+        self.assertEqual(source.count('.write(0x70180'),1)
 
     def test_pointer_writes_only_its_own_registers(self):
         source=Path('rootprobe/pointer.inc').read_text()

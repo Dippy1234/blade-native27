@@ -1005,7 +1005,8 @@ blade_gpu_publish(bool metal)
 			blade_gpu_tried = true;
 			offered = blade_gpu_up = blade_gpu_start();
 			gpu_unlock();
-			if (offered) {
+			char word[8];
+			if (offered && PE_parse_boot_argn("-v", word, sizeof(word))) {       // a report for the log that takes 0.2 s: Diagnose Mode only
 				blade_gpu_screens();
 			}
 			offered = offered && blade_metal_publish() == kIOReturnSuccess;

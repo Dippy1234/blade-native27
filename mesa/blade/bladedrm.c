@@ -22,7 +22,7 @@
 #include <IOKit/IOKitLib.h>
 
 #define NODE "/dev/dri/renderD128"
-enum { MOST = 1024 };
+enum { MOST = 65536 };          /* a browser has more than 1024 files open; untouched pages of the table cost nothing */
 static io_connect_t connection[MOST];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static void forget(io_connect_t c, uint32_t object);
@@ -142,7 +142,9 @@ drmIoctl(int fd, unsigned long request, void *arg)
 	if (timeout) {
 		*timeout = until;
 	}
-	if (!out[0] && request == DRM_IOCTL_XE_DEVICE_QUERY && ((struct drm_xe_device_query *)arg)->query == DRM_XE_DEVICE_QUERY_ENGINE_CYCLES) {
+	/* asked for the size only: no place to write to */
+	if (!out[0] && request == DRM_IOCTL_XE_DEVICE_QUERY && ((struct drm_xe_device_query *)arg)->query == DRM_XE_DEVICE_QUERY_ENGINE_CYCLES &&
+	    ((struct drm_xe_device_query *)arg)->data) {
 		struct drm_xe_query_engine_cycles *cycles = (void *)(uintptr_t)((struct drm_xe_device_query *)arg)->data;
 		struct timespec t;
 		clock_gettime(cycles->clockid, &t);     /* the caller's clock */

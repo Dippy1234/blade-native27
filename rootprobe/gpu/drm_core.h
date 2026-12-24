@@ -612,6 +612,7 @@ gpu_client_end(struct gpu_client *c)
 	}
 	c->slot = NULL;
 	c->count = c->hint = 0;
+	gpu_wake();                             // threads of this program that wait find their handles gone
 	gpu_collect();
 	gpu_unlock();
 }
@@ -889,6 +890,12 @@ gpu_bind_one(struct gpu_client *c, struct gpu_vm *space, const struct drm_xe_vm_
 		}
 		void *task = c->task;
 		uint64_t uptr = b->userptr, urange = b->range;
+		struct gpu_facts f;
+		gpu_facts(&f);
+		if (!gpu_may_take(gpu_user_total, urange, f.memory, c->screen)) {
+			return ENOMEM;          // it is held in memory: as much again as the buffers, no more
+		}
+		gpu_user_total += urange;       // ours, before the lock goes
 		gpu_unlock();
 		o = (struct gpu_object *)gpu_alloc(sizeof(*o));
 		if (o && !(o->pages = gpu_pages_user(task, uptr, urange))) {
@@ -897,12 +904,12 @@ gpu_bind_one(struct gpu_client *c, struct gpu_vm *space, const struct drm_xe_vm_
 		}
 		gpu_lock();
 		if (!o) {
+			gpu_user_total -= urange;
 			return EFAULT;
 		}
 		o->refs = 1;
 		o->size = urange;
 		o->user = true;
-		gpu_user_total += o->size;
 		error = gpu_map_range(space, b->addr, urange, o, 0);
 		gpu_object_put(o);              // the binding holds it now
 		return error;

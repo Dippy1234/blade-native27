@@ -34,6 +34,9 @@ blade_hwp_enable_cpu(void *arg)
 	}
 }
 
+/* The start is the heaviest work of the day: the chip's highest speed until 25 s, then the everyday request. blade-hwp-boot=0: never. */
+static uint64_t blade_hwp_everyday;
+
 static void
 blade_hwp_req_cpu(void *arg)
 {
@@ -50,6 +53,10 @@ blade_hwp_req_cpu(void *arg)
 static void
 blade_hwp_init(void)
 {
+	static uint32_t once;
+	if (__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) {
+		return;
+	}
 	uint32_t wanted = 1, max_cap = 38, epp_arg = 0x80;
 	uint64_t plat = 0, misc0 = 0, misc1 = 0, pm0 = 0, pm1 = 0, cap = 0, req0 = 0, req1 = 0, stat = 0;
 
@@ -90,6 +97,12 @@ blade_hwp_init(void)
 		}
 		uint32_t epp = has_epp ? (epp_arg & 0xffu) : 0u;
 		uint64_t new_req = (uint64_t)min_p | ((uint64_t)max_p << 8) | ((uint64_t)epp << 24);
+		uint32_t boost = 1;
+		PE_parse_boot_argn("blade-hwp-boot", &boost, sizeof(boost));
+		if (boost && highest >= max_p) {
+			blade_hwp_everyday = new_req;
+			new_req = (uint64_t)min_p | ((uint64_t)highest << 8);
+		}
 		mp_rendezvous_no_intrs(blade_hwp_req_cpu, &new_req);
 	}
 	(void)rdmsr64_carefully(0x1a0, &misc1);
@@ -101,8 +114,27 @@ blade_hwp_init(void)
 #endif
 
 #ifndef BLADE_VM_DISK
+static void
+blade_hwp_calm(void)
+{
+	uint64_t everyday = blade_hwp_everyday;
+	if (everyday) {
+		blade_hwp_everyday = 0;
+		mp_rendezvous_no_intrs(blade_hwp_req_cpu, &everyday);
+		blade_say("blade-hwp: the start is over, everyday request %#llx\n", everyday);
+	}
+}
+
 extern unsigned int vm_page_free_count, vm_page_wire_count;
 static volatile bool blade_log_stop, blade_log_open;
+
+/* Full speed before launchd (probe.inc), not only at the login: the start is the heaviest work of the day. */
+void blade_full_speed(void);
+void
+blade_full_speed(void)
+{
+	blade_hwp_init();
+}
 
 /* Before the Data volume is unmounted. */
 void blade_log_close(void);
@@ -177,6 +209,9 @@ blade_log_thread(__unused void *parameter, __unused wait_result_t result)
 		clock_usec_t part_of;
 		clock_get_system_microtime(&up, &part_of);
 		clock_get_calendar_microtime(&now, &part_of);
+		if (up >= 25) {
+			blade_hwp_calm();
+		}
 		if (up >= beat) {
 			beat = up + 10;
 			static int reports;
@@ -221,6 +256,7 @@ blade_log_thread(__unused void *parameter, __unused wait_result_t result)
 			(void)tsleep(&wake, PWAIT, "bladelog", hz / 10);
 		}
 	}
+	blade_hwp_calm();                               /* also when the log could not be opened or written */
 	if (file != NULLVP) {
 		vnode_close(file, FWRITE, ctx);
 	}
@@ -258,6 +294,7 @@ blade_login_ready(void)
 		thread_deallocate(thread);
 	} else {
 		blade_log_open = false;
+		blade_hwp_calm();
 	}
 	extern void blade_watch_start(void);
 	blade_watch_start();

@@ -2,8 +2,8 @@
  * While the screen is dark (backlight.inc: lid closed, or asleep) the picture is still read from memory 120 times a second. Both planes off:
  * the screen's chip then shows black without reading anything. debug.blade_screen_rest 2.
  */
-static bool blade_planes_wanted, blade_planes_off;
-static uint32_t blade_planes_control, blade_planes_dark;
+static bool blade_planes_wanted;
+static uint32_t blade_planes_dark;
 
 static void
 blade_planes(bool on)                           // under the backlight's lock

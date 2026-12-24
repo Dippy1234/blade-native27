@@ -1,5 +1,5 @@
 /* Runs efi/picker.c on this computer with pretend firmware. usage: harness OUT.ppm usb|inside "FILE,FILE" KEYS|@X,Y
- * KEYS: r right, l left, e Return. @X,Y: a tap. Prints what was started or done; the picture is what is on the screen at the end. */
+ * KEYS: r right, l left, e Return, s space, . nothing for a while. @X,Y: a tap. Prints what was started or done; the picture is what is on the screen at the end. */
 #include <stdio.h>
 #include <stdlib.h>
 #define memset p_memset
@@ -71,12 +71,13 @@ static U load(B b, void *parent, void *path, void *data, U n, void **child) {
 	B *p = path; while (p[0] != 4) p += p[2] | p[3] << 8;
 	name8((W *)(p + 4), started); *child = drive; return 0;
 }
-static U start(void *c, U *n, W **w) { (void)c; (void)n; (void)w; printf("start %s\n", strrchr(started, '\\') + 1); finish(); return 0; }
+static U start(void *c, U *n, W **w) { (void)c; (void)n; (void)w; printf("start %s%s\n", strrchr(started, '\\') + 1, loaded.options_size == 6 && loaded.options[0] == '-' && loaded.options[1] == 'v' ? " -v" : ""); finish(); return 0; }
 static U ok(void) { return 0; }
 static U rest(U us) { (void)us; if (++idle > 400) { printf("waits\n"); finish(); } return 0; }
 static U key_read(void *in, Key *k) {
 	(void)in; if (!*keys || *keys == '@') return 6;
-	char c = *keys++; k->scan = c == 'r' ? 3 : c == 'l' ? 4 : 0; k->unicode = c == 'e' ? '\r' : 0; return 0;
+	static int still; if (*keys == '.') { if (++still > 40) { still = 0; keys++; } return 6; }
+	char c = *keys++; k->scan = c == 'r' ? 3 : c == 'l' ? 4 : 0; k->unicode = c == 'e' ? '\r' : c == 's' ? ' ' : 0; return 0;
 }
 static void reset(D how, U a, U b, void *c) { (void)a; (void)b; (void)c; printf(how == 2 ? "shut down\n" : "restart\n"); finish(); }
 static Input input = {0, key_read, 0};

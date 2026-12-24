@@ -29,7 +29,9 @@ def slice_facts(b):
 
 # macOS's rule (AppleMobileFileIntegrity): a program with a driver's or system extension's permission may not have the two hao needs, and is
 # killed at the start. rapportd (finds the owner's other devices, AirDrop) has this one for Apple's Broadcom Wi-Fi driver, which is not here.
-WITHOUT={'usr/libexec/rapportd':'com.apple.developer.driverkit.userclient-access'}
+# Shortcuts has the one for network filters (its action for VPN connections may miss it).
+WITHOUT={'usr/libexec/rapportd':'com.apple.developer.driverkit.userclient-access',
+         'System/Applications/Shortcuts.app/Contents/MacOS/Shortcuts':'com.apple.developer.networking.networkextension'}
 
 def permissions(b):
     """What the thin program's signature lists: (identity, flags, size of its pages as a power of two, permissions)."""
@@ -108,6 +110,11 @@ def collect(out,embed,system):
         b=Path(plugin).read_bytes()
         if hashlib.sha256(b).hexdigest()!='31b8b573ca29c91935ac2f8dc267ab2231730e0c5a936de4b75faf94137df099':raise ValueError('another awdl_d2d')
         files.append(('System/Library/PrivateFrameworks/DeviceToDeviceManager.framework/PlugIns/awdl_d2d.bundle/Contents/MacOS/awdl_d2d',0o755,b))
+    # The keyboard filter for Intel (tools/keyboard_filter.sh). translator.c, blade_tr_keys_in.
+    if keys:=os.environ.get('BLADE_KEYS'):
+        b=Path(keys).read_bytes()
+        if b[:8]!=bytes.fromhex('cffaedfe07000001') or b'IOHIDKeyboardFilterFactory' not in b:raise ValueError('not the Intel keyboard filter')
+        files.append(('System/Library/HIDPlugins/IOHIDKeyboardFilter.plugin/Contents/MacOS/IOHIDKeyboardFilter',0o755,b))
     stubs=[]
     for x in json.loads((embed/'manifest.json').read_text())['files']:
         b=(embed/x['stub']).read_bytes()

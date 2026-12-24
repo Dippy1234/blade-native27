@@ -27,6 +27,16 @@ static unsigned blade_line;
 static unsigned blade_refused;   // why blade_screen last said no (shown on the next line that draws)
 static boot_args *blade_args;     // from PE_init_platform's argument, before PE_state is filled in
 
+static int blade_quiet;           // the loader showed the logo (efi/quiet.h): no text, except for a crash
+
+/* First thing in vstart (tools/root_mount.py), while memory is still at its physical addresses. */
+void blade_early_args(const boot_args *args);
+void
+blade_early_args(const boot_args *args)
+{
+	blade_quiet = args->Video.v_display == GRAPHICS_MODE;
+}
+
 static volatile uint32_t *blade_gpu;
 
 static uint32_t
@@ -113,6 +123,9 @@ blade_screen(unsigned *stride, unsigned *width, unsigned *height)
 static void
 blade_write(const char *text, uint32_t colour)
 {
+	if (blade_quiet) {
+		return;
+	}
 	unsigned stride, width, height;
 	volatile uint32_t *s = blade_screen(&stride, &width, &height);
 	if (!s) {
@@ -262,6 +275,7 @@ panic(const char *str, ...)
 {
 	static int panicking;
 	const int again_in = panicking++;
+	blade_quiet = 0;            // a crash is shown even after the logo. It restarted at first: a crash in every start became a loop without a word (2026-12-23)
 	if (again_in) {             // a panic inside the panic screen: name it once, then stop here instead of looping
 		if (again_in == 1 && blade_line < 200) {
 			static char inner[600];

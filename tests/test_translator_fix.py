@@ -46,4 +46,25 @@ class TranslatorFix(unittest.TestCase):
         self.assertEqual(said[0][:3],[f'{n}:-1' for n in COUNTS[:3]])
         self.assertNotEqual(said[0][3:],said[1][3:],'the fault is gone without the correction')
 
+    def test_a_library_opened_later(self):                      # what RhCore does with libnethost
+        import translator_fix
+        with tempfile.TemporaryDirectory() as folder:
+            at=Path(folder).resolve()
+            (at/'late.c').write_text('long late(long a,double b,long c){return a*100+(long)(b*10)+c;}\n')
+            (at/'main.c').write_text(f'''#include <dlfcn.h>
+#include <stdio.h>
+#include <pthread.h>
+long late(long,double,long);long never(void);
+static void *many(void *p){{long n=0;for(int i=0;i<200;i++)n+=late(1,2.5,i)==125+i;return (void*)n;}}
+int main(int n,char **v){{if(n<2&&!dlopen("{at}/late.dylib",RTLD_NOW|RTLD_GLOBAL))return 3;
+printf("%ld\\n",late(7,1.5,3));pthread_t t[4];long all=0;for(int i=0;i<4;i++)pthread_create(t+i,0,many,0);for(int i=0;i<4;i++){{void*r;pthread_join(t[i],&r);all+=(long)r;}}
+printf("%ld\\n",all);fflush(stdout);return (int)never();}}''')
+            def cc(*more):subprocess.run([TOOLS/'clang','-target','arm64-apple-macos26.0','-isysroot',SDK,f'-B{TOOLS}','-Wl,-adhoc_codesign','-O2','-w',*more],check=True)
+            cc('-dynamiclib','-install_name',at/'late.dylib',at/'late.c','-o',at/'late.dylib');cc('-Wl,-undefined,dynamic_lookup',at/'main.c','-o',at/'main')
+            shutil.copytree(RUN,at/'after');p=at/'after/libhao.dylib';data=translator_fix.patch((RUN/'libhao.dylib').read_bytes());p.unlink();p.write_bytes(data);p.chmod(0o755)
+            r=subprocess.run([at/'after/hao',at/'main'],capture_output=True,text=True,timeout=40)
+            self.assertEqual(r.stdout,'718\n800\n',r.stderr);self.assertIn('call to unresolved import _never',r.stderr);self.assertNotEqual(r.returncode,0)
+            r=subprocess.run([at/'after/hao',at/'main','not opened'],capture_output=True,text=True,timeout=40)
+            self.assertEqual(r.stdout,'');self.assertIn('call to unresolved import _late',r.stderr)
+
 if __name__=='__main__':unittest.main()

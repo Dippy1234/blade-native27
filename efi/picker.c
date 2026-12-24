@@ -1,5 +1,5 @@
 // The start-up picker, EFI/BOOT/BOOTX64.EFI: like a Mac's. It starts macOS (EFI/BLADE27/MAC.EFI) at once, unless Option (Alt),
-// Esc or the space bar is held while it starts, or it was itself started from a USB stick: then it shows "Macintosh HD"
+// Esc or the space bar is held while it starts (space also shows the hidden "Diagnose Mode", which starts macOS with all its text), or it was itself started from a USB stick: then it shows "Macintosh HD"
 // and "Options" (Recovery, EFI/BLADE27/RECOVERY.EFI, found on any drive: today only on the BLADE stick), Shut Down and
 // Restart. Arrow keys / Tab and Return, a tap on the touch screen, or the trackpad and its click.
 // A stick made by tools/usb_menu.sh has more than one macOS: MAC.EFI is the safe copy of the laptop's kernel (chosen first), TEST.EFI a
@@ -37,7 +37,7 @@ typedef struct { void *reset; U (*get)(void *, AbsState *); void *wait; AbsMode 
 typedef struct { U resx, resy, resz; B left, right; } RelMode;
 typedef struct { int dx, dy, dz; B left, right; } RelState;
 typedef struct { void *reset; U (*get)(void *, RelState *); void *wait; RelMode *mode; } Rel;
-typedef struct { D revision; void *parent, *system, *device, *path; } Loaded;
+typedef struct { D revision; void *parent, *system, *device, *path, *reserved; D options_size; const W *options; } Loaded;
 
 #define CALL(n, type) ((type)bs->slot[n])
 static Services *bs;
@@ -104,8 +104,9 @@ static const struct { const W *file; const struct picker_art *name, *note; } SYS
 };
 enum { SYSTEM_COUNT = sizeof(SYSTEMS) / sizeof(SYSTEMS[0]) };
 static void *system_on[SYSTEM_COUNT];
-static int items[SYSTEM_COUNT + 3], icons;        // what each item is; the first <icons> are the large ones
+static int items[SYSTEM_COUNT + 4], icons;        // what each item is; the first <icons> are the large ones
 static int count;
+static int hidden = 1;           // Diagnose Mode; the space bar shows and hides it, as in OpenCore
 
 // Own drive first (the stick holds the newest when it was just written), then one that is not USB, then any.
 static void find_loaders(void *own)
@@ -127,7 +128,7 @@ static void find_loaders(void *own)
 
 // Starts \EFI\BLADE27\<name> from that drive, with its full device path so it finds its own drive and kernel file.
 // Returns only if it could not be started or gave up.
-static void launch(void *device, const W *name)
+static void launch(void *device, const W *name, int text)
 {
 	Volume *v = protocol(device, &FS_ID);
 	B *path = protocol(device, &PATH_ID);
@@ -164,6 +165,9 @@ static void launch(void *device, const W *name)
 	CALL(6, U (*)(void *))(buffer);
 	CALL(6, U (*)(void *))(full);
 	if (r || !child) return;
+	static const W VERBOSE[] = L"-v";               // read by efi/quiet.h; an older loader does not look
+	Loaded *options = text ? protocol(child, &LOADED_ID) : 0;
+	if (options) { options->options = VERBOSE; options->options_size = sizeof(VERBOSE); }
 	CALL(23, U (*)(void *, U *, W **))(child, 0, 0);
 	CALL(25, U (*)(void *))(child);
 }
@@ -200,7 +204,7 @@ static void put(const struct picker_art *a, S cx, S cy)
 }
 
 // Items: the systems found (0 to SYSTEM_COUNT - 1), Options (only with a Recovery loader), then Shut Down and Restart.
-enum { OPTIONS_ITEM = SYSTEM_COUNT, SHUTDOWN_ITEM, RESTART_ITEM };
+enum { OPTIONS_ITEM = SYSTEM_COUNT, DIAGNOSE_ITEM, SHUTDOWN_ITEM, RESTART_ITEM };
 static void make_items(void *own)
 {
 	system_on[0] = mac_on;
@@ -208,6 +212,7 @@ static void make_items(void *own)
 	count = 0;
 	for (int i = 0; i < SYSTEM_COUNT; i++) if (i == 0 || system_on[i]) items[count++] = i;
 	if (recovery_on) items[count++] = OPTIONS_ITEM;
+	if (!hidden && mac_on) items[count++] = DIAGNOSE_ITEM;
 	icons = count;
 	items[count++] = SHUTDOWN_ITEM;
 	items[count++] = RESTART_ITEM;
@@ -236,11 +241,17 @@ static void draw(void)
 	item_box(selected, &x0, &y0, &x1, &y1);
 	fill(x0, y0, x1, y1, mark, 18);
 	S cx = (S)width / 2, cy = (S)height * 45 / 100;
-	int several = icons > (recovery_on ? 2 : 1);
+	int several = icons > (recovery_on ? 2 : 1) + (!hidden && mac_on);
 	for (int i = 0; i < icons; i++) {
 		if (items[i] == OPTIONS_ITEM) {
 			put(&art_gear, icon_x(i), cy);
 			put(&art_options, icon_x(i), cy + 130);
+			continue;
+		}
+		if (items[i] == DIAGNOSE_ITEM) {
+			put(&art_drive, icon_x(i), cy);
+			put(&art_diagnose, icon_x(i), cy + 130);
+			put(&art_diagnosenote, icon_x(i), cy + 166);
 			continue;
 		}
 		put(&art_drive, icon_x(i), cy);
@@ -294,13 +305,13 @@ static void choose(int i)
 	int kind = items[i];
 	if (kind == SHUTDOWN_ITEM || kind == RESTART_ITEM)
 		((void (*)(D, U, U, void *))st->runtime->slot[10])(kind == SHUTDOWN_ITEM ? 2 : 0, 0, 0, 0);
-	void *device = kind == OPTIONS_ITEM ? recovery_on : system_on[kind];
+	void *device = kind == OPTIONS_ITEM ? recovery_on : kind == DIAGNOSE_ITEM ? mac_on : system_on[kind];
 	if (!device) return;
 	message = 1;
 	draw();
 	CALL(6, U (*)(void *))(scene);           // nothing of the picker's stays where the kernel may need memory
 	scene = 0;
-	launch(device, kind == OPTIONS_ITEM ? RECOVERY : SYSTEMS[kind].file);
+	launch(device, kind == OPTIONS_ITEM ? RECOVERY : kind == DIAGNOSE_ITEM ? MAC : SYSTEMS[kind].file, kind == DIAGNOSE_ITEM);
 	if (CALL(5, U (*)(D, U, void **))(2, width * height * sizeof(Pixel), (void **)&scene)) return;
 	message = 2;                            // only here when it did not start
 	draw();
@@ -314,6 +325,7 @@ static int held(InputEx *ex)
 		KeyData k = {0};
 		if (ex ? !ex->read(ex, &k) : !st->in->read(st->in, &k.key)) {
 			if ((k.shift & 0x80000000u) && (k.shift & 0x30)) return 1;      // Alt, either side
+			if (k.key.unicode == ' ') hidden = 0;
 			if (k.key.scan == 0x17 || k.key.unicode == ' ') return 1;        // Esc, space
 		}
 		sleep_ms(10);
@@ -332,14 +344,14 @@ U efi_main(void *image, System *system)
 	if (own) find_loaders(own);
 	InputEx *ex = protocol(st->inHandle, &INEX_ID);
 
-	if (mac_on && !on_usb(own) && !held(ex)) {
-		launch(mac_on, MAC);
+	if (mac_on && mac_on == own && !on_usb(own) && !held(ex)) {      // by itself only from its own drive, never one that happens to be plugged in
+		launch(mac_on, MAC, 0);
 		message = 2;                            // only here when macOS could not be started
 	}
 	gop = first(&GOP_ID);
 	if (!gop || !gop->mode || !gop->mode->info) {
 		st->out->print(st->out, L"Blade Native 27: no screen for the picker. Starting macOS...\r\n");
-		if (mac_on) launch(mac_on, MAC);
+		if (mac_on == own) launch(mac_on, MAC, 0);
 		return 1;
 	}
 	width = gop->mode->info->width;
@@ -354,12 +366,14 @@ U efi_main(void *image, System *system)
 	int touching = 0;
 	S touch_x = 0, touch_y = 0;
 	B was_down = 0;
-	for (;;) {
+	for (int idle = 0;; idle++) {           // 10 ms steps since the last key
 		Key k;
 		if (!st->in->read(st->in, &k)) {
 			if (k.scan == 3 || k.scan == 2 || k.unicode == '\t') { selected = (selected + 1) % count; draw(); }
 			else if (k.scan == 4 || k.scan == 1) { selected = (selected + count - 1) % count; draw(); }
-			else if (k.unicode == '\r' || k.unicode == ' ') choose(selected);
+			else if (k.unicode == '\r') choose(selected);
+			else if (k.unicode == ' ' && idle > 30) { hidden = !hidden; make_items(own); selected = 0; draw(); }     // not the repeats of a held key
+			idle = 0;
 		}
 		AbsState a;
 		if (touch && touch->mode && !touch->get(touch, &a) && touch->mode->maxx > touch->mode->minx &&

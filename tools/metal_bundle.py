@@ -382,6 +382,235 @@ static NSString *xcmDev_name(id self, SEL) {
 }
 static NSString *xcmDev_nameTrue(id self) {
 """,1),)
+# Metal Performance Shaders (its graphs: Geekbench's machine learning, 2026-12-23) stitches through the older -newLibraryWithDAG:functions:error:, which
+# was still Apple's own and sent our functions messages they do not know. The same work as for the public one, with the text of the graph as it comes.
+PLUGIN+=(("""static id xcmDev_newLibraryWithStitched(id self, SEL, MTLStitchedLibraryDescriptor *d, NSError **error) {
+    NSArray<MTLFunctionStitchingGraph *> *graphs = d.functionGraphs;
+    NSArray<id<MTLFunction>> *functions = d.functions;
+""","""static id bladeStitch(id self, NSString *dag, NSArray<id<MTLFunction>> *functions, NSError **error) NS_RETURNS_RETAINED;
+static id xcmDev_newLibraryWithDAG(id self, SEL, NSString *dag, NSArray<id<MTLFunction>> *functions, NSError **error) NS_RETURNS_RETAINED;
+static id xcmDev_newLibraryWithDAG(id self, SEL, NSString *dag, NSArray<id<MTLFunction>> *functions, NSError **error) {
+    return bladeStitch(self, dag, functions, error);
+}
+static id xcmDev_newLibraryWithStitched(id self, SEL, MTLStitchedLibraryDescriptor *d, NSError **error) {
+    NSArray<MTLFunctionStitchingGraph *> *graphs = d.functionGraphs;
+    NSArray<id<MTLFunction>> *functions = d.functions;
+""",1),
+("""    NSString *dag = [(id<XcmOriginalStitching>)self newDagStringWithGraphs:graphs];
+    if (!dag.length) {
+""","""    return bladeStitch(self, [(id<XcmOriginalStitching>)self newDagStringWithGraphs:graphs], functions, error);
+}
+static id bladeStitch(id self, NSString *dag, NSArray<id<MTLFunction>> *functions, NSError **error) {
+    if (!dag.length) {
+""",1),
+("""            {"newLibraryWithStitchedDescriptor:error:", (IMP)xcmDev_newLibraryWithStitched, "@32@0:8@16^@24"},
+""","""            {"newLibraryWithStitchedDescriptor:error:", (IMP)xcmDev_newLibraryWithStitched, "@32@0:8@16^@24"},
+            {"newLibraryWithStitchedDescriptorSPI:error:", (IMP)xcmDev_newLibraryWithStitched, "@32@0:8@16^@24"},
+            {"newLibraryWithDAG:functions:error:", (IMP)xcmDev_newLibraryWithDAG, "@40@0:8@16@24^@32"},
+""",1))
+# A function made with constants, or under another name, went to the stitcher as it stands in its library, before both: "module contains unresolved
+# function constants". Apple's own library class, still beneath ours, writes the finished one (MTLCompiler does the work, no chip is asked).
+PLUGIN+=(("""static NSData *xcmExtractFunctionBitcode(XcmFunction *fn) {
+    if (!fn || !fn->_library || !fn->_library->_metallibData) return nil;
+""","""static NSData *bladeFinishedBitcode(XcmFunction *fn) {
+    XcmLibrary *const from = fn->_library;
+    static char key;
+    id<MTLLibrary> twin = nil;
+    @synchronized (from) {
+        twin = objc_getAssociatedObject(from, &key);
+        if (!twin) {
+            Class base = objc_getClass("_MTLDevice");
+            const SEL make = @selector(newLibraryWithData:error:);
+            if (!base || ![base instancesRespondToSelector:make]) return nil;
+            NSData *data = from->_metallibData;
+            dispatch_data_t held = dispatch_data_create(data.bytes, data.length, nullptr, ^{ (void)data; });
+            typedef id (*Make)(id, SEL, id, NSError **) NS_RETURNS_RETAINED;
+            Make own = (Make)class_getMethodImplementation(base, make);
+            twin = own(from->_device, make, held, nil);
+            if (!twin) return nil;
+            objc_setAssociatedObject(from, &key, twin, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    MTLFunctionDescriptor *d = [MTLFunctionDescriptor functionDescriptor];
+    d.name = fn->_sourceName ?: fn->_name;
+    if (fn->_sourceName && ![fn->_sourceName isEqualToString:fn->_name]) d.specializedName = fn->_name;
+    d.constantValues = fn->_constantValues;
+    NSError *why = nil;
+    id finished = [twin newFunctionWithDescriptor:d error:&why];
+    const SEL bytes = sel_registerName("bitcodeData");
+    NSData *code = [finished respondsToSelector:bytes] ? ((id (*)(id, SEL))objc_msgSend)(finished, bytes) : nil;
+    if (!code.length) os_log_error(OS_LOG_DEFAULT, "BladeMetal: %{public}@ was not finished for joining: %{public}@", fn->_name, why.localizedDescription ?: @"no code");
+    return code.length ? code : nil;
+}
+static NSData *xcmExtractFunctionBitcode(XcmFunction *fn) {
+    if (!fn || !fn->_library || !fn->_library->_metallibData) return nil;
+    if (fn->_constantValues || (fn->_sourceName && ![fn->_sourceName isEqualToString:fn->_name]))
+        if (NSData *finished = bladeFinishedBitcode(fn)) return finished;
+""",1),)
+# What programs of before Metal 4 call and the hosted driver left empty (metal/classic_metal.h): mesh, tile and indirect draws, dynamic libraries, and the steps
+# opened with a descriptor, which were nil: their work was never done.
+# Photos in Preview without HDR on this screen, which has none (metal/photo_sdr.h)
+PLUGIN+=(('#include "XcmMetal4.inc.mm"\n','#include "XcmMetal4.inc.mm"\n#include "photo_sdr.h"\n__attribute__((constructor)) static void bladePhotosStart(void) { (void)bladePhotosForThisScreen(); }\n#include "about_label.h"\n__attribute__((constructor)) static void bladeAboutBegin(void) { bladeAboutStart(); }\n',1),)
+# OpenGL programs whose 3D view has no size yet (Bambu Studio) are not ended any more (metal/gl_empty.h)
+PLUGIN+=(('#include "XcmMetal4.inc.mm"\n','#include "XcmMetal4.inc.mm"\n#include "gl_empty.h"\n__attribute__((constructor)) static void bladeGLBegin(void) { bladeGLStart(); }\n',1),
+    # A queue asked for with a description was nil: Apple's OpenGL over Metal asks so
+    ('static id xcmDev_newCommandQueue(id self, SEL) {\n',"""static id xcmDev_newCommandQueueDescribed(id self, SEL, id description) NS_RETURNS_RETAINED;
+static id xcmDev_newCommandQueueDescribed(id self, SEL, id description) {
+    const NSUInteger most = [description respondsToSelector:@selector(maxCommandBufferCount)] ? ((NSUInteger (*)(id, SEL))objc_msgSend)(description, @selector(maxCommandBufferCount)) : 0;
+    return xcmDev_newCommandQueueMax(self, nullptr, most ? most : 64);
+}
+static id xcmDev_newCommandQueue(id self, SEL) {
+""",1),
+    ('            {"newCommandQueue", (IMP)xcmDev_newCommandQueue, "@16@0:8"},\n','            {"newCommandQueue", (IMP)xcmDev_newCommandQueue, "@16@0:8"},\n            {"newCommandQueueWithDescriptor:", (IMP)xcmDev_newCommandQueueDescribed, "@24@0:8@16"},\n',1))
+PLUGIN+=(('#include "XcmMetal4.inc.mm"\n','#include "XcmMetal4.inc.mm"\n#include "classic_metal.h"\n',1),
+    ("""            {"newRenderPipelineStateWithTileDescriptor:error:", (IMP)xcmDev_newTilePSO, "@32@0:8@16^@24"},
+""","""            {"newRenderPipelineStateWithTileDescriptor:error:", (IMP)bladeTilePipelineShort, "@32@0:8@16^@24"},
+            {"newRenderPipelineStateWithTileDescriptor:options:reflection:error:", (IMP)bladeTilePipeline, "@48@0:8@16Q24^@32^@40"},
+            {"newRenderPipelineStateWithTileDescriptor:options:completionHandler:", (IMP)bladeTilePipelineLater, "v40@0:8@16Q24@?32"},
+            {"newRenderPipelineStateWithMeshDescriptor:options:reflection:error:", (IMP)bladeMeshPipeline, "@48@0:8@16Q24^@32^@40"},
+            {"newRenderPipelineStateWithMeshDescriptor:options:completionHandler:", (IMP)bladeMeshPipelineLater, "v40@0:8@16Q24@?32"},
+""",1),
+    ('    id pso = xcmDev_newTilePSO(self, nullptr, desc, &err);\n','    id pso = bladeTilePipelineShort(self, nullptr, desc, &err);\n',1),
+    ("""    Xm2vRenderPipelineDesc rd = {};
+    rd.vertex_function = ((XcmFunction *)desc.vertexFunction)->_handle;
+""","""    BOOL ex = NO;
+    id made = bladeRenderPipelineEx(self, desc, error, &ex);
+    if (ex) return made;
+    Xm2vRenderPipelineDesc rd = {};
+    rd.vertex_function = ((XcmFunction *)desc.vertexFunction)->_handle;
+""",1),
+    ("""    Xm2vComputePipeline *pso = (pubLinked.empty() && privLinked.empty())
+""","""    const BOOL ex = desc.supportIndirectCommandBuffers || desc.preloadedLibraries.count;
+    Xm2vComputePipeline *pso = ex ? bladeComputeEx(self, desc, pubLinked, privLinked) : (pubLinked.empty() && privLinked.empty())
+""",1),
+    ("""        if (error) *error = xcmError(MTLLibraryErrorDomain, MTLLibraryErrorCompileFailure, "Compute PSO failed");
+        return nil;
+    }
+    return [[XcmComputePipeline alloc] initWithHandle:pso device:self];
+}
+static void xcmDev_newComputePSOAsync(""","""        if (error) *error = xcmError(MTLLibraryErrorDomain, MTLLibraryErrorCompileFailure, "Compute PSO failed");
+        return nil;
+    }
+    XcmComputePipeline *made = [[XcmComputePipeline alloc] initWithHandle:pso device:self];
+    if (desc.supportIndirectCommandBuffers) objc_setAssociatedObject(made, &kBladeIcb, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return made;
+}
+static void xcmDev_newComputePSOAsync(""",1),
+    ("""_compute_pipeline_static_tg_mem(_handle) : 0; }
+- (BOOL)supportIndirectCommandBuffers { return NO; }""","""_compute_pipeline_static_tg_mem(_handle) : 0; }
+- (BOOL)supportIndirectCommandBuffers { return objc_getAssociatedObject(self, &kBladeIcb) != nil; }""",1),
+    ('@interface XcmComputePipeline : XcmObject {','static char kBladeIcb;\n@interface XcmComputePipeline : XcmObject {',1))
+# Memory of a program's own given to Metal without a deallocator was copied to the chip at every commit, whole, and what the chip wrote never came back: the
+# answer was lost. The chip takes the pages themselves, as Metal promises. Not in WindowServer: CoreAnimation there may unmap them while they are in use.
+PLUGIN+=(("""    Xm2vBuffer *b = (sForceNoCopyFallback || !deallocator) ? nullptr :
+        xm2v_buffer_new_no_copy_dealloc(""","""    static const bool bladeOwn = !xcmIsWindowServer();
+    const bool bladePages = bladeOwn && !(((uintptr_t)pointer | length) & (vm_page_size - 1)) && xcmRangeIsFullyWritable(pointer, length);
+    Xm2vBuffer *b = (sForceNoCopyFallback || (!deallocator && !bladePages)) ? nullptr : !deallocator ? xm2v_buffer_new_no_copy(xd, pointer, length, opts) :
+        xm2v_buffer_new_no_copy_dealloc(""",1),)
+# The NVIDIA chip for the programs the owner lists (metal/nvidia_choice.h): NVK in the place of Intel's Vulkan. Should it not open, Intel's as always.
+PLUGIN+=(("""/* ======================== Bundle Principal Class ======================== */
+""","""#include "nvidia_choice.h"
+#include "nvidia_start.h"
+@interface XnuCpuMetalDevice : IOGPUMetalDevice
+- (id)initWithAcceleratorPort:(unsigned)port;
+- (id)initWithAcceleratorPort:(unsigned)port options:(unsigned long long)options;
+@end
+static bool bladeWantsNvidia(const std::string &library) {
+    if (issetugid() || xcmIsWindowServer()) return false;
+    id apps = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("BladeNvidiaApps"), kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    if (![apps isKindOfClass:NSArray.class]) apps = @[];
+    char path[4096];
+    uint32_t size = sizeof(path);
+    if (_NSGetExecutablePath(path, &size)) return false;
+    bool listed = getenv("BLADE_NVIDIA") != nullptr;     // for tests: 1, or "plain" for our own driver on that chip
+    for (id app in (NSArray *)apps) listed |= [app isKindOfClass:NSString.class] && blade_of_application(path, [app UTF8String]);
+    if (!listed) return false;
+    const bool there = !access(library.c_str(), R_OK), up = there && blade_start_nvidia();
+    os_log(OS_LOG_DEFAULT, "BladeMetal: %{public}s is listed for the NVIDIA chip: %{public}s", getprogname(),
+           !up ? "the chip is not running, Intel's is taken" : !there ? "its library is missing, Intel's is taken" : "yes");
+    return up && there;
+}
+// The whole of Metal on that chip is NullMoth's driver (GPL 3, github.com/nullmoth/nvidia-macos-driver), a bundle of its own beside this one. Not there, or it
+// does not open: nil, and this driver draws with the chip as before.
+static id bladeOpenNullMoth(const std::string &contents, unsigned port) {
+    const char *test = getenv("BLADE_NVIDIA");
+    if (test && !strcmp(test, "plain")) return nil;
+    const size_t bundle = contents.rfind("/BladeMetal.bundle/");
+    if (bundle == std::string::npos) return nil;
+    const std::string file = contents.substr(0, bundle) + "/NVMTL.bundle/Contents/MacOS/NVMTL";
+    if (access(file.c_str(), R_OK)) return nil;
+    if (!dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL)) {
+        os_log_error(OS_LOG_DEFAULT, "BladeMetal: NullMoth's driver was not loaded: %{public}s", dlerror() ?: "?");
+        return nil;
+    }
+    Class device = objc_getClass("NVMTLDevice");
+    id made = device ? [(XnuCpuMetalDevice *)[device alloc] initWithAcceleratorPort:port] : nil;
+    os_log(OS_LOG_DEFAULT, "BladeMetal: %{public}s has NullMoth's driver: %{public}s", getprogname(), made ? "yes" : "no, it did not open");
+    return made;
+}
+
+/* ======================== Bundle Principal Class ======================== */
+""",1),
+("""        directDylib = useVenus ? venusDylib : lvpDylib;
+        icdJson = useVenus ? venusIcd : lvpIcd;
+    }
+""","""        directDylib = useVenus ? venusDylib : lvpDylib;
+        icdJson = useVenus ? venusIcd : lvpIcd;
+    }
+    const std::string nvidia = contentsDir.empty() ? "" : contentsDir + "/Frameworks/libvulkan_nouveau.dylib";
+    const bool wantsNvidia = !customDriver && !forcedBackend && useVenus && bladeWantsNvidia(nvidia);
+""",1),
+("""    void *driverHandle = nullptr;
+    void *directPfn = directDylib.empty()""","""    void *driverHandle = nullptr;
+    if (wantsNvidia) {
+        if (id full = bladeOpenNullMoth(contentsDir, port)) { gDevicesByRegID[rid] = full; return full; }
+        const std::string cache = cacheDir[0] ? std::string(cacheDir) + "/nvidia" : "";
+        if (!cache.empty()) mkdir(cache.c_str(), 0700);
+        void *own = nullptr, *entry = xcmLoadDirectDriver(nvidia, &own);
+        id chosen = entry ? xcmOpenSyncWithLock(box, loader.c_str(), entry, own, "", cache.c_str(), port) : nil;
+        if (chosen) return chosen;
+        os_log_error(OS_LOG_DEFAULT, "BladeMetal: the NVIDIA chip did not open for %{public}s, Intel's is taken", getprogname());
+    }
+    void *directPfn = directDylib.empty()""",1),
+("""/* ======================== Bundle Principal Class ======================== */
+
+@interface XnuCpuMetalDevice : IOGPUMetalDevice
+- (id)initWithAcceleratorPort:(unsigned)port;
+- (id)initWithAcceleratorPort:(unsigned)port options:(unsigned long long)options;
+@end
+""","""/* ======================== Bundle Principal Class ======================== */
+""",1))
+# What a pipeline's shaders take, for the programs that ask (metal/pipeline_facts.h)
+PLUGIN+=(("""static id xcmDev_newRenderPSOOpts(id self, SEL, MTLRenderPipelineDescriptor *desc, MTLPipelineOption, MTLRenderPipelineReflection **refl, NSError **error) {
+    if (refl) *refl = nil;
+    return xcmDev_newRenderPSO(self, nullptr, desc, error);
+""","""static id xcmDev_newRenderPSOOpts(id self, SEL, MTLRenderPipelineDescriptor *desc, MTLPipelineOption, MTLRenderPipelineReflection **refl, NSError **error) {
+    if (refl) *refl = nil;
+    id made = xcmDev_newRenderPSO(self, nullptr, desc, error);
+    if (made && refl) *refl = bladeRenderFacts(bladeCode(desc.vertexFunction), desc.vertexFunction.name, bladeCode(desc.fragmentFunction), desc.fragmentFunction.name, desc.vertexDescriptor);
+    return made;
+""",1),
+("""static id xcmDev_newComputePSOOpts(id self, SEL, id<MTLFunction> fn, MTLPipelineOption, MTLComputePipelineReflection **refl, NSError **error) {
+    if (refl) *refl = nil;
+    return xcmDev_newComputePSO(self, nullptr, fn, error);
+""","""#include "pipeline_facts.h"
+static NSData *bladeCode(id<MTLFunction> fn) { return [(id)fn isKindOfClass:[XcmFunction class]] ? xcmExtractFunctionBitcode((XcmFunction *)fn) : nil; }
+static id xcmDev_newComputePSOOpts(id self, SEL, id<MTLFunction> fn, MTLPipelineOption, MTLComputePipelineReflection **refl, NSError **error) {
+    if (refl) *refl = nil;
+    id made = xcmDev_newComputePSO(self, nullptr, fn, error);
+    if (made && refl) *refl = bladeComputeFacts(bladeCode(fn), fn.name);
+    return made;
+""",1),
+("""        id pso = xcmDev_newComputePSO(self, nullptr, fn, &err);
+        if (handler) handler(pso, nil, err);
+""","""        MTLComputePipelineReflection *refl = nil;
+        id pso = xcmDev_newComputePSOOpts(self, nullptr, fn, 0, &refl, &err);
+        if (handler) handler(pso, refl, err);
+""",1),
+("""    if (desc.supportIndirectCommandBuffers) objc_setAssociatedObject(made, &kBladeIcb, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+""","""    if (desc.supportIndirectCommandBuffers) objc_setAssociatedObject(made, &kBladeIcb, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (refl) *refl = bladeComputeFacts(xcmExtractFunctionBitcode((XcmFunction *)desc.computeFunction), desc.computeFunction.name);
+""",1))
 KEXTS=HOSTED/'x86/kexts'
 # The hosted accelerator, its display pipe and its screen, for a screen in the graphics chip's own memory: mapped
 # write-combined, exactly as large as it is (no second picture and no header of Linux's behind it), at 60 Hz for now.
@@ -1064,6 +1293,18 @@ PANEL+=(('		fDisplay->setProperty(fParams, d);\n',"""		if (const OSSymbol *usabl
 		OSSafeReleaseNULL(have);
 	}
 """,1),)
+
+# Shaders of games from before about 2019 (Frostpunk's light) state an alignment in llvm.memcpy that the library here does not know (metal/old_copy.h).
+# Only the copy given to the library changes; the program's own data stays as it is.
+PLUGIN+=(("""    Xm2vLibrary *lib = xm2v_library_new_with_data(xd, nsdata.bytes, nsdata.length);
+    if (!lib) {
+""","""    if (memmem(nsdata.bytes, nsdata.length, "llvm.mem", 8)) {
+        NSMutableData *newer = [nsdata mutableCopy];
+        if (newer && blade_old_copy::fix((uint8_t *)newer.mutableBytes, newer.length)) nsdata = newer;
+    }
+    Xm2vLibrary *lib = xm2v_library_new_with_data(xd, nsdata.bytes, nsdata.length);
+    if (!lib) {
+""",1),('#include "XnuCpuMetalShim.h"\n','#include "XnuCpuMetalShim.h"\n#include "old_copy.h"\n',1))
 
 def changed(path,pairs):
     text=path.read_text()

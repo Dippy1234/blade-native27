@@ -8,3 +8,6 @@ src/
 *.efi
 __pycache__/
 graphify-out/
+.DS_Store
+.agents/
+tests.test_*

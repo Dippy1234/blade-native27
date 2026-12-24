@@ -94,9 +94,10 @@ def careful(to):
         if s.count(a)!=1:raise SystemExit(f'STOPPED: NVRM.cpp: {s.count(a)} places for {a[:60]!r}')
         s=s.replace(a,b)
     once('#define LOG(fmt, ...) do { kprintf("NVRM-xnu: " fmt "\\n", ##__VA_ARGS__); IOLog("NVRM-xnu: " fmt "\\n", ##__VA_ARGS__); } while (0)',
-        'extern "C" void blade_say(const char *, ...);\n#define LOG(fmt, ...) do { blade_say("NVRM-xnu: " fmt "\\n", ##__VA_ARGS__); IOLog("NVRM-xnu: " fmt "\\n", ##__VA_ARGS__); } while (0)')
+        'extern "C" void blade_say(const char *, ...);\nextern "C" boolean_t ml_get_interrupts_enabled(void);\n#define LOG(fmt, ...) do { blade_say("NVRM-xnu: " fmt "\\n", ##__VA_ARGS__); if (ml_get_interrupts_enabled()) IOLog("NVRM-xnu: " fmt "\\n", ##__VA_ARGS__); } while (0)')
     begin=s.index('IOReturn NVRM::go(uint32_t pass)');end=s.index('bool NVRM::interruptFilter(',begin);part=s[begin:end]
-    part,n=re.subn(r'(?m)^(\s+(?:if \(!ok\) )?)(LOG\(.*\);)$',r'\1\2 IOSleep(3000);',part)
+    wait='IOSleep(3000); ' if os.environ.get('BLADE_NVIDIA_STEPS') else ''      # to photograph the step before a crash; in braces, or the pause after "if (!ok)" comes always
+    part,n=re.subn(r'(?m)^(\s+(?:if \(!ok\) )?)(LOG\(.*\);)$',lambda m:f'{m[1]}{{ {m[2]} {wait}}}',part)
     if n<12:raise SystemExit(f'STOPPED: only {n} steps found')
     s=s[:begin]+part+s[end:]
     once('    return me->fOwner->go((uint32_t)args->scalarInput[0]);\n',"""    struct Asked { NVRM *who; uint32_t pass; IOReturn answer; IOLock *lock; bool done; } asked = { me->fOwner, (uint32_t)args->scalarInput[0], kIOReturnError, IOLockAlloc(), false };
@@ -119,7 +120,100 @@ def careful(to):
     IOLockFree(asked.lock);
     return asked.answer;
 """)
+    # blade-nv-auto=1: the first program the owner lists starts the chip (metal/nvidia_choice.h), without the administrator. Anyone may then ask for the whole
+    # start, 2; the firmware files stay the administrator's. 77 puts the firmware's ACPI tables (not the Windows key's, MSDM) in the registry, 78 takes them away.
+    once('    if (!kauth_cred_issuser(kauth_cred_get())) return kIOReturnNotPrivileged;\n',"""    uint32_t bladeAuto = 0;
+    if (!PE_parse_boot_argn("blade-nv-auto", &bladeAuto, sizeof(bladeAuto))) bladeAuto = 0;
+    if (!kauth_cred_issuser(kauth_cred_get()) && !(bladeAuto == 1 && (args->scalarInput[0] == 2 || args->scalarInput[0] == 77 || args->scalarInput[0] == 78))) return kIOReturnNotPrivileged;
+    if (args->scalarInput[0] == 77 || args->scalarInput[0] == 78) {
+        IOACPIPlatformDevice *acpi = rtd3Acpi(me->fOwner);
+        if (!acpi) return kIOReturnNoDevice;
+        for (unsigned i = 0; i < 40; i++) {
+            char key[32];
+            snprintf(key, sizeof(key), i ? "blade-acpi-SSDT-%u" : "blade-acpi-DSDT", i - 1);
+            const OSData *table = args->scalarInput[0] == 77 ? acpi->getACPITableData(i ? "SSDT" : "DSDT", i ? i - 1 : 0) : nullptr;
+            if (table) me->fOwner->setProperty(key, const_cast<OSData *>(table)); else me->fOwner->removeProperty(key);
+        }
+        return kIOReturnSuccess;
+    }
+""")
     p.write_text(s)
+    # After a system sleep IOPCIFamily gives the chip its config space back; after _OFF and _ON nobody does: message interrupts, payload size and the rest
+    # stay at their reset values. So it is kept before _OFF and put back after _ON, before the driver's own resume, which then finds what it left.
+    s=p.read_text()
+    once('        [](void *c) { return nv_rtd3_power_off(rtd3Acpi((NVRM *)c)); },\n        [](void *c) { return nv_rtd3_power_on(rtd3Acpi((NVRM *)c)); },\n',
+"""        [](void *c) {
+            IOPCIDevice *pci = ((NVRM *)c)->fPCI;
+            UInt8 at = 0; pci->findPCICapability(kIOPCICapabilityIDMSI, &at);
+            const IOReturn kept = pci->saveDeviceState();
+            LOG("RTD3 off: config kept -> 0x%x, message control 0x%04x, command 0x%04x", kept, at ? pci->configRead16(at + 2) : 0, pci->configRead16(4));
+            return kept == kIOReturnSuccess ? nv_rtd3_power_off(rtd3Acpi((NVRM *)c)) : 0;
+        },
+        [](void *c) {
+            IOPCIDevice *pci = ((NVRM *)c)->fPCI;
+            if (!nv_rtd3_power_on(rtd3Acpi((NVRM *)c))) return 0;
+            unsigned ms = 0;
+            while (pci->configRead16(0) != 0x10de && ms < 1000) { IOSleep(10); ms += 10; }
+            const IOReturn back = pci->restoreDeviceState();
+            UInt8 at = 0; pci->findPCICapability(kIOPCICapabilityIDMSI, &at);
+            LOG("RTD3 on: on the bus after %u ms, config back -> 0x%x, message control 0x%04x, command 0x%04x", ms, back, at ? pci->configRead16(at + 2) : 0, pci->configRead16(4));
+            ((NVRM *)c)->bladeWindowBack();
+            return 1;
+        },
+""")
+    p.write_text(s)
+    # 2026-12-24: after _ON the window to the chip's memory (BAR1) was 256 MB again instead of 4 GB, and one write at once did not bring it back. The chip runs its
+    # own start-up program then: wait for its end (GFW_BOOT, dev_gc6_island.h of NVIDIA's open driver, ga102), then set the size and look, up to 2 s.
+    s=p.read_text()
+    once('    void rtd3Arm();','    void bladeWindowBack();\n    void rtd3Arm();')
+    once('void NVRM::rtd3Arm()\n',"""void NVRM::bladeWindowBack()
+{
+    PciSave &s = fPciSave;
+    if (!s.valid) return;
+    unsigned ms = 0; UInt32 mask = 0, step = 0;
+    if (IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)fNv.bars[0].cpu_address + 0x118000, 0x1000, kIODirectionInOut)) {
+        if (IOMemoryMap *map = md->map(kIOMapInhibitCache)) {
+            volatile UInt32 *r = (volatile UInt32 *)map->getVirtualAddress();
+            for (;; ms += 10) {
+                mask = r[0x128 / 4]; step = (mask != 0xffffffffU && (mask & 1)) ? r[0x234 / 4] : 0;
+                if ((step & 0xff) == 0xff && step != 0xffffffffU) break;
+                if (ms >= 4000) break;
+                IOSleep(10);
+            }
+            map->release();
+        }
+        md->release();
+    }
+    LOG("wake: the chip's own start-up: mask 0x%08x, progress 0x%08x after %u ms", mask, step, ms);
+    const UInt16 cmd = fPCI->configRead16(0x04);
+    fPCI->configWrite16(0x04, cmd & ~0x2);           // a size is changed only while memory decode is off (PCIe 7.8.6)
+    unsigned tries = 0; bool ok = false;
+    for (; tries < 100 && !ok; tries++) {
+        if (tries) IOSleep(20);
+        for (unsigned i = 0; i < s.rbCount; i++)
+            if ((fPCI->extendedConfigRead32(s.rbOff[i]) ^ s.rbCtl[i]) & 0x3f00) fPCI->extendedConfigWrite32(s.rbOff[i], s.rbCtl[i]);
+        ok = true;
+        for (unsigned i = 0; i < s.rbCount; i++) if ((fPCI->extendedConfigRead32(s.rbOff[i]) ^ s.rbCtl[i]) & 0x3f00) ok = false;
+    }
+    for (unsigned i = 0; i < 6; i++) fPCI->configWrite32(0x10 + i * 4, s.bar[i]);
+    for (unsigned i = 0; i < s.rbCount; i++)
+        LOG("wake: window %u: sizes 0x%08x, control 0x%08x, wanted 0x%08x", i, fPCI->extendedConfigRead32(s.rbOff[i] - 4), fPCI->extendedConfigRead32(s.rbOff[i]), s.rbCtl[i]);
+    for (unsigned i = 0; i < 6; i++) { const UInt32 now = fPCI->configRead32(0x10 + i * 4); if (now != s.bar[i]) LOG("wake: address register 0x%02x is 0x%08x, wanted 0x%08x", 0x10 + i * 4, now, s.bar[i]); }
+    fPCI->configWrite16(0x04, cmd);
+    LOG("wake: window sizes %s after %u tries", ok ? "right" : "REFUSED", tries);
+}
+void NVRM::rtd3Arm()
+""")
+    p.write_text(s)
+    # Switching the chip off (nv_rtd3.cpp): its answers go into our log, and a refused _OFF is not tried again every minute.
+    q=to/'nv_rtd3.cpp';t=q.read_text();a='else if (r == NV_RTD3_TICK_OFF_FAILED) kprintf("NVRM-xnu: RTD3 power-off failed, GPU resumed and left on\\n");'
+    if t.count(a)!=1 or 'static struct nv_rtd3 g_rtd3;' not in t:raise SystemExit('STOPPED: nv_rtd3.cpp has changed')
+    t=t.replace(a,'else if (r == NV_RTD3_TICK_OFF_FAILED) { g_rtd3.enabled = 0; kprintf("NVRM-xnu: RTD3 power-off failed, GPU resumed and left on until the next start\\n"); }')
+    q.write_text(t.replace('static struct nv_rtd3 g_rtd3;','extern "C" void blade_say(const char *, ...);\nstatic struct nv_rtd3 g_rtd3;').replace('kprintf(','blade_say('))
+    # Off 10 s after the last program that uses the chip has ended (theirs: 60); the owner's wish, 2026-12-24.
+    q=to/'nv_rtd3_policy.h';h=q.read_text();a='#define NV_RTD3_IDLE_SECONDS 60'
+    if h.count(a)!=1:raise SystemExit('STOPPED: nv_rtd3_policy.h has changed')
+    q.write_text(h.replace(a,'#define NV_RTD3_IDLE_SECONDS 10'))
     # Their message functions write to macOS's log also while interrupts are off (inside NVIDIA's own locks). Apple's kernel lets it pass, ours panics
     # ("IOLog called with interrupts disabled", 2026-12-23). Our own log may be written to at any time; macOS's only when it is allowed.
     for name in ('os-xnu.cpp','os-xnu2.cpp'):

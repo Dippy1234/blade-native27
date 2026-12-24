@@ -1,7 +1,11 @@
 #include "types.h"
 static Console *con;
 static const W *volatile marker=L"Blade Native 27 | UEFI x64 | diagnostic";
+#ifdef BLADE_QUIET
+#include "quiet.h"
+#else
 static void puts16(const W *s){ con->print(con,s); }
+#endif
 static void number(U x,D radix){
  W buf[22]; int i=21; buf[i]=0;
  do {buf[--i]=L"0123456789ABCDEF"[x%radix];x/=radix;} while(x);
@@ -73,6 +77,9 @@ U efi_main(void *image,System *st){
  Guid old={0xeb9d2d30,0x2d88,0x11d3,{0x9a,0x16,0,0x90,0x27,0x3f,0xc1,0x4d}};
  Guid path={0xbc62157e,0x3e33,0x4fec,{0x99,0x20,0x2d,0x3b,0x36,0xd7,0x50,0xdf}};
  Guid text={0x8b843e20,0x8132,0x4852,{0x90,0xcc,0x55,0x1a,0x4e,0x4a,0x7f,0x1c}};
+#ifdef BLADE_QUIET
+ diagnose=wants_text(s,image);
+#endif
  puts16(marker);puts16(L"\r\nGOP ");
  Gop *g=0;
 #ifdef BLADE_VISIBLE
@@ -84,6 +91,9 @@ U efi_main(void *image,System *st){
    number(g->mode->index,10);puts16(L"  ");number(i->width,10);puts16(L"x");number(i->height,10);
    puts16(L" format ");number(i->format,10);
  }else {g=0;puts16(L"unavailable");}
+#ifdef BLADE_QUIET
+ if(!diagnose)logo(g);
+#endif
  U rsdp=0;
  int found=0;
  for(U i=0;i<st->count;i++){
@@ -116,6 +126,9 @@ U efi_main(void *image,System *st){
 #ifdef BLADE_COLLECTION_ENTRY
  start_collection(st,image);
 #endif
+#endif
+#ifdef BLADE_QUIET
+ if(!diagnose)return 1;                 // back in the start-up menu, which says that it did not start
 #endif
 #ifdef BLADE_VISIBLE
  visible_wait(st,g);

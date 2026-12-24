@@ -31,6 +31,9 @@ blade_pointer_picture(const uint32_t *pixels, uint32_t width, uint32_t height)
 	return true;
 }
 
+static bool blade_planes_off;                   // screen_rest.inc
+static uint32_t blade_planes_control;
+
 static void
 blade_pointer_place(int32_t x, int32_t y, bool visible)
 {
@@ -38,6 +41,13 @@ blade_pointer_place(int32_t x, int32_t y, bool visible)
 	const bool seen = visible && blade_pointer_side && pointer_seen(x, y, (int32_t)blade_pointer_side, (int32_t)blade_pointer_width, (int32_t)blade_pointer_height);
 	const uint32_t control = seen ? pointer_mode(blade_pointer_side) : 0;
 
+	if (blade_planes_off) {                 // the dark screen reads nothing (screen_rest.inc); it shows this pointer when it is lit
+		blade_pointer_control = control;
+		if (seen) {
+			g.write(0x70088, pointer_place(x, y));
+		}
+		return;
+	}
 	if (control != blade_pointer_control) {
 		g.write(0x70080, control);
 		blade_pointer_control = control;

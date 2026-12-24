@@ -84,6 +84,14 @@ def macos_build():
     about=os.environ.get('BLADE_OS_PLIST')
     return plistlib.loads(Path(about).read_bytes())['ProductBuildVersion'] if about else ''
 
+# AppleACPIPlatformExpert::evaluateObject: cmpl $4, %eax; ja: a name of more than 4 letters is a "bad argument" (25G342, read 2026-12-24). Behind it is ACPICA's
+# AcpiEvaluateObject, which takes whole paths. Power resources get no device of their own, so their _ON and _OFF can only be reached by path (nv_rtd3.cpp).
+NAME_LIMIT=bytes.fromhex('ff903001000083f80477c4f605')
+def acpi_paths(data):
+    """Let evaluateObject take a path of up to 96 letters."""
+    require(data.count(NAME_LIMIT)==1)
+    return data.replace(NAME_LIMIT,NAME_LIMIT.replace(b'\xf8\x04',b'\xf8\x60'))
+
 def windows_2015(data,header):
     """Let AppleACPIPlatform also answer yes to _OSI("Windows 2015"), as the owner's SSDT-XOSI and Arch do.
 
@@ -279,7 +287,7 @@ def build(kernel=KERNEL,out=OUT,detours=(),extra=(),own=(),wifi27=True):
         subprocess.run([sys.executable,'-I',script,'-k',kernel,'-s',ROOT/'System.kext','-o',image,*(f'--detour={d}' for d in detours),*bundles],check=True)
         meta=json.loads(Path(str(image)+'.json').read_text())
         if extra:
-            data=windows_2015(hide_ec(image.read_bytes(),meta['header']),meta['header'])
+            data=acpi_paths(windows_2015(hide_ec(image.read_bytes(),meta['header']),meta['header']))
             if wifi27:      # macOS 27's airportd only; Apple's 26 Recovery speaks the family's own layout
                 data=wifi_join(wifi_results(data,meta['header']),meta['header'],symbol(kernel,'_blade_join_send'))
             if macos_build()=='26C91':data=input_wakes(usb_buffer(data,meta['header']),meta['header'])

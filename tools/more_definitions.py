@@ -39,6 +39,12 @@ if __name__=='__main__':
         out=Path('build/more-26C91/out')
         if out.exists():shutil.rmtree(out)
         shutil.copytree('build/27.3.1/out',out,symlinks=True);add(out/'usr/lib/hao/if',uuids(NEW))
-        import translator_fix
-        library=out/'usr/lib/hao/libhao.dylib';new=translator_fix.patch(library.read_bytes())
-        library.unlink();library.write_bytes(new);library.chmod(0o755);print('libhao.dylib: the corrections of translator_fix.py')
+        # our own build of the translator (hao/generated_code.py, tools/hao_build.py). Finished translations of another build are not used:
+        # the job local.blade.translate makes them again at the first start (15 s for Apple's programs)
+        new=Path('build/new-translator')
+        for name in ('libhao.dylib','libhao_identity.dylib'):
+            b=(new/name).read_bytes()
+            if b[:8]!=bytes.fromhex('cffaedfe07000001'):raise SystemExit(f'{new/name} is not an Intel library')
+            if name=='libhao.dylib' and any(x not in b for x in (b'_sys_icache_invalidate',b'_unw_getcontext')):raise SystemExit('build/new-translator is not our build')
+            library=out/'usr/lib/hao'/name;library.unlink();library.write_bytes(b);library.chmod(0o755)
+        print('libhao.dylib, libhao_identity.dylib: our own build')

@@ -9,7 +9,7 @@ date > "$out"; sync
 one() {
   echo "== $1, $2 pictures" | tee -a "$out"; sync
   # set by perl itself: macOS drops the setting when a program of its own (perl, env) is started with it
-  perl -e 'alarm 25; $ENV{DYLD_INSERT_LIBRARIES}=shift; exec @ARGV' "$PWD/build/list_engine.dylib" "$PWD/build/decode-check" run "$1" "$lib" "$2" 2>&1 | grep -vE '^(MESA|metal2vulkan):' | tee -a "$out"
+  perl -e 'alarm 25; $ENV{DYLD_INSERT_LIBRARIES}=shift; exec {$ARGV[0]} @ARGV' "$PWD/build/list_engine.dylib" "$PWD/build/decode-check" run "$1" "$lib" "$2" 2>&1 | grep -vE '^(MESA|metal2vulkan):' | tee -a "$out"
   code=${PIPESTATUS[0]}; sync
   if [ "$code" -ge 128 ] || tail -3 "$out" | grep -qE 'FAIL: |does not start'; then echo "STOPPED (code $code)" | tee -a "$out"; echo "DONE, tell Claude: done"; exit 1; fi
 }

@@ -40,4 +40,30 @@ class InstallMain(unittest.TestCase):
         self.assertEqual(code[0],0,code);self.assertEqual(list((self.d/'build').glob('main-backup-*')),[])
         self.assertNotEqual(self.files()[:2],self.OLD[:2])
     def test_no_backup(self):self.assertNotEqual(self.run_it('--undo')[0],0);self.assertEqual(self.files(),self.OLD)
+    def test_power_cut_between_the_files(self):                 # 2026-12-23, found by the audit: neither install nor --undo accepted a missing file
+        for gone in (('MAC.EFI',),('MAC.EFI','FLAT.BIN')):
+            self.assertEqual(self.run_it()[0],0)
+            for f in gone:(self.main/f).unlink()
+            code,out=self.run_it('--undo');self.assertEqual(code,0,out);self.assertEqual(self.files(),self.OLD)
+            for f in gone:(self.main/f).unlink()
+            code,out=self.run_it();self.assertEqual(code,0,out);self.assertEqual(self.files(),self.NEW)
+            self.run_it('--undo')
+    def test_undo_without_the_new_kernels_files(self):          # a failed build may have left none
+        import shutil
+        self.assertEqual(self.run_it()[0],0);shutil.rmtree(self.d/'build/trial-26C91')
+        code,out=self.run_it('--undo');self.assertEqual(code,0,out);self.assertEqual(self.files(),self.OLD)
+        self.assertNotEqual(self.run_it()[0],0);self.assertEqual(self.files(),self.OLD)
+    def test_menu_too(self):                                    # 2026-12-23: a kernel can bring its own start-up menu
+        j=self.d/'build/trial-26C91/trial.json';d=json.loads(j.read_text());d['menu']=hashlib.sha256(b'new menu').hexdigest();j.write_text(json.dumps(d))
+        self.assertNotEqual(self.run_it()[0],0);self.assertEqual(self.files(),self.OLD)                                    # named, but not there
+        (j.parent/'BOOTX64.EFI').write_bytes(b'new menu')
+        for _ in range(2):code,out=self.run_it();self.assertEqual(code,0,out);self.assertEqual(self.files(),(*self.NEW[:2],b'new menu'))
+        self.assertEqual([x.name for x in (self.main.parent/'BOOT').iterdir()],['BOOTX64.EFI'])
+        code,out=self.run_it('--undo');self.assertEqual(code,0,out);self.assertEqual(self.files(),self.OLD)
+    def test_checksums_file(self):                              # 2026-12-23: the library cache's checksums go on Preboot with the kernel
+        j=self.d/'build/trial-26C91/trial.json';d=json.loads(j.read_text());d['cs4k']=hashlib.sha256(b'sums').hexdigest();j.write_text(json.dumps(d))
+        self.assertNotEqual(self.run_it()[0],0);self.assertEqual(self.files(),self.OLD)                                    # named, but not there
+        (j.parent/'blade-cs4k').write_bytes(b'sums');code,out=self.run_it();self.assertEqual(code,0,out);self.assertIn('NOTE',out);self.assertEqual(self.files(),self.NEW)    # no such volume: the kernel still goes on
+        (self.d/'preboot').mkdir();code,out=self.run_it();self.assertEqual(code,0,out)                                     # the kernel is there already, the file is not
+        self.assertEqual([x.name for x in (self.d/'preboot').iterdir()],['blade-cs4k']);self.assertEqual((self.d/'preboot/blade-cs4k').read_bytes(),b'sums')
 if __name__=='__main__':unittest.main()

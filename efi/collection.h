@@ -2,11 +2,14 @@
 // Private page-aligned flat research image. SHA-256 input is always a
 // multiple of 64 bytes, so padding occupies exactly one additional block.
 static D rotate(D x,D n){return (x>>n)|(x<<(32-n));}
+#include "sha_fast.h"
 static int matches_build(const B *data,U size){
  if(size!=BLADE_SIZE||(size&4095))return 0;
  D v[8];
  for(D i=0;i<8;i++)v[i]=sha_initial[i];
- for(U pos=0;pos<=size;pos+=64){
+ U pos=0;
+ if(sha_has()){sha_fast(v,data,size/64);pos=size;}                   // the padding below is one block in the plain way
+ for(;pos<=size;pos+=64){
    D w[64];
    for(D i=0;i<16;i++){
      if(pos==size)w[i]=i==0?0x80000000U:i==15?(D)(size*8):0;

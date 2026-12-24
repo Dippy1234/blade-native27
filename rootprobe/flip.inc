@@ -45,6 +45,9 @@ blade_screen_home(void)
 	if (blade_gpu_chip.regs && blade_flip_told) {
 		blade_gpu_chip.write(0x70080, 0);
 		blade_gpu_chip.write(0x70084, 0);
+		if (blade_planes_off) {         // else the text of a crash would stay invisible
+			blade_gpu_chip.write(0x70180, blade_planes_control);
+		}
 		blade_gpu_chip.write(0x7019c, 0);
 	}
 }

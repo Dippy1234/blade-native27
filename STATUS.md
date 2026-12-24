@@ -2394,6 +2394,98 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
 - No program can use it yet. Not looked at: what it takes from the battery now, switching it off, the lid, a restart with it running.
 - Next: NVK (Mesa's Vulkan for NVIDIA, base 90a959eb with nullmoth's patches) as a plain library, tested by one compute program without a screen; then their Metal plug-in as a second device. Missing for it: Mesa's source, meson, ninja, bindgen, cbindgen, llvm-spirv, glslang.
 
+## 2026-12-23 evening: NVK (Vulkan for the NVIDIA chip), being built, NOT run yet
+- tools/nvk_build.sh: NullMoth's build_nvk.sh (release 3.1 patch set, Mesa 26.3.0-rc3 = 90a959eb) with our compiler. Tools from conda-forge in private/nvk-tools and private/nvk-bindgen, cbindgen in private/rust-tools.
+- Trap 1: a compiler wrapper that says -Wl,-adhoc_codesign also while only compiling makes Mesa's compiler checks fail (107 "NO").
+- Trap 2: nvk/ogkm-nvos-620.patch is for the 610 headers. On the 620.70.06 tree Apple's patch applies it backwards without a message and NVK gets the older nvos.h. The script undoes that first and compares the result with NVIDIA's file.
+- 620 has no cla197.h, cla0c0.h, cla1c0.h (Kepler, only compared with) and nv.h has a kernel helper outside #if defined(NVRM): both mended in the copy.
+- NVK opens NVRM by itself when there is no NVAccel, so the first test needs no new kernel: tools/nvidia_compute.sh (gpucheck/nvidia_compute.c: a million numbers calculated on the chip, checked on the processor).
+- For later, docs/HYBRID-LAPTOPS.md: /Library/GPUBundles/nvmtl-gpu-policy.txt (which program gets the chip) and nvrtd3=1 (off after 60 s without a client). By their own words not measured on such a laptop.
+
+## 2026-12-23 16:59 WORKS: the NVIDIA chip calculates, through Vulkan (surface-mount-ijcly4hc, no new kernel)
+- tools/nvidia_compute.sh, as an ordinary user: "NVIDIA GeForce RTX 3050 Ti Laptop GPU (NVK GA107-A), Vulkan 1.4.363", heaps 4096 MB on the chip and 12288 MB; every call ok.
+- 1048576 numbers: 0 turns 1.53 ms and 100 turns 1.80 ms, all answers checked, 0 wrong; 20000 turns 86.62 ms, every 997th checked, 0 wrong. Result copied from the chip's memory to the laptop's. No crash, 47 degrees.
+- Seen: at the end "2 command-pool slab(s) still have chunks in use - left allocated" (our test does not destroy its pool; harmless).
+- Not tested: drawing, long loads, two programs at once, a program that dies in the middle.
+
+## 2026-12-23 17:37 WORKS: Metal on the NVIDIA chip, for one program (no new kernel, nothing installed)
+- Our own Metal driver has a switch per process: XNU_CPU_METAL_DRIVER=<NVK library>. tools/nvidia_metal.sh uses it for the test programs alone; the desktop stays on Intel. NullMoth's Metal plug-in refuses macOS 27 and is not needed.
+- gpucheck/metal_race.mm, the same picture (2400x1600, 400 turns a pixel) on both chips: Intel 45.6 ms on average (best 44.9), NVIDIA 14.6 ms (best 12.1); equal bit for bit. Compute with fractions: Intel 1.04, NVIDIA 3.55 trillion operations
+  a second. 60 degrees at the end.
+- NOT tested: metal-check on NVIDIA (triangle, window surface, Metal 4). Its line said "ended with 0", but it never started: perl's `exec @ARGV` with a single path that has a space splits it. Corrected in the script (exec {$ARGV[0]} @ARGV, and the
+  words of the result are looked for). The unexplained silence of metal-check on an earlier day has probably the same cause.
+- Not tested either: a window, a real application, ARM applications, two programs at once.
+
+## 2026-12-23 17:39 A real application on the NVIDIA chip; why Geekbench's benchmark quit; the owner's list of applications (NOT installed yet)
+- tools/nvidia_metal.sh again: metal-check on NVIDIA "RESULT: ALL PASS" (compute, triangle, window surface, Metal 4). tools/nvidia_app.sh: Geekbench 7's window and its benchmark helper opened NVK.
+- The helper died in MTLCompilerStitchingRequest: Metal Performance Shaders call -newLibraryWithDAG:functions:error:, which was still Apple's own and met our function objects. gpucheck/metal_stitch.m crashes the same way with the installed driver
+  on the INTEL chip, so it is an old gap of ours. Fixed in metal_bundle.py; with the new plug-in loaded privately the shader is joined and the pipeline made. The rest of Geekbench's list is not known yet.
+- New: `defaults write -g BladeNvidiaApps` (tools/nvidia_apps.sh add|remove): those applications, helpers included, get NVK; Intel's when the chip is not running or does not open. Never WindowServer.
+- NVK made independent of the build folder (build/nvk/app: /usr/lib's libz and libc++). A sandboxed application is not allowed to open NVRM yet: not tested, expected to fall back to Intel.
+- tools/install_nvidia_metal.sh (undo with --undo): tries both chips first; rehearsed in a pretend folder, owner to run.
+
+## 2026-12-23 17:50 Machine learning on our Metal driver (Geekbench's benchmark quit a second time); second version NOT installed yet
+- The first version is installed (17:44, both chips' tests passed) and the list works: Geekbench 7, opened as usual, "is listed for the NVIDIA chip: yes", NVK alone loaded.
+- Second crash 17:46: MPSCore asserts "Failed to stich function ... module contains unresolved function constants". Our driver gave the stitcher functions without their constants. Now Apple's own library class (beneath ours) finishes them first
+  (bladeFinishedBitcode). gpucheck/mps_conv.m repeats the crash with the installed driver; with the new one all 8 convolutions encode, and all 40 steps of gpucheck/mps_ops.m. Encoded only: whether the chips calculate them right is tested by
+  tools/install_nvidia_metal.sh before it changes anything.
+- Wanted by the owner: to choose between both chips inside an application. The base has a second slot (XnuGpuSlot 1); it needs a second accelerator service in the kernel.
+
+## 2026-12-23 Blade Select: an application for the list of programs on the NVIDIA chip
+- apps/blade-select/main.m, built by tools/blade_select.sh; in ~/Applications. Two lists (Intel, NVIDIA), dragging, search, several at once, undo; writes the same BladeNvidiaApps as tools/nvidia_apps.sh.
+- Tested by itself on a list of another name: search, moving two, undo, redo, the look of the window. Dragging with the mouse is left to the owner. It does not start the chip.
+- Decided by the owner: with two devices in programs' menus, they are called "Apple M3 Max" (Intel) and "NVIDIA RTX 3050 Ti". Not built yet.
+
+## 2026-12-23 17:57 Geekbench 7's GPU benchmark on the NVIDIA chip no longer quits, but two of its tests get wrong answers
+- The second version of the plug-in (c8e19108) is installed; benchmark started 17:51:19, still going at 17:57, no crash. "workload 302 failed validation" (17:53:05), "workload 305 failed validation" (17:56:55). Which tests these are, whether Intel
+  gets them right, and whether the times are normal: unknown. No score yet.
+- Next: those two; a second accelerator nub (XnuGpuSlot 1) for a choice in programs' menus, with the chip started by itself.
+
+## 2026-12-23 Older Metal calls and a program's own memory: third version of the plug-in (d2cc2f20), INSTALLED 23 Dec 18:12
+- Geekbench ran 12 minutes on NVIDIA and ended by itself without a result being kept ("Cancelled?"). A 4 s sample: the chip often waited; about a quarter of it was our driver copying memory at every commit.
+- Memory given with newBufferWithBytesNoCopy and no deallocator was copied to the chip at every commit and the chip's answer NEVER came back (Intel too). Now the chip takes the pages themselves (not in WindowServer).
+- gpucheck/metal_gaps.m lists Metal's calls the driver leaves out, its silent empty functions included: 181 of 714 with the installed driver, 105 with the new one. Among them were computeCommandEncoderWithDescriptor: and the blit one: nil, so that work
+  was never done. A mesh pipeline made the old way ended the program. New: metal/classic_metal.h (mesh, tile, indirect draws, dynamic libraries, strides).
+- gpucheck/metal_classic.m compares pixels and numbers; the installer runs it on both chips before it changes anything. The installer put it in place, which it does only when a program's own memory came out right on both chips; the lines about mesh, tile, barycentrics and indirect draws were not seen by us yet.
+- Still missing: ray tracing (Iris Xe has no hardware for it), tessellation, function tables, the machine learning encoder, parallel render encoders, counters, residency sets of command buffers. So NOT full Metal 4.
+- A guess, not proven: that Geekbench's tests 302 and 305 failed because of these.
+
+## 2026-12-23 NullMoth's Metal driver built privately (build/nullmoth-metal, git-ignored), NOT installed, NOT run on a chip
+- Its source has tessellation, function tables, ray tracing (in software; the RTX cores off by default), parallel render encoders, counters. No machine learning encoder there either.
+- Built: NVMTLDriver (macOS limit raised from 26 to 27, supportsPlacementSparse taken out: not in our SDK), nvmtl-air-dis, libnvmtl_translate.dylib (4 min 15 s; 19 crates from crates.io, versions of its lock file). LLVM 22 of nvk-tools in place of its LLVM 21.
+- Checked without a chip: 9 kernels and stages read, translated and put to spirv-val: 8 valid, ray query and a post-tessellation vertex stage among them. The one with a visible function table is refused by the plain call; the driver has a linking step
+  for those (nvmtl_link_visible), not tried.
+- For our kernel: nullmoth/ (GPL 3) and tools/nullmoth_metal.sh put its device on _MTLDevice instead of MTLIOAccelDevice, which would open our accelerator in a way it does not know. macOS 27 takes the driver: started without a chip's library it came as
+  far as opening NVK and refused properly. tools/nullmoth_try.sh is the trial on the chip (owner, no sudo), gpucheck/metal_more.m its tests of tessellation, function tables, rays, parallel drawing. NOT run on the chip yet.
+- Left: the owner's list of programs in place of its own; drawing to a window (only offscreen is tried). GPL 3: stays a driver of its own, its code is not mixed into our GPL-2.0-only files.
+
+## 2026-12-23 18:36 NullMoth's Metal driver on the NVIDIA chip under macOS 27 (test programs alone, owner ran it; nothing installed)
+- Right answers: compute, drawing from two threads, tessellation, function table, ray tracing (software walk on NVK), barycentrics, indirect draws, own memory both ways; metal-check ALL PASS, its Metal 4 part included.
+- Repaired for it: MTL4CommitOptions keeps its handlers in _MTL4CommitFeedbackDispatch on macOS 27 (was a crash); max_total_threadgroups_per_mesh_grid was refused by the translator; a tile dispatch before any draw read a picture not cleared yet (the
+  last one not seen on the chip yet).
+- 18:39: the tile shader right, mesh shaders right, alone and behind an object shader (gpucheck/metal_more.m mesh2). NOT explained: at 18:36 the one of metal_classic.m, which differs a little,
+  never finished; "tools/nullmoth_try.sh window" repeats both five times and draws a real window.
+- 18:42: a real window through CAMetalLayer works (280 pictures in 3 s, colours right, owner watched it). The mesh shader of metal_classic.m hung 5 of 5 times, metal_more.m's was right 5 of 5.
+  Cause: the translator looked for the mesh handle with "nocapture" before it; this compiler writes "captures(none)", so the vertices went over the draw's own arguments and the chip was asked for about 3 billion vertices.
+  Repaired in nullmoth/edit_translator.py, translator 42df634c4bb6, its 26 mesh tests pass; checked in the translated text only, NOT on the chip yet.
+- 19:15: with the repaired translator both mesh shaders right 5 of 5 on the chip, and tile, barycentrics, indirect draws and own memory with them.
+- 19:20 joined with the owner's list (BladeNvidiaApps): our plug-in opens /Library/GPUBundles/NVMTL.bundle (release build, "tools/nullmoth_metal.sh release") for listed programs; when it does not open, our driver on NVK, then Intel's.
+  tools/install_nullmoth.sh tries both chips first, --undo; rehearsed in a temporary folder. Seen without the chip: with broken NVIDIA parts a listed program gets the Intel chip. NOT installed and the joined pair NOT run on the NVIDIA chip yet.
+  For tests BLADE_NVIDIA=1 lists a program, BLADE_NVIDIA=plain leaves NullMoth's out. Suite: 276 run, the 3 old failures, 85 old errors.
+- 19:21 the owner ran tools/install_nullmoth.sh: on the NVIDIA chip with the release build everything right (compute, threads, tessellation, table, rays, chip-sized work, mesh, tile, memory, metal-check with Metal 4), then
+  machine learning (MPSGraph convolution) refused, so the installer changed nothing. Cause: macOS 27's compiler marks array_ref<void> with addrspace(8); nullmoth/edit.py gives the translator the old form.
+  Checked without the chip (gpucheck/nullmoth_replay.m repeats Apple's own requests on NullMoth's driver): 9 shaders of mps_conv.m and 80 of the 40 steps of mps_ops.m translate; the 3 + 46 of them kept as files are valid SPIR-V. On the chip: not yet.
+  Slow: depthwiseConv_3x3 takes 23 s to translate the first time; kept in a cache afterwards.
+- 19:30 second run of the installer: the convolution that was refused gives the right answer on the chip. The next, a 1x1 convolution (MatrixMultiplyNN, then ndArrayIdentity), faults: MMU fault at 0x6000, FAULT_PDE, an address near
+  zero; answer 0. Nothing installed. Not explained yet: tools/nullmoth_ml.sh runs the 8 convolutions and the 40 steps of mps_ops.m with the diagnostic build and compares each answer with the Intel chip's. The installer's own files are unchanged.
+- 19:33 run of tools/nullmoth_ml.sh: 11 right (all convolutions but one, pooling, transpose, transposed convolution), 12 wrong, 25 steps not tried. Ten of the wrong ones faulted near address 0. Cause: my rewrite of macOS 27's lists of buffers
+  left a cast in place, behind which the translator lost the list's address and stored 0 (41 of 47 kept shaders). The cast is now resolved (nullmoth/lists.m, tests/test_nullmoth_lists.py); without the chip: 80 translated, 0 refused, 46 valid, none
+  with an empty address. NOT yet run on the chip. Still open: "largest four" (topk_multidestination, refused by the translator: three fixed buffers kept in a local list) and "gather" (gatherND_base, no end within the time limit, cause unknown).
+- 19:41 run of tools/nullmoth_ml.sh on the chip with the corrected lists: 44 right, 4 wrong, compared with the Intel chip's answers (the 8 convolutions with known ones). Wrong: "largest four" and "gather", each in float and half, as before. Diagnostic
+  build; the release build has the same edits and is tested by the installer itself. Not installed yet.
+- My mistake: one replay (19:2x) opened the NVIDIA chip and made one pipeline, no work sent: after the driver looked for NVK beside itself, NVMTL_ICD_LIB=/nowhere no longer meant "none". Repaired in the diagnostic build.
+- As it was at 18:36: a mesh shader behind an object shader never finished (the 45 s limit ended it; the chip went on afterwards). gpucheck/metal_more.m now tries its parts alone: icompute, idraw, mesh1, mesh2.
+
 ## Open list
 - [ ] Bambu Studio: aborts in QuartzCore CABackingStoreEndUpdate from the software OpenGL renderer (GLRendererFloat glsAssignDrawable, SLSUnlockWindowBits). Not the system calls: only curl died of those
 - [ ] Preview: HDR photos still 8 s; best would be no HDR on a screen without it
@@ -2434,3 +2526,254 @@ Its FishEye and Stretch effects take the first kernel of `[CIKernel kernelsWithS
   **The 0 blank lines mean nothing:** pictures have rows of 9728 bytes, not 9600, and went the other way (row by row), where the check was missing. Corrected for the next build.
 - **Owner, 2026-12-23 about 11:00: "i dont see black line any more"**, on surface-mount-ixd47wkt. Only change 1 (cache number 61 to 2) was active in it, so that is the likely cure. It came and went before: a day without it settles it.
 - The corrected check (blade_copy.h bladeRowsCopy, longer rows) goes into the next build; no install is needed for it alone.
+
+## 2026-12-23 20:45 NullMoth's driver installed; Geekbench 7 stuck; second opinion on the whole project
+- 19:51 the owner installed it (BladeMetal 49bf3e9e, NVMTL b06a8bbd). Geekbench 7 used it, then hung over ten minutes in a machine learning test and was closed. No score.
+- Cause: MPS's matrix-times-vector shader (19 MB of text, 230 functions, 5 used). The first translation is refused, the second copies all functions into one another. Fixed in the translator (d8f4666d, nullmoth/edit_translator.py, prune.rs):
+  parts the settings switch off go first; the replacement list is made once, not for every block; a phi that repeated another phi was sent to one that no longer existed. Now about 5 s for the settings that never ended.
+  Checked without the chip: 52 steps, 105 shaders, 0 refused, all kept files valid; 561 older shaders the same as before; the translator's own tests for that part (38) pass. NOT yet run on the chip, NOT installed.
+- A new translator version makes NullMoth read Apple's machine learning library again: 80 s, once. To do: faster (nvmtl_index_metallib_uncached searches long texts).
+- Audit by Codex (gpt-6.3-astra), read only, on a copy without private/ and build/: build/audit-20261223/a.md (start-up, kernel, installers), b.md (graphics), c.md (native feel, ARM programs), d.md (speed). agy asked too.
+  Checked by me and FIXED, with tests: install_main.sh accepts a start-up partition with a file missing (power cut) for installing and --undo, and --undo no longer needs the new kernel's files; trial_stage.py keeps the old files until the new ones
+  are whole; backup_efi.sh copies only the kernel that is running now (kern.uuid found in FLAT.BIN) and only looks at the stick's file system before the backup; install_nvidia_metal.sh --undo refuses when a newer driver is installed;
+  install_nullmoth.sh checks every file, updates, recovers from a half installation, and wants NullMoth's own driver and exit code 0; prune.rs: double edges, unusual labels and cases.
+  Fixed in the source, in the next kernel and driver build: the graphics files' version mark goes before they change; the Intel driver's engine-time question for the size only wrote to address 0.
+  Open, not checked by me yet: shutdown forced after 100 s; no shutdown at an empty battery; failed drawing reported as done after a reset; memory limit without user mappings; picker takes a loader from any drive; surface_install27.sh and
+  surface_write.py (disk choice, archive check before erasing: do not use these before they are fixed); start_nvidia.sh runs files the user can write; list of apps matches by name only; tests that can pass too easily (rays, conv).
+- Tests: 283 run, 3 failures, 85 errors: the same old ones as before.
+- agy's review (build/audit-20261223/agy.md; its speed part was cut off and asked for again). Checked: NVIDIA start: my 3 s pause after "if (!ok)" came at every step; pauses now only with BLADE_NVIDIA_STEPS=1, and the driver's own LOG no longer
+  writes to macOS's log with interrupts off (tools/nvidia_core.py). watch.inc waits for the other processors. Both NOT compiled yet: next kernel build. Lists of buffers (named by both audits as wrong results): tried, a device or threadgroup pointer made
+  generic is refused by the translator, not mistranslated; none in the 105 shaders. Not checked yet: sandbox_profile.h message filters, bluetooth.inc without a lock, pointer against screen rest 2, 1024 open files in bladedrm.c, libxnu_m2v signature check.
+- agy's speed answer (build/audit-20261223/agy-speed.md). Checked: blade-log= is still in the start-up line and -v is there twice (left over from finding faults); processor capped at 3.8 GHz (blade-hwp-max, my careful value); 3 s in countdown.h and 3 s in probe.inc.
+  The media helper loop was NOT running at this moment (trustd 1 %, logd 0.1 %; mediaremoted and mediaremoteagent run, but used only 3:07 and 1:08 minutes of processor time in 4.5 hours): look when it starts before mending it. Times saved are agy's estimates.
+
+## 2026-12-23 4-bit weights stopped the NVIDIA chip: fixed in the translator, not yet run on the chip
+- Owner's run of tools/nullmoth_ml.sh at 20:42 (translator d8f4666d): 5 WRONG in the report. 14, 34, 13 as before; new: 48 and 49 "vector times 4-bit matrix", memory fault. Steps 40 to 51 had never run on the chip before, so this is an old fault found, not a new one.
+- Cause (NVMTL log names the shader: NDArrayDequantizeInt4): a shader that picks a buffer from its list with a number known only at run time read the CONTENTS of the first buffer as addresses. Fixed numbers were right, that is why the rest worked.
+- nullmoth/lists.rs (applied by edit_translator.py): such reads come from the address table. Forms not known are refused. Translator now 175308cf, in both bundles and packed for the installer.
+- Checked without the chip: 57 kept shaders, old against new: 53 the same, 3 changed (all with this fault: NDArrayDequantizeInt4, NDArrayVectorMatrixMultiplyI4_half, ndArrayLUTGEMV_yReduce), all valid; for depthwiseConv_3x3 (22 s) the old translator ran into my time limit, so not compared.
+  52 steps replayed: 105 translated, 0 refused. tests/test_nullmoth_dynamic_list.py fails with the old translator, passes with the new. The translator's own tests: 2283 pass, 6 fail; the same 6 fail in NullMoth's untouched source.
+- Still open: "largest four" 14/34 (refused), "gather" 13/33 (never ends; it uses no list, so another cause).
+- Owner's run at 21:12 with translator 175308cf, on the chip: 48 and 49 right. Only 13, 14, 33, 34 not right, as expected. The installer has not been run yet (installed: translator 42df634c of 19:51).
+
+## 2026-12-23 21:45 Speed first (the owner); changes in the source only, NOT built, NOT run
+- Installed by the owner after the 56 right / 4 wrong run: NVMTL with translator 175308cf. Geekbench 7 running since.
+- Preview is an ARM-only program. In its code the choice "decode to HDR" depends on the photo and its own flags, never on the screen. metal/photo_sdr.h points its address of kCGImageSourceDecodeToHDR at ...ToSDR, in Preview's memory only (off: defaults write -g BladePhotoHDR -bool YES).
+  Tried in a small Intel program only (1 address changed). To see in Preview itself: is our plug-in loaded before the first photo is decoded, does the search find the translated ARM program, how long does the 50 megapixel photo take.
+- Start-up: trial_stage.py without -v and blade-log (that one looks at every system call of every program); countdown 1 s instead of 3; probe.inc waits until no driver has been starting for 0.3 s, at most the 3 s of before; blade-hwp-max=43 (was 38).
+- Checked claims, fixed: pointer against the dark screen and crash text with the planes off (screen rest 2); 1024 open files (bladedrm.c); limit for memory of programs mapped for the graphics chip; waiting threads of a program that ends; picker starts by itself only from its own drive.
+- sandbox_profile.h: agy is right that message tables are not looked at, but the result is only ever "refuse", never "allow"; left. bluetooth.inc lock, fan mode that ends by itself, low battery shutdown, failed drawing reported as done: still to do.
+- test_picker, test_gpu_rest, test_gpu_chip, test_fan, test_battery OK. test_vstart (5 errors) and test_isolate (1 failure, 4 errors) fail here; not yet compared with the runs before. Whole suite: before the kernel build.
+
+## 2026-12-23 Quiet start with Apple's logo, Diagnose Mode in the menu (source only, no kernel built, nothing started with it)
+- Owner's wish: start like OpenCore. Correction to the entry above: trial_stage.py without -v was not enough, efi/handoff.h puts -v in too.
+- efi/quiet.h (the internal drive's loader, BLADE_QUIET): Apple's own logo (appleLogo.efires of this Mac, 168x206, centred on black), no text, no countdown. The kernel gets no -v,
+  GRAPHICS_MODE, Retina and black-background flags; probe.inc asks for the kernel's own loading bar. With "-v" in the load options everything is as before.
+- efi/picker.c: space held at the start opens the menu with "Diagnose Mode" (hidden otherwise; space shows and hides it), which passes "-v". Return chooses; space no longer does.
+- A crash in a quiet start restarts the laptop, as on a Mac, and shows nothing. Crashes that do not go through panic() may stand still at the picture instead.
+- install_main.sh also installs the menu, last and beside the old one, and --undo puts it back; backup_efi.sh takes it to the stick once that kernel has run.
+- Checked here: test_quiet, test_picker, test_install_main, test_backup_efi OK; the loader compiles. The logo's size and place come from Apple's file and the kernel's source;
+  whether the change to the login screen is smooth is not known until the laptop starts with it. logo_art.h and MAC.EFI hold Apple's logo: never publish.
+
+## 2026-12-23 Shortcuts and Rhino 9: two corrections written and tested apart; in no kernel yet, neither app opened with them
+- Shortcuts: translator_files.WITHOUT drops com.apple.developer.networking.networkextension from its starter (148 permissions to 147), as for rapportd. Not known until the next kernel
+  runs: whether AMFI objects to anything else, and whether the app then works. Shortcuts' own VPN actions may miss the permission.
+- Rhino: translator_fix.py late_import: a function that was missing at the load is looked up again when it is called (trap_unresolved, 95 of its 96 bytes). Test: a small ARM program whose
+  library is opened later, integer and decimal values, four threads, and the old message when the function is nowhere (tests/test_translator_fix.py, 3 OK; test_airdrop 5 OK).
+  Rhino itself waits for the end of Geekbench: build/hao-try with the new libhao.dylib, then the start of .NET 10.0.14 (Rhino brings its own, ARM only).
+
+## 2026-12-23 Keyboard: holding a key, Caps Lock and its light (cause found, not fixed)
+- `hidutil dump services`: the Surface Keyboard has no IOHIDKeyboardFilter ("Filters" is empty). Key repeat, Caps Lock and its light are all made by that plug-in (/System/Library/HIDPlugins). In 27.3.1 it is
+  ARM only and of the old CFPlugIn kind (a C factory function); inferred: Apple's Intel IOKit cannot call it through hao, which refuses untyped C functions of ARM plug-ins. The newer Objective-C ones
+  (UniversalControlServiceFilter, ARM only too) do load. IOHIDPointerScrollFilter, IOHIDEventProcessorFilter and the NXEventTranslator ones are ARM only and missing too.
+- Plan: build it for Intel from Apple's published source (apple-oss-distributions/IOHIDFamily, newest tag 2238.120.5, 5 MB), give it to macOS through translator.c as awdl_d2d is. The light then needs the driver's setReport: untested.
+- Print Screen (F13, key code 105) set as the shortcut of the screenshot tool (symbolic hot key 184, was Shift-Command-5); the settings before: build/keyboard/hotkeys-before.plist. The owner has not tried it yet.
+- Geekbench 7 finished on the NVIDIA chip (upload 21:33); its site answers "Pre-Release Hardware Blocked", so no score is known.
+
+## 2026-12-23 Keyboard filter for Intel, About This Mac (built and tested apart; not yet run on the laptop)
+- Proof of the cause above: an Intel program that opens the plug-in as IOKit does (tests/keyboard_plugin.m) gets no instance from Apple's ARM one and gets one from ours.
+- tools/keyboard_filter.sh builds it from Apple's source (IOHIDFamily 2238.120.5). keyboard/private.h has the declarations Apple leaves out: function table and identifiers compared with the ARM program of 27.3.1.
+  tests/keyboard_filter.mm, made-up keys: delete held 1.5 s gives 12 repeats and stops when let go; Caps Lock and the request for its light go on and off. The Surface Keyboard says it has Caps Lock (HIDKeyboardSupportedModifiers
+  0x11E20FF) and a light (LED page, output report 1). Whether the driver really sends that report to the keyboard is untested.
+- translator.c gives it in place of the ARM one (blade_tr_plugins, BLADE_KEYS); macOS on the disk is unchanged. The other ARM-only input filters are still missing.
+- About This Mac: "3.3 GHz Unknown" was the missing "cpu-type" in IODeviceTree:/cpus; probe.inc sets it from the processor's own name (i7: 0x0705). The computer's name and the serial number line are words in that window only
+  (metal/about_label.h, off unless `defaults write -g BladeComputerName` / `BladeSerialLabel` are set). No serial number is given to macOS: System Information sends part of a real one to Apple.
+- The owner dropped "Apple M3 Max": BladeChipName is deleted, programs see the true chip again.
+- Kernel surface-mount-g3mo6kh0 has all of this, the quiet start with the logo, the new menu, the speed changes, the Preview and Shortcuts fixes. Staged in build/trial-26C91, not installed or run yet. Tests: 291 run, the 3 old failures and
+  85 old errors; one test of flip.inc was out of date (it did not know the write that brings the picture back for a crash) and was corrected.
+
+## 2026-12-23 22:00 Kernel surface-mount-g3mo6kh0 is FAULTY: restart loop on the laptop
+- The owner installed it; it restarted again and again, and the stick was needed. No failed start reached the Data volume (no boot log, nothing in `last reboot`), so it stops early. Cause not known yet. Its quiet start restarted at a crash and
+  hid the text; that is taken out: a crash always stays on the screen. Ruled out: the translator with late_import runs ordinary programs apart (build/hao-new), and the packed files differ only in the three intended ones.
+- Next: the same changes with text, from the stick, for a photo. Never put a first run of an early start-up change on the drive again.
+- For the stick: kernel surface-mount-ja97i158 (tools/trial_stage.py --stick, tools/stick_test.sh). build/trial-26C91 is the good ijcly4hc again.
+- 22:06 Kernel surface-mount-ja97i158 starts from the laptop's own drive with text and 3.8 GHz (kern.uuid checked). So the loop of g3mo6kh0 came with the logo start or blade-hwp-max=43 (or -v missing); cause not known. Keyboard filter is loaded. The logo is staged with the same kernel, `trial_stage.py --logo` (3.8 GHz, blade-log); NOT run yet.
+- Settings > General > About shows 64 MB: that is IOFBMemorySize (getVRAMRange's least size, tools/metal_bundle.py), a label. Metal may use 10922 MB. To do: the label; name and serial label there too (SwiftUI, about_label.h works only in System Information).
+- 22:14 FOUND, the start-up loop: photo of the logo start, vm_resident.c:1894 (pnum rising), from vm_free_delayed_pages. RSI = page 0x6b8cf (1.7 GB) after nearly all pages (4.05 of 4.06 million): a low area listed last in the firmware's memory map, which the bigger logo loader brought about. entry/boot_exit.h now sorts the map (tests/map_order.c). Diagnose Mode starts from the same loader. The sorted logo loader is staged, NOT run yet. blade-hwp-max=43 comes much later in the start, so it did not cause this; still not run.
+- 22:3x The sorted logo loader starts from the drive (owner's word): the loop is fixed.
+- 22:45 START-UP TIME, measured on the 22:23 start (kernel clock): drivers and disk 5.6 s (3.0 s of it waiting for BladeBattery), launchd exec at 09.8, then 13.6 s with next to nothing in the log, first boot task 24.9, dirhelper 2.5 s, loginwindow spawned at 29.4 = about 25 s. Text start of 22:06: first boot task about 29 s in.
+  Not the translator: launchd in hao takes 0.1 s here, also without saved translations. Cause of the 13.6 s NOT known. Lead: the Intel library cache is decmpfs-compressed (6.9 GB as 2.5 GB), read at about 650 MB/s with all time in the kernel; not shown that all of it is read.
+  Kernel surface-mount-xtfk6tb9 (staged, `trial_stage.py --logo`, NOT RUN): blade-start-watch=1 prints launchd's addresses ten times a second ("blade-first", read with log show); waits for drivers at most 0.5 s with the logo (Diagnose Mode as before); HWP on before launchd, not only at the login (3.3 -> up to 3.8 GHz).
+- Pectin (github.com/Cosmo/pectin, MIT, macOS on a Raspberry Pi 5) read. ARM processor, so macOS 27 runs without translation; Apple's VM kernel. Its own figures: 59.6 pictures/s for a Finder drag in one test, about 18 buffer changes/s in another; "can still stutter". To check in our driver: 1. does QuartzCore draw our desktop in RGBA16F instead of BGRA (docs/runtime.md, Desktop compositing); 2. reuse of heap textures for blur and shadow; 3. submit without waiting between jobs; 4. small jobs in between without ending the large one (commit 890c130, mostly for tile GPUs).
+- Labels still to do: IOFBMemorySize (64 MB), name and serial in System Settings.
+- 23:00 THE 13.6 s HOLE EXPLAINED (start of 22:35, kernel xtfk6tb9, "blade-first"): 12.0 s of it is our own `cs_native4k_prepare` (patches/0004): the Intel library cache is signed in 16 KiB blocks, we check 4 KiB pages, so every start read, decompressed and checked all 6.9 GB when launchd mapped it. That start: launchd at +5 s (0.5 s driver wait works), fsck 14 s later.
+  Fix, built in surface-mount-azszfadd, NOT RUN: `tools/cs4k.py` makes the page checksums once (51 MB, each 16 KiB block first compared with Apple's signed checksum), `rootprobe/cs4k.h` takes them if they fit blade-cs4k= (SHA-256 of the file's first page) and the kernel's own cdhash; anything else: the old way. The installer writes the file to /System/Volumes/Preboot/blade-cs4k. A new macOS needs a new file (else only slower).
+  Unknown until run: pages are no longer in memory after the start, so first use of libraries reads and decompresses them then.
+  Tests: 295 run, the same 3 failures and 85 errors as before; new test_cs4k (2) and test_install_main (1 more) pass.
+  Left in the start: launchd sleeps 1 s after fsck, dirhelper 2.5 s.
+- Pectin's ideas against ours: 32-bit pictures: the fitted desktop already arrives as BGRA or l10r (not measured for blur layers in between). Heap reuse: the library has real heaps. Waiting between jobs: happens inside libxnu_m2v.dylib, for which we have no source here; NOT checked. Scaling by the display hardware: we do NOT: at 1600x1067 each picture is drawn at 3200x2134, drawn again to 2400x1600 (bladeFit) and waited for. Candidate: Tiger Lake's pipe scaler. drag_test.sh 22 Dec: 47% of a core at 1200x800, 337-362% at 1680x1120 (before later fixes).
+
+### 23 December 2026, 23:30: programs that write ARM code while running (.NET, JavaScript, Go), private try-out only
+- 22:48 start: the checksums file works, all 7 parts of the library cache load in 0.6 s; kernel to login programs 8.4 s (was about 25 s).
+- `hao/generated_code.py SOURCE COPY` holds all our changes to hao; `tools/hao_build.py OUT` builds it (85 files). Nothing of it is installed.
+- Right so far: a small ARM program that rewrites its own code from 4 threads; Go (`language_server --stamp`, 6 of 6, before 0 of 4);
+  Antigravity's JavaScript runs without --jitless; Rhino 9 starts .NET, loads RhCommon, then stops with "Internal CLR error (0x80131506)".
+- Causes found: hao put call stubs in place of code addresses that programs use as data (.NET's code patterns, Go's end-of-code mark);
+  a signal handler that moved pc inside an instruction made it run twice; registers of a stopped thread could not be set.
+- System stopped at 23:18:42, seconds after a test with Rhino and Antigravity together; no panic report, log just ends. Cause not proven, a hang of
+  the graphics by Antigravity is suspected. Until that is known: one program at a time, no Antigravity window.
+
+## 2026-12-23 23:50 Rhino 9 and Antigravity open their first windows on the new translator. NOT INSTALLED
+- How to test: a normal start with `DYLD_LIBRARY_PATH` pointing at the new library (`tools/try_app.sh APP`). The program keeps its own identity and its helpers get the new translator too.
+  Started through our own `hao` program, SecCodeCopySelf answered "hao-...", so Rhino's check of its own signature ended it with code 1. Through the kernel the check passes; nothing in Rhino is changed.
+- Rhino 9.2: .NET 10 starts, plug-ins load, "Licensing" window shown after about 55 s, then 0.5% processor. Not seen yet: anything after the licence window. Its `dotnet` helper crashed twice
+  (signal handed over with a bad stack pointer; abort in BladeMetal's device start), open.
+- Antigravity 2.43.0 with --disable-gpu: window shown, language_server and page running. Open: main program at about 220% processor. Not tried again WITH the graphics chip (suspected in the stop at 23:18, not proven).
+- Fixed: fork while another thread writes translated code. Hardened programs were ended (EXC_GUARD, DEALLOC_GAP). Test, 400 copies: 111 ended wrongly without the fix, 0 with it.
+- Also new since 23:30: guest unw_* functions, objc_msgSend_stret names, dlsym on a library looks in the libraries it links.
+- Start is slow because every finished translation belongs to the old library; they must be made again when this one goes into a kernel.
+- Read: mxhm11cr/WSM (Apache-2.0) is macOS in a virtual machine on Windows, no translator of its own. It names linuxkid473/maclator (MIT; ARM to Intel, runs Chromium and VS Code by its own account)
+  and steelbrain/metal2vulkan (GPL-2.0-or-later or LGPL-3.0-or-later). Not checked whether the latter is the source of our libxnu_m2v.dylib. Nothing copied from any of them.
+
+## 2026-12-24 00:00 Kernel surface-mount-rkz9j0tj with our own build of the translator. BUILT, NOT STARTED
+- tools/more_definitions.py now packs build/new-translator (libhao.dylib 9ba865336044...) in place of the library corrected by translator_fix.py. Owner: Rhino 9 works with it (tools/try_app.sh).
+- The first start is slower once: all finished translations are of another build; the job local.blade.translate makes them again (972 of 973 of Apple's programs in 15 s here, as a test).
+- 35 commands of macOS gave the same on both translators. tests/test_new_translator.py: 4 passed. Whole set: 299 run, 3 failures, 85 errors, as before.
+- Boot ideas that hold in our code, for the next kernel: driver wait 0.5 s (rootprobe/probe.inc), blade_gpu_screens' 200 ms, top speed for the first 20 s, SHA instructions in the loader.
+
+## 2026-12-24 00:15 Kernel surface-mount-rkz9j0tj (our own translator) RUNS; next one, surface-mount-de3gvn3t, for a faster start is BUILT, NOT STARTED
+- rkz9j0tj started 23:57:57, no new crash reports after 3 minutes; the job made the translations again (Applications: 238 made, 1 valid, 1 failed).
+- surface-mount-de3gvn3t: SHA-256 of FLAT.BIN with the chip's instructions (efi/sha_fast.h): 0.66 -> 0.11 s for the same file in a normal program; in the firmware not measured. tests/test_sha_fast.py: both ways agree, damage found.
+  No driver wait with the logo (blade-settle=10 brings the half second back). blade_gpu_screens only with -v. Highest speed until 25 s, then the everyday request (blade-hwp-boot=0: never).
+- 1600x1067, next: XnuDisplay.cpp's registerForInterruptType refuses kIOFBConnectInterruptType, so the connect-change notice that ends CoreDisplay's state 0x13 cannot be sent. Cause of the load: likely, NOT shown.
+- Tests: 300 run, 3 failures, 85 errors, as before.
+
+## 2026-12-24 00:25 Faster start RUNS (surface-mount-de3gvn3t); the switch behind the load at 1600x1067
+- From the kernel's start to "Early boot complete": 9.66 s before, 8.56 s now (one start each). The loader's 0.55 s come before that and are not in it.
+- CoreDisplay redoes the colours of every picture while its state is 2 to 4 (BuildTransactions twice, RunGPUDisplayPipe). The state is only ever set when EnableWSAA() says yes: the preference
+  enableWSAA, any user, this host, com.apple.CoreDisplay = /Library/Preferences/com.apple.CoreDisplay.plist, read at WindowServer's start. Read in the code, NOT tried.
+- tools/smooth_test.sh turns it off for one start (a job removes it again a minute after the start). Before (ws_load.sh, 1600x1067): box 30 a second 61%, 60 a second 52%, nothing moving 17% of a core.
+- audiomxd loops from 14 to 30 s after the start (about 120,000 log lines a second, BTAudioRoutingRequest); ends by itself. Cause open.
+
+## 2026-12-24 00:25 enableWSAA off for one start: WindowServer's load at 1600x1067 is about HALF
+- ws_load.sh 3 minutes after the start (one run each, machine still busy from the start), before -> now: box 30 a second 61 -> 29%, 60 a second 52 -> 31%, nothing moving 17 -> 9% of a core.
+- The job took the setting away at 00:21 as planned; WindowServer had read it at its start. How it looks (colours, flicker, smoothness): owner to say. Then tools/smooth_test.sh --keep.
+
+## 2026-12-24 01:00 Bambu Studio starts; OpenGL on the chip is possible; Wi-Fi 6 setting; dashes not found again. Kernel surface-mount-gvb76r2b, NOT run yet
+- **Bambu Studio** is universal and runs as an INTEL app: the translator has no part in it. It ended because only Apple's software OpenGL is on offer, and that cannot take a view of size 0
+  (QuartzCore "CABackStoreIsUpdating_ (b)", or a lock that is never given back). metal/gl_empty.h: a view goes to OpenGL only once it has a size. 14 cases (tests/gl_empty.m, tests/test_gl_empty.py) pass.
+  Bambu opened its main window and its setup window with the complete new plug-in (swap.dylib, not installed), about 5% CPU. NOT tried: the 3D page, slicing, a printer. The 3D page draws on the processor: slow.
+- newCommandQueueWithDescriptor: returned nil; it makes a queue now. sudo bash tools/install_metal.sh (own step: install_main.sh does not replace /Library/GPUBundles).
+- **OpenGL on the chip:** Apple's AppleMetalOpenGLRenderer has an Intel version. With IOGLBundleName, vendorName "Intel" and the queue it answers "Intel Iris Xe, 4.1 Metal" (build/glass/glhw.m, test program only).
+  Missing: newGLDrawable, protocol MTLGLDrawable (10 messages), and its way to WindowServer (surface id). agy's notes: build/audit-20261223/agy-gl/answer.md (partly guesses).
+- **Wi-Fi 70 Mbit/s:** connected on 2.4 GHz, channel 11, 20 MHz, 802.11n, link 144 Mbit/s. No packet lost in 220, one drop at the start; 159 ms delay under load. Fix31 leaves Wi-Fi 6 off without itlwm_he=1:
+  now in tools/trial_stage.py, not run yet. Whether the owner's router offers 5 GHz under the same name is not known (macOS hides the names from us). OpenIntelWireless is older (2024); Ersiter's is the live one.
+- **Dashes:** 22 pictures of glass over another window: 0 specks. The owner's video is from before the last kernels. Separate and real: a program that reads a picture right after IOSurfaceLock gets it unfinished
+  (40 of 40 without waiting, whole 30 ms later): screen copies have black bands. Lock must wait for the chip: to do.
+- Screen: 1600x1067 at 120 Hz, CVDisplayLink 120.02 a second. How many pictures really reach the panel while something moves is not measured.
+- Tests: 301 run, 3 failures, 85 errors: the old ones, plus the new test passing.
+- agy on start-up and 120 Hz: build/audit-20261223/agy-speed/answer.md. Order taken over: (1) count the different pictures that really reach the panel (frame counter + PLANE_SURFLIVE + a small hash),
+  (2) WindowServer's lists first, clock held while pictures flow, (3) show WindowServer's own picture without the processor's copy, (4) interrupts and the next list ready, (5) the display chip's scaler last (highest risk).
+  Start-up: who writes 2.4 million log lines (audiomxd is one), Mesa's shader cache for WindowServer kept over a restart?, dirhelper, uncompressed library cache, picker's 0.5 s, old log copied later.
+  Already there, agy did not know: the pointer's own plane, 1350 MHz graphics clock. Its gains are mostly guesses.
+
+## 2026-12-24 01:12 Kernel surface-mount-gvb76r2b runs (started 01:05); Bambu Studio works (owner); Wi-Fi 847 Mbit/s down, 1013 up
+- Wi-Fi with itlwm_he=1: 802.11ax, channel 64 (5 GHz, 160 MHz), link 2401 Mbit/s (was 802.11n, 2.4 GHz, 144). networkQuality 847 down / 1013 up; 0 of 180 packets lost during it. Measured 7 minutes after the start:
+  how it holds for hours, and after the lid was closed, is not known. Channel 64 is a radar channel: the router may have to leave it at times.
+- Bambu's report of 01:02:53 is from before the plug-in was put in place (01:05:12). enableWSAA=false is kept.
+
+## 2026-12-24 01:25 GOG Galaxy (ARM only): two translator faults fixed, kernel surface-mount-32xqwqaj staged (--logo), NOT installed or run
+- Installer refuses by hw.optional.arm64 in its Distribution script. build/gog/make.py (checks the original's sha256) makes "build/gog/GOG Galaxy for this laptop.pkg": only that question and
+  the first start's QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu are changed, 15 of 17 files equal. Unsigned. To be opened only after the new kernel runs: build/gog/neon says "new translator".
+- hao/generated_code.py: (1) macho.c export lookup accepts empty branches as Apple's loader does (OpenSSL, SQLite, zlib of GOG: 74 names were missing);
+  (2) hostcpu.c: neon, AdvSIMD, armv8_crc32, FEAT_CRC32, floatingpoint are told to every ARM program, the architecture names still only to listed apps. edit() of the same file twice now adds up.
+  Two new tests failed before and pass now. Full tests: 303 run, 3 known failures, 85 known errors. Rhino opens its window with it.
+- GOG from the test folder: runs, makes its window, ends itself after 21 s: "Communication Service is not installed". SIDE EFFECT of that run: it installed its root helper com.gog.galaxy.ClientService
+  (/Library/PrivilegedHelperTools, /Library/LaunchDaemons) and made /Users/Shared/GOG.com. The owner was told.
+- Owner wants games, first Cyberpunk 2077: ARM only, at least M1 with 16 GB, 92 GB. Our Metal lacks tessellation, ray tracing and more: not expected to run now. OpenGL on the chip moves up the list.
+
+## 2026-12-24 01:50 Cyberpunk 2077: NullMoth already runs it (RTX 5060, translated ahead of time); my "not expected to run" above was wrong
+- Their changelog: 85 pictures/s at 1080p with DLSS and frame generation on an RTX 5060 with 8 GB; about 40 to 47 without ray tracing. Our chip: RTX 3050 Ti Laptop with 4 GB, so much less; not measured.
+- Our installed NVMTL contains the game's profile (name "Cyberpunk2077", identifier com.cdprojektred.cyberpunk...): Apple family 6 for this program only, samplers, memory in the chip, shaders translated beforehand.
+  Checked with a stand-in ARM app without the chip: a native library under hao sees that name, that identifier and macOS 27.
+- Ray tracing: the profile's 6200 MB answer is not given to a 4 GB card, so the game will not offer it. Right as it is.
+- Gaps of the driver, from its class tables (build/gog/static.m, no device made): fast file loading (MTLIO), rasterization rate maps, tensors, texture view pools, Metal 4 archives, machine learning encoder. The game is not known to need one.
+- Risk: the profile's light repair is tied to the exact output of NullMoth's translator (shader d57e32ce -> bd4ccf94); ours is changed, so it may not fit: then lights look wrong. To be looked at in the driver's log on the first run.
+- "Cyberpunk2077" added to BladeNvidiaApps. Order: kernel surface-mount-32xqwqaj, GOG, download, start the chip, start the game.
+- 01:56 the owner installed kernel surface-mount-32xqwqaj (runs since 01:27) and GOG Galaxy: it runs and ended normally. First start uses all cores for about 40 s. The game is not downloaded; the NVIDIA chip is not started in this session.
+- 02:15 GOG's slowness: the translator's code area (256 MB) is smaller than the saved translations of GOG's web engine (up to 381 MB a file); once full, every new instruction costs a search and runs alone. hao/generated_code.py: area 1024 MB, table up to
+  2^24 with a quarter free. build/new-translator has it; NOT in a kernel, not tried with GOG. test code_made ran into its 45 s limit once; alone and 12 at once it passes in 1 to 4 s; the longer repetition was stopped by the owner: repeat it.
+- The owner removes GOG Galaxy (tools/remove_gog.sh) and wants to install an Intel version instead.
+- 02:20 GOG Galaxy 2.0.100 (Intel, OpenGL by Apple's software renderer): one core busy, pieces of the window missing. With CGLChoosePixelFormat refused (build/gog/gl/nogl.c, tools/gog.sh) its web engine draws by itself: whole window, almost idle. Owner: works.
+  The owner downloads games from the web site. Next: repeat the test code_made, then a kernel with the larger translator limits.
+- 02:40 Frostpunk 1.1.1 (Intel, Metal): black. 20 of its 3609 shaders (the light) were refused: llvm.memcpy with an i32 alignment (before LLVM 7), DeclaredSignatureMismatch. metal/old_copy.h takes the
+  number out in the plug-in, same file length, new SHA-256; all 43 compute shaders compile. Own step tools/install_metal.sh (46f9a4bd), NOT installed, NOT seen in the game yet.
+  libxnu_m2v.dylib was built from build/m2v on the Razer (build-mac.sh, C layer included); that folder is not on this laptop.
+- Translator: fork costs 0.17 ms for each MB of MAP_JIT memory, used or not (measured, native program). Code memory now comes in pieces of 64 MB of a reservation of 1 GB that children do not inherit:
+  115-122 copies in 4 s (installed: 52-57); the program with 4.4 million pieces finishes. tests: 7 of 7.
+- 02:36 Frostpunk with the shader fix: no shader refused, still black. Every render target is empty: the game asks for `reflection` of each pipeline (options 1), our plug-in answers nil, so it binds no buffer
+  and no texture (build/frost/probe2.m, shots/log2.txt). Needed: MTLRenderPipelineReflection / MTLComputePipelineReflection from the AIR metadata. agy writes a draft (build/audit-20261223/agy-refl).
+- 02:42 Cyberpunk 2077 2.5.1 (GOG, 74 GB, ARM, hardened) started for the first time and ran 59 s on the INTEL chip (the NVIDIA chip was not started since the restart): 723 compute pipelines refused
+  (Abi UnknownKey llvm.module.flags agx.allow_mismatched_component_counts), new_texture OutOfMemory, then memmove to address 0. Not yet run on the NVIDIA chip. tools/start_cyberpunk.sh starts it with a log.
+- Kernel surface-mount-5svi_v34 (translator with pieces) is staged, NOT installed.
+- 02:47 full tests before surface-mount-5svi_v34: see build/all.log; the three known failures only.
+- 02:52 start_nvidia.sh said 'did not start' though it did (kernel log empty: log show has no kernel lines at all; why is open). Both scripts now look for NVRMDisplay with gpu-id. The BLADE stick was not seen (nothing external).
+
+## 2026-12-24 02:57 WORKS: Cyberpunk 2077 (GOG, ARM) draws its title scene on the NVIDIA chip (installed translator, NullMoth's plug-in, surface-mount-32xqwqaj)
+- Start to "press space to continue": about 4 minutes, mostly black, with the loading icon. Picture correct (fire, reflections, city). Not yet: menu, play, pictures per second.
+- Why it crawls: "code cache full (256 MB, 1705354 blocks): new blocks run in the interpreter". The new translator has 1 GB; start_cyberpunk.sh now uses build/new-translator through DYLD_LIBRARY_PATH (the game's signature allows it), so no restart is needed to try. NOT measured yet.
+- Next for speed: FMLA/FMADD is emulated with TwoSum on SSE2 (about 100 instructions; double: helper when FZ is set). The CPU has FMA3.
+- An ARM program signed without the hardened runtime always runs interpreted ("no W^X mapping"), 10 of 10, installed and new translator alike; hardened 0 of 10. To look at: tools built by people themselves, Homebrew.
+- 02:57:28 crash in the game's own benchmark (~1:45 in, old translator): "nvRes 0x51" (no memory) about 80 times, then channel fault (FAULT_PDE), then memmove to 0. Settings were already Low, textures Low, MetalFX Balanced, 1600x1067. NullMoth's profile for this game is made for 8 GB cards. The same end as on the Intel chip at 02:43.
+- start_cyberpunk.sh now sets NVK_LOCAL_MAP_SYSMEM=1, NVMTL_SHARED_VRAM=0 and the plug-in's log (build/cyberpunk/*.nvmtl.log), and uses the new translator. Checked: the variables and the library reach a hardened ARM program started this way. NOT tried with the game yet.
+
+## 2026-12-24 03:05 Order set by the owner: 1. the NVIDIA chip by itself; 2. ARM apps run by themselves, unmodified; 3. ARM to x86 speed; 4. the game smooth, near Windows. Ask agy and GPT for help.
+- 03:10 WORKS (plug-in tried in the game, not installed): Frostpunk draws its title screen completely. The plug-in now answers with what a pipeline's shaders take (metal/pipeline_facts.h, drafted by agy). All 3609 shaders read, 301 of 301 compared equal with llvm-dis, sanitizer clean. build/auto-plugin.
+- NVIDIA by itself, BUILT, not run: driver without the 3-second pauses (they were 20 of them), `blade-nv-auto=1` lets the first listed program start the chip (metal/nvidia_start.h). Selector 77 puts the ACPI tables in the registry (needed for nvrtd3res = switching the chip off by itself).
+- Answers: build/audit-20261224/gpt-answer.md (speed, apps, code memory), agy-fma-answer.md (real FMA3).
+- 03:30 READY, not installed: kernel surface-mount-10l11hss (staged in build/trial-26C91; copy build/trial-26C91-surface-mount-10l11hss): NVIDIA starts by itself for listed apps, translator with hardware multiply-add (hao/fused.inc: float 16.5 -> 3.7 ns, double 20.4 -> 3.7 ns, bit for bit the interpreter's results) and a short way for 139 small library functions (strlen 40 -> 11 ns, malloc+free 124 -> 49, locks 80 -> 25). `tools/install_metal.sh` = the plug-in of build/auto-plugin.
+  Tests: 309 run, 3 known failures, 85 known errors (no fixtures here). New: test_fused, test_nvidia_choice (start, pretend driver), test_pipeline_facts. Rhino 9 starts on it; Antigravity's window stays empty with old and new alike while the display sleeps: not judged.
+- Correction: "ARM programs without hardened runtime run interpreted" is true only for files fresh from our linker on this laptop (the kernel holds pages written through mmap for changed). A copy (`cat`, `cp` without clone, download) is fine: no fault in the translator.
+- Still slow for ARM apps: Objective-C messages to Apple's classes (107 ns against 3), callbacks (qsort 14 against 1 us), exclusives ldxr/stxr 18 ns, sshl/ushl by register 57 ns for 8 lanes. tests/arm_speed.c and tests/arm_calls.m measure them.
+- 03:52 TRANSLATOR, measured in Cyberpunk (muted, screen locked, so nothing about the picture): 151 million instructions in 90 s went to the interpreter, 97% of the refused ones were results of zero after "too small" had been raised once (my shortcut and hao's own rules). Now 2 million in the same 90 s; the game's processor time 191 s -> 142 s. fmla on zeros 135 -> 5.7 ns, faddp 91 -> 5.2, uhadd (video) 88 -> 0.8, LDXR+STXR 18 -> 11. Messages between objects are sent without leaving translated code: own method 53 -> 31 ns, Apple's 121 -> 68. No direct jump into code that a program writes over (GPT's finding). Tests: tests/arm_steps.c (212 lines equal with the interpreter), tests/messages.m (equal with an Intel build), test_fused 3 OK, test_new_translator 7 OK. How to count again: build/auto-plugin/recount.py + count.py + why.py.
+- NVIDIA while the game ran: performance state P0 (full), PCIe gen 3 x4 of x16. NullMoth's laptop power budget (`nvrmtgp=1`, follows the charger, live switch debug.nvrm_tgp_enable) is in our driver but NOT switched on: first the automatic start has to work on the real chip, then this alone.
+- 04:02 TRANSLATOR, second round: messages 121 -> 53 ns (own class 53 -> 29), objc_retain+objc_release 141 -> 39, objc_retain_x19+objc_release_x20 176 -> 63, alloc_init+release 251 -> 145. Rhino 9 up to its start window: 74 s -> 56 s of processor time (one run each; time to the window did not change measurably, 27-33 s). hao's own test programs, old against new translator: build/guest (one.sh, eh1.sh). LESSON: never copy a new libhao over the old file (cp in place): the kernel stops trusting it and everything runs interpreted; use build/auto-plugin/ship.sh.
+- 04:09 READY, not installed: kernel surface-mount-el_z4vp8 (staged; copy build/trial-26C91-surface-mount-el_z4vp8) = NVIDIA by itself for listed apps + the translator of both rounds. Replaces surface-mount-10l11hss. install_metal.sh unchanged (Frostpunk). Checks of the collection and the translator pack: all True.
+- SPOTLIGHT cause found: -[CSSearchQueryContext compiledRankingFactsConfiguration] is called by Apple's Intel SpotlightDaemon and exists in no Intel library (27.3.1). spotlight/missing.m answers "none" (checked in our own program). Trial for one start of the helper: sudo bash tools/try_spotlight.sh (build/spot/missing.dylib), NOT run. If it helps, the kernel should load it for corespotlightd and managedcorespotlightd.
+- 04:19 Full suite: 311 run, the 3 known failures, 86 errors = the 85 known + test_small_functions (hung for 60 s, about 1 run in 4). NOT the translator: a pure Intel program (4 threads on one pthread_rwlock + SIGALRM every 0.5 ms) hangs too when the handler takes 50 us (6 of 12 runs), 100 us (11 of 12), 200 us (12 of 12); below 20 us 0 of 12. All threads sleep in __psynch_rw_wrlock: a lost wake-up in the system's lock code (pthread.kext is Apple's own file; which part exactly loses it was not looked at). Not repaired. The test now keeps the signal out of that one lock: 48 of 48 runs end.
+  corespotlightd and managedcorespotlightd have an Intel part of their own (Apple's) and run without the translator, so the addition cannot come from libhao. First the trial (tools/try_spotlight.sh), then decide how to make it permanent.
+- 04:20 Cyberpunk, final translator, 90 s, muted, screen locked: no crash, no nvRes errors, processor time 137 s (142 s with the first round's translator: one run each, no real difference). What it draws was not seen.
+
+## 2026-12-24 09:20 WORKS (owner's pictures): Cyberpunk 2077's main menu and settings are drawn; the NVIDIA chip started by itself (kernel surface-mount-el_z4vp8)
+- After the restart of 09:08 no start_nvidia.sh was needed: NVRMDisplay has a gpu-id. Speed and the game itself: not reported yet.
+- Fault: small icons (the arrows of the sliders, one square in the window) show other data in blue. Guess, not proven: the wrong or left-over texture, not a wrong decoder. Trials: tools/start_cyberpunk.sh 1 and 2.
+- That start did not go through the script, so NVK_LOCAL_MAP_SYSMEM=1 and NVMTL_SHARED_VRAM=0 (4 GB card) were missing, and the game's settings are 2400x1600, textures High. To do: put both into the driver's profile of the game.
+- GOG updated itself at 09:10 (2.0.102): its programs all contain an Intel part.
+- 09:30 Owner: menu fine in all starts (so the blue icons did not come back, trial or not), but no save starts: "An error as occurred. Please refer to the log". All 57 archives complete by their headers. Most saves need the add-on, the menu shows it as not owned, and GOG Galaxy was not running (closed 09:11:38; the game reaches it through port 9977). Suspected cause, not proven. start_cyberpunk.sh now opens GOG first. If it stays: New Game, then the two old saves without EP1; many saves are marked isModded (from a PC).
+- 09:33 Owner: the game still does not start from the menu, SKIPPED for now. Not known: whether New Game was tried, whether GOG was connected. Open when taken up again: that, saves made on a PC with changes to the game, the 4 GB settings in the driver's own profile.
+- Next: the NVIDIA chip off when idle.
+  Correction: at the 09:31 start GOG was open and took a storage request while the game ran, so a closed GOG is not (alone) the reason.
+
+## 2026-12-24 09:34 NVIDIA chip off when idle: READY to try, NOT run
+- The firmware's table SsdtGpu has the chip's power resource: \_SB.PC00.RP09.PRPD with _ON and _OFF (read with the driver's selector 77, taken away again with 78; tables in build/acpi, not for publishing).
+- trial_stage.py --nv-off adds nvrtd3=1 nvrtd3res=\_SB.PC00.RP09.PRPD: same kernel surface-mount-el_z4vp8, staged (copy build/trial-26C91-el_z4vp8-nv-off). The driver's authors never measured this on a laptop. Off after 60 s without a program with work; on again for the next one.
+- Limit: this works only once the chip was started since the restart; before that it stays as the firmware left it. To do if the trial works: also switch it off without a start.
+- See the state: tools/nvidia_power.sh (reads the driver's nvrm-pm). Back: install_main.sh --undo.
+- 09:47 Trial of --nv-off RUNS, chip NOT off: after 60 s without a program nvrm-pm goes to "suspended", about 4 s later "running" again, every minute (09:46:11/15, 09:47:15), openers 0, never "lost". Reads like _OFF refused and the driver taking the chip back; the code of the answer is in blade-boot.log (root only): tools/nvidia_power_log.sh, asked of the owner.
+- 09:54 CAUSE of the refused switch: AppleACPIPlatformExpert::evaluateObject answers "bad argument" to every name longer than 4 letters; the driver passes a path. Fix: collection_probe.acpi_paths raises the limit to 96 in our copy (tests/test_acpi_paths.py). Also: config space kept before _OFF and put back after _ON (saveDeviceState/restoreDeviceState; nobody else does it at run time), a refused _OFF is not repeated, RTD3 messages go into our log. Sleep and wake of the driver itself: 4 of 4 right, wake 0.7 s.
+  Kernel surface-mount-s63ml2ew, staged with --nv-off, NOT run.
+- 10:01 WORKS (first half): kernel surface-mount-s63ml2ew, chip switched off 60 s after Geekbench: _OFF -> 0x0, "powered off", stays off (state still OFF minutes later, no wake in the log). NOT yet seen: switching on again (_ON, config back, resume). Saving in watts: not measured (on the charger).
+- 10:04 Switching on again FAILED on surface-mount-s63ml2ew ("lost"; the laptop went on): _ON -> 0x0, the chip answers at once, config back, but BAR1's size control 0xbc0 is 0x801 (256 MB) instead of 0xc01 (4 GB) and the driver's one write of it did not read back, so it gave up. Fix built, NOT run: bladeWindowBack in tools/nvidia_core.py waits for the chip's own start-up (0x118234 = 0xff, readable when 0x118128 bit 0), then sets the size, up to 2 s, and logs all. That the start-up was the reason is a guess.
+- 10:08 Kernel surface-mount-h1dnurap with that fix: built, staged (--nv-off), NOT run.
+- 10:20 WORKS on the machine: kernel surface-mount-h1dnurap. Off after 60 s idle, on again for Geekbench 7: _ON -> 0x0, chip's own start-up done after 310 ms, BAR1 4 GB again at the first try (so "too early" was the reason), RM resume 0x0 in 997 ms. One full cycle seen. Not measured: watts. Not tried: many cycles, on battery, lid/sleep with the chip off. Still: before its first use after a restart the chip stays on.
+- 10:20 Idle time 60 -> 10 s (owner's wish), tools/nvidia_core.py; kernel building, NOT run.

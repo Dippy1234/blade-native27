@@ -7,7 +7,7 @@ for f in build/vp9-check build/decode-check.new build/clip-640.bin "$lib" $c/vp9
 date > "$out"; sync
 one() {
   echo "== $1" | tee -a "$out"; sync; shift
-  perl -e 'alarm 40; exec @ARGV' "$@" 2>&1 | grep -E '^(vp9|decode)-check' | tee -a "$out"; code=${PIPESTATUS[0]}; sync
+  perl -e 'alarm 40; exec {$ARGV[0]} @ARGV' "$@" 2>&1 | grep -E '^(vp9|decode)-check' | tee -a "$out"; code=${PIPESTATUS[0]}; sync
   grep -q PASS < <(tail -1 "$out") && return
   bad=1
   if [ "$code" -ge 128 ] || ! grep -q ' wrong' < <(tail -1 "$out"); then echo "STOPPED (code $code)" | tee -a "$out"; echo "DONE, tell Claude: done"; exit 1; fi

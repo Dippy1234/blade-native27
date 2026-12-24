@@ -21,7 +21,7 @@ date > "$log"; [ -n "$test" ] || chown "$SUDO_USER" "$log"
 [ "$(sum "$f")" != "$new" ] || stop "it is installed already"
 [ "$(sum "$f")" = "$old" ] || stop "the installed file is not the one this was made for"
 [ "$(sum "$from")" = "$new" ] || stop "the new file is damaged"
-run() { sudo -u "${SUDO_USER:?}" env -u DYLD_INSERT_LIBRARIES BLADE_VIDEO_SAY=1 BLADE_BUILD="$PWD/build" BLADE_BOX="$box" perl -e 'alarm 40; exec @ARGV' "$@" 2>&1 | grep -E '^(BladeVideo|vp9-plugin-check|plugin-check|safari_box)'; }
+run() { sudo -u "${SUDO_USER:?}" env -u DYLD_INSERT_LIBRARIES BLADE_VIDEO_SAY=1 BLADE_BUILD="$PWD/build" BLADE_BOX="$box" perl -e 'alarm 40; exec {$ARGV[0]} @ARGV' "$@" 2>&1 | grep -E '^(BladeVideo|vp9-plugin-check|plugin-check|safari_box)'; }
 if [ -z "${BLADE_NO_CHIP:-}" ]; then
   lib="$PWD/build/video-plugin/BladeVideo.dylib"; [ "$(sum "$lib")" = "$new" ] || stop "the file to test is another one"
   box="$PWD/build/safari_box.dylib"
@@ -31,7 +31,7 @@ if [ -z "${BLADE_NO_CHIP:-}" ]; then
     echo "VP9 $n: the chip, every pixel equal" | tee -a "$log"
   done
   for clip in build/clip-640.bin build/clip-1080.bin; do
-    a="$(box= ; sudo -u "$SUDO_USER" env -u DYLD_INSERT_LIBRARIES perl -e 'alarm 25; exec @ARGV' "$PWD/build/plugin-check-here" "$clip" 2>&1 | grep '^plugin-check')"; b="$(run "$PWD/build/plugin-check-here" "$clip" "" "$lib")"; echo "== $clip"$'\n'"$b" >> "$log"; sync
+    a="$(box= ; sudo -u "$SUDO_USER" env -u DYLD_INSERT_LIBRARIES perl -e 'alarm 25; exec {$ARGV[0]} @ARGV' "$PWD/build/plugin-check-here" "$clip" 2>&1 | grep '^plugin-check')"; b="$(run "$PWD/build/plugin-check-here" "$clip" "" "$lib")"; echo "== $clip"$'\n'"$b" >> "$log"; sync
     x="$(sed -n 's/.*sum //p' <<<"$a")"; y="$(sed -n 's/.*sum //p' <<<"$b")"
     grep -q 'THE CHIP' <<<"$b" && [ -n "$x" ] && [ "$x" = "$y" ] || stop "H.264 $(basename "$clip") was not right; nothing was changed"
     echo "H.264 $(basename "$clip" .bin): the chip, every pixel equal" | tee -a "$log"

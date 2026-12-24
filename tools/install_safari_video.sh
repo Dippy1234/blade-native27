@@ -31,7 +31,7 @@ date > "$log"; [ -n "$test" ] || chown "$SUDO_USER" "$log"
 [ "$(sum "$at")" = "$was" ] || stop "the installed driver is not the one this was made for"
 for f in BladeMetal $more; do [ "$(sum "$from/$f")" = "$(want "$f")" ] || stop "$f is damaged"; done
 if [ -z "${BLADE_NO_CHIP:-}" ]; then
-  run() { as env -u DYLD_INSERT_LIBRARIES BLADE_VIDEO_SAY=1 BLADE_BUILD="$PWD/build" ${box:+BLADE_BOX="$PWD/build/safari_box.dylib"} perl -e 'alarm 25; exec @ARGV' "$PWD/build/plugin-check-here" "$@" 2>&1 | grep -E '^(BladeVideo|plugin-check|safari_box)'; }
+  run() { as env -u DYLD_INSERT_LIBRARIES BLADE_VIDEO_SAY=1 BLADE_BUILD="$PWD/build" ${box:+BLADE_BOX="$PWD/build/safari_box.dylib"} perl -e 'alarm 25; exec {$ARGV[0]} @ARGV' "$PWD/build/plugin-check-here" "$@" 2>&1 | grep -E '^(BladeVideo|plugin-check|safari_box)'; }
   for clip in build/clip-640.bin build/clip-1080.bin build/clips/*.bin; do
     box=; a="$(run "$clip")"; box=1; b="$(run "$clip" "" "$PWD/build/video-plugin/BladeVideo.dylib")"; echo "== $clip"$'\n'"$b" >> "$log"; sync
     x="$(sed -n 's/.*sum //p' <<<"$a")"; y="$(sed -n 's/.*sum //p' <<<"$b")"
@@ -44,7 +44,7 @@ for f in $more; do put "$from/$f" "$c/Frameworks/$f" "$(want "$f")" || { back; s
 put "$from/BladeMetal" "$at" "$(want BladeMetal)" || { back; stop "could not put the driver in place; all is as before"; }
 sync; helper
 if [ -z "${BLADE_NO_CHIP:-}" ]; then
-  m="$(as perl -e 'alarm 60; exec @ARGV' "/Library/Application Support/BladeGPU/metal-check" 2>&1)"; code=$?; tail -8 <<<"$m" >> "$log"
+  m="$(as perl -e 'alarm 60; exec {$ARGV[0]} @ARGV' "/Library/Application Support/BladeGPU/metal-check" 2>&1)"; code=$?; tail -8 <<<"$m" >> "$log"
   [ $code = 0 ] && ! grep -q FAIL <<<"$m" || { back; stop "the graphics check failed; the old driver is back"; }
   echo "graphics check: fine" | tee -a "$log"
 fi

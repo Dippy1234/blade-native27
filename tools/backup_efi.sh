@@ -40,16 +40,24 @@ for f in MAC.EFI FLAT.BIN; do
   s="$(sum "$new/$f")"; [ "$s" = "$(sum "$at/EFI/BLADE27/$f")" ] || stop "$f was not read the same twice"
   echo "$s  $f" >> "$new/SUMS"
 done
+cp "$at/EFI/BOOT/BOOTX64.EFI" "$new/menu" || stop "the start-up menu could not be read"
 let_go
 name=""; e="$(awk '$2=="MAC.EFI"{print $1}' "$new/SUMS")"; k="$(awk '$2=="FLAT.BIN"{print $1}' "$new/SUMS")"
 for j in "$build"/trial-26C91*/trial.json; do
-  if [ "$(plutil -extract efi raw -o - "$j" 2>/dev/null || true)" = "$e" ] && [ "$(plutil -extract flat raw -o - "$j" 2>/dev/null || true)" = "$k" ]; then name="$(plutil -extract kernel raw -o - "$j")"; break; fi
+  if [ "$(plutil -extract efi raw -o - "$j" 2>/dev/null || true)" = "$e" ] && [ "$(plutil -extract flat raw -o - "$j" 2>/dev/null || true)" = "$k" ]; then name="$(plutil -extract kernel raw -o - "$j")"; menu="$(plutil -extract menu raw -o - "$j" 2>/dev/null || true)"; break; fi
 done
 [ -n "$name" ] || stop "the laptop's kernel is not one of the 27.3.1 kernels built here. The stick was not changed."
-echo "   $name"
-cp "$safe/BOOTX64.EFI" "$new/"; echo "$(sum "$new/BOOTX64.EFI")  BOOTX64.EFI" >> "$new/SUMS"
+# Only a kernel that has really started goes to the stick: the one running now carries its own number (kern.uuid), and it must be the one on the drive.
+runs="${BLADE_TEST_UUID:-}"; [ -n "$test" ] || runs="$(sysctl -n kern.uuid)"
+[ -n "$runs" ] && /usr/bin/perl -e '$u=shift; $u=~s/-//g; length($u)==32 or exit 1; open F,"<:raw",shift or exit 1; local $/; $d=<F>; exit(index($d,pack("H*",$u))>=0?0:1)' "$runs" "$new/FLAT.BIN" ||
+  stop "the kernel on the laptop's drive is not the one running now, so nobody knows yet that it starts. Restart without the stick first, then run this again. The stick was not changed."
+echo "   $name, running now"
+# The laptop's own menu when it came with this kernel (it has Diagnose Mode), else the one the stick had.
+if [ "$(sum "$new/menu")" = "${menu:-none}" ]; then mv "$new/menu" "$new/BOOTX64.EFI"; else rm -f "$new/menu"; cp "$safe/BOOTX64.EFI" "$new/"; fi
+echo "$(sum "$new/BOOTX64.EFI")  BOOTX64.EFI" >> "$new/SUMS"
 echo "2. Saving the stick's present start-up files"
-[ -n "$test" ] || fsck_msdos -y "/dev/$stick" >/dev/null || stop "the check of the stick failed. Tell Claude."
+[ -n "$test" ] || ! mount | grep -q "^/dev/$stick on " || stop "the stick is in use. Close its window, and run this again. Nothing was changed."
+[ -n "$test" ] || fsck_msdos -n "/dev/$stick" >/dev/null || stop "the stick has a fault. Nothing was changed. Tell Claude."
 open_part "/dev/$stick" rw stick; to="$at/EFI/BLADE27"; first="$at/EFI/BOOT/BOOTX64.EFI"
 [ -f "$to/RECOVERY.EFI" ] && [ -f "$to/RECOVERY.BIN" ] && [ -f "$first" ] || stop "this does not look like the BLADE stick"
 back="$build/stick-backup-$(date +%Y%m%d-%H%M%S)-$$"; mkdir "$back"; cp -R "$at/EFI" "$back/EFI"

@@ -100,7 +100,7 @@ static void
 blade_watch_once(uint64_t recent)
 {
 	bzero(blade_seen_now, sizeof(blade_seen_now));
-	(void)mp_cpus_call(CPUMASK_OTHERS, ASYNC, blade_watch_cpu, NULL);
+	(void)mp_cpus_call(CPUMASK_OTHERS, SYNC, blade_watch_cpu, NULL);        // all done before it is read, and before the task is let go
 	for (int i = 0; i < WATCH_CPUS; i++) {
 		if (blade_seen_now[i].thread) {
 			blade_watch_say("R", &blade_seen_now[i]);
@@ -177,6 +177,132 @@ blade_watch_thread(__unused void *parameter, __unused wait_result_t result)
 
 #include "wifi_log.inc"
 #include "wifi_join.inc"
+
+/*
+ * What launchd does before its first message (boot-arg blade-start-watch=1): 13.6 s on 2026-12-23, and 18 of its first 26 s in the kernel.
+ * Ten times a second for at most 25 s: the kernel's and the program's addresses, running (R) or waiting (W), and the free memory.
+ * By printf, so "log show" has it. Off without the boot-arg.
+ */
+static struct { uint64_t kernel[10], user[8]; uint32_t kernels, users; bool seen; } blade_first_now;
+
+static uint32_t
+blade_first_walk(pmap_t pmap, uint64_t at, bool kernel, uint64_t *to, uint32_t n, uint32_t most)
+{
+	uint64_t next, back;
+	while (n < most && at != 0 && (at & 7) == 0 && (kernel ? at >= VM_MIN_KERNEL_ADDRESS : at < VM_MAX_USER_PAGE_ADDRESS - 16) &&
+	    blade_peek(pmap, at, &next) && blade_peek(pmap, at + 8, &back) && back != 0) {
+		to[n++] = back;
+		if (next <= at) {
+			break;
+		}
+		at = next;
+	}
+	return n;
+}
+static void
+blade_first_user(const x86_saved_state64_t *state)
+{
+	blade_first_now.user[0] = state->isf.rip;
+	blade_first_now.users = blade_first_walk(get_task_pmap(blade_watched), state->rbp, false, blade_first_now.user, 1, 8);
+}
+/* As an interrupt, on the processor that runs it. */
+static void
+blade_first_cpu(__unused void *nothing)
+{
+	thread_t thread = current_thread();
+	x86_saved_state_t *state = current_cpu_datap()->cpu_int_state;
+
+	if (state == NULL || get_threadtask(thread) != blade_watched || thread->machine.iss == NULL || blade_first_now.seen) {
+		return;
+	}
+	blade_first_now.seen = true;
+	const x86_saved_state64_t *now = saved_state64(state);
+	if (now->isf.cs & 3) {
+		blade_first_user(now);
+		return;
+	}
+	blade_first_now.kernel[0] = now->isf.rip;
+	blade_first_now.kernels = blade_first_walk(kernel_pmap, now->rbp, true, blade_first_now.kernel, 1, 10);
+	blade_first_user(USER_REGS64(thread));
+}
+static void
+blade_first_say(char how)
+{
+	char line[420];
+	size_t used = 0;
+	uint64_t ns;
+
+	line[0] = 0;
+	for (uint32_t i = 0; i < blade_first_now.kernels; i++) {
+		used += scnprintf(line + used, sizeof(line) - used, " %x", (uint32_t)blade_first_now.kernel[i]);
+	}
+	used += scnprintf(line + used, sizeof(line) - used, " |");
+	for (uint32_t i = 0; i < blade_first_now.users; i++) {
+		used += scnprintf(line + used, sizeof(line) - used, " %llx", blade_first_now.user[i]);
+	}
+	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+	printf("blade-first %llu %c %u%s\n", ns / NSEC_PER_MSEC, how, vm_page_free_count / 256, line);
+}
+static void
+blade_first_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	task_t each;
+	thread_t thread;
+
+	for (int i = 0; i < 250; i++) {
+		blade_watch_sleep(100000);
+		if (blade_watched == TASK_NULL) {
+			lck_mtx_lock(&tasks_threads_lock);
+			queue_iterate(&tasks, each, task_t, tasks) {
+				void *p = each != kernel_task ? get_bsdtask_info(each) : NULL;
+				if (p != NULL && strcmp(proc_name_address(p), "launchd") == 0) {
+					blade_watched = each;           /* it never ends */
+					task_reference(each);
+					break;
+				}
+			}
+			lck_mtx_unlock(&tasks_threads_lock);
+			if (blade_watched == TASK_NULL) {
+				continue;
+			}
+		}
+		bzero(&blade_first_now, sizeof(blade_first_now));
+		blade_first_cpu(NULL);
+		(void)mp_cpus_call(CPUMASK_OTHERS, SYNC, blade_first_cpu, NULL);
+		if (blade_first_now.seen) {
+			blade_first_say('R');
+			continue;
+		}
+		task_lock(blade_watched);
+		if (!queue_empty(&blade_watched->threads)) {            /* its first thread */
+			thread = (thread_t)queue_first(&blade_watched->threads);
+			const vm_offset_t stack = thread->kernel_stack;
+			if ((thread->state & (TH_RUN | TH_WAIT)) == TH_WAIT && stack != 0) {
+				blade_first_now.kernels = blade_first_walk(kernel_pmap, STACK_IKS(stack)->k_rbp, true, blade_first_now.kernel, 0, 10);
+			}
+			if (thread->machine.iss != NULL && thread_is_64bit_addr(thread)) {
+				blade_first_user(USER_REGS64(thread));
+			}
+		}
+		task_unlock(blade_watched);
+		blade_first_say('W');
+	}
+	blade_watched = TASK_NULL;
+	printf("blade-first ends\n");
+	thread_terminate(current_thread());
+}
+void blade_first_start(void);
+void
+blade_first_start(void)
+{
+	uint32_t wanted = 0;
+	thread_t thread;
+
+	if (PE_parse_boot_argn("blade-start-watch", &wanted, sizeof(wanted)) && wanted &&
+	    kernel_thread_start(blade_first_thread, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	}
+}
 
 /* From boot_log.inc, when the log is there. */
 void blade_watch_start(void);

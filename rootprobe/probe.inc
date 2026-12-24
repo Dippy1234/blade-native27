@@ -1,3 +1,4 @@
+#include <i386/cpuid.h>
 #include "guard.h"
 #if defined(BLADE_SURFACE) && defined(BLADE_LAUNCHD) && !defined(BLADE_RECOVERY)
 #include <libkern/c++/OSKext.h>
@@ -67,6 +68,9 @@ static void blade_report_stuck_drivers(void)
 #ifdef BLADE_SURFACE
 extern "C" bool blade_model_name(char *to, uint32_t size);
 #endif
+extern "C" void initialize_screen(PE_Video *, unsigned int);
+extern "C" void blade_full_speed(void);
+extern "C" void blade_first_start(void);
 kern_return_t
 #ifdef BLADE_ROOT_MOUNT
 IOFindBSDRoot(char *name, unsigned int capacity, dev_t *device, u_int32_t *flags)
@@ -75,6 +79,8 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
 #endif
 {
     BladeRoot guard;
+    // After the logo (efi/quiet.h): the kernel's own loading bar under it, which Apple's graphics driver would ask for. With text it changes nothing.
+    initialize_screen(nullptr, kPEAcquireScreen);
     // AppleEFIRuntime normally does this when NVRAM is ready. It can write firmware
     // variables and is left out, so finish the same steps for the RAM-only copy:
     // platform UUID, and hw.osenvironment, which launchd reads first.
@@ -89,6 +95,14 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
         board->setProperty("compatible", (void *)model, (unsigned int)strlen(model) + 1);
         board->setName(model);
         IOLog("Blade Native 27: this Mac is called %s\n", model);
+    }
+    // About This Mac reads the kind of processor here (as SMBIOS type 131 has it on a Mac) and says "Unknown" without it. Only the true kind.
+    if (IORegistryEntry *cpus = IORegistryEntry::fromPath("/cpus", gIODTPlane)) {
+        const char *brand = cpuid_info()->cpuid_brand_string;
+        const uint8_t kind = strnstr(brand, " i7-", 48) ? 7 : strnstr(brand, " i5-", 48) ? 6 : strnstr(brand, " i3-", 48) ? 9 : 0;
+        const uint8_t type[2] = { 5, kind };
+        if (kind && !cpus->getProperty("cpu-type")) cpus->setProperty("cpu-type", (void *)type, sizeof(type));
+        cpus->release();
     }
 #endif
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
@@ -124,10 +138,21 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
     match->release();
     if (!media) blade_usb_report();
     if (!media->metaCast("IOMedia")) panic("Blade Native 27: no media");
-    IOSleep(3000);   // let the late drivers settle, then show which ones started
-    blade_boot_volume();
+    // Let the late drivers settle: until nothing has been starting for 0.3 s, at most the three seconds it always was before.
+    // The last one is the battery's (2.5 s), which nothing here needs: with the logo no wait at all, as on a Mac. blade-settle=N: at most N x 50 ms.
+    char word[8];
+    const bool patient = PE_parse_boot_argn("-v", word, sizeof(word));      // Diagnose Mode keeps the long waits
+    uint32_t most = patient ? 60 : 0;
+    PE_parse_boot_argn("blade-settle", &most, sizeof(most));
+    unsigned settled = 0, quiet = 0;
+    for (; settled < most && quiet < 6; settled++) {
+        quiet = IOService::getServiceRoot()->getBusyState() ? 0 : quiet + 1;
+        IOSleep(50);
+    }
+    IOLog("Blade Native 27: drivers settled after %u ms%s\n", settled * 50, quiet < 6 ? ", some still busy" : "");
+    if (patient) blade_boot_volume();
 #ifdef BLADE_LAUNCHD
-    blade_report_stuck_drivers();
+    if (patient) blade_report_stuck_drivers();
 #endif
 #ifdef BLADE_ROOT_MOUNT
     media->retain();
@@ -201,6 +226,10 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
             }
         }
     }
+#endif
+#if defined(BLADE_SURFACE) && defined(BLADE_LAUNCHD) && !defined(BLADE_RECOVERY)
+    blade_full_speed();
+    blade_first_start();
 #endif
     // As Apple's IOFindBSDRoot ends: until this, programs cannot look up any disk.
     IOService::setRootMedia(media);

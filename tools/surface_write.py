@@ -26,6 +26,7 @@ INTERNAL_ARGS=(' halt_restart_timeout=10 blade-crash=1 blade-exits=1'
                ' msgbuf=1048576 dk=0 amfi_get_out_of_my_way=1 blade-setup-done=1'
                ' blade-bt=1 phyreadmaxus=2000000 phywritemaxus=2000000')
 TEXT_ONLY=False        # --text-only
+QUIET=True             # the Apple logo at start; tools/stick_test.py turns it off for a kernel that has never run
 BASIC='EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'
 ESP_TYPE='C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
 DISK_GUID='2B1D4F3E-6C0A-4E57-9B8D-5A1E7C3F9D20'
@@ -106,9 +107,13 @@ def loader(system,folder=None,args=None,flat=None):
     meta=json.loads((folder/'kernel.json').read_text())
     layout=json.loads((folder/'collection/layout.json').read_text())
     flat=flat or ('RECOVERY.BIN' if system=='recovery' else 'FLAT.BIN')
+    quiet=[]
+    if system=='internal' and QUIET and not TEXT_ONLY:            # the Apple logo; the text only in the menu's Diagnose Mode (efi/quiet.h)
+        import logo_art
+        logo_art.build(work);quiet=['-DBLADE_QUIET',f'-I{work}']
     entry=compile_bound_efi(work,work/'binding.h',work/'range.h',
-        ['-DBLADE_ACPI_SNAPSHOT','-DBLADE_COLLECTION_ENTRY','-DBLADE_VISIBLE','-DBLADE_STOP_ON_PANIC','-DBLADE_SURFACE',
-         f'-DBLADE_ENTRY={meta["rip"]-layout["base"]+0x100000}',f'-DBLADE_EXTRA_ARGS="{args}"',
+        [*quiet,'-DBLADE_ACPI_SNAPSHOT','-DBLADE_COLLECTION_ENTRY','-DBLADE_VISIBLE','-DBLADE_STOP_ON_PANIC','-DBLADE_SURFACE',
+         f'-DBLADE_ENTRY={meta["rip"]-layout["base"]+0x100000}','-DBLADE_EXTRA_ARGS="'+args.replace('\\','\\\\')+'"',
          f'-DBLADE_FLAT_PATH=L"\\\\EFI\\\\BLADE27\\\\{flat}"'],
         name='APFS-ENTRY',objects=[work/'transition.obj'],image_base=0x10000000)
     data=entry.read_bytes()

@@ -104,8 +104,8 @@ int main(void){
     keys=L"HALX";assert(!confirm(&st));
     keys=L"HALT";assert(confirm(&st));
     in.read=quiet_key;s.slot[28]=rest;
-    stale=3;assert(countdown(&st) && pauses==60 && !stale);
-    pauses=0;press=20;assert(!countdown(&st) && pauses==20);
+    stale=3;assert(countdown(&st) && pauses==20 && !stale);
+    pauses=0;press=10;assert(!countdown(&st) && pauses==10);
     press=0;stale=100;assert(!countdown(&st));
     st.in=0;assert(!countdown(&st));st.in=&in;in.read=read_key;
     Info i={.width=1920,.height=1080,.stride=2048,.format=1};

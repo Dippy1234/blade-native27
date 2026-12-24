@@ -8,7 +8,7 @@ inst=$(ls -dt build/main-backup-*/COMPLETE 2>/dev/null | head -1); started=$(sys
 if [ -n "$inst" ] && [ "$(stat -f %m "$inst")" -gt "$started" ]; then echo "STOPPED: a new version was installed, but the laptop has not been restarted since. Restart, then run this again."; exit 1; fi
 out=build/airdrop-look.txt; log="${BLADE_LOG:-/private/var/db/blade-boot.log}"
 hide() { sed -E 's/([0-9A-Fa-f]{1,2}[:-]){5}[0-9A-Fa-f]{1,2}/(address)/g; s/(inet6?) [^ ]+/\1 (address)/g'; }
-limit() { perl -e 'alarm shift; exec @ARGV' "$@" 2>/dev/null </dev/null; }
+limit() { perl -e 'alarm shift; exec {$ARGV[0]} @ARGV' "$@" 2>/dev/null </dev/null; }
 one() { ps -axo pid,etime,%cpu,comm | grep -E '/(airportd|wifip2pd|sharingd|rapportd|bluetoothd|mDNSResponder)$'; }
 { echo "== $(date '+%F %T'), $(sysctl -n kern.bootargs | tr ' ' '\n' | grep -E 'itl|blade-skip' | tr '\n' ' ')"
   one

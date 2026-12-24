@@ -102,7 +102,11 @@ static void start_collection(System *st,void *image){
     puts16(L"\r\nRead-only APFS mount probe. The Arch NVMe will be detached first.");
 #endif
     puts16(L"\r\nBoot may require a manual restart.\r\n");
+#ifdef BLADE_QUIET
+    (void)countdown;                    // chosen in the start-up menu, or by not opening it
+#else
     if(!countdown(st))goto cancel;
+#endif
     // The active controller inventory may have changed during confirmation.
     iso_inventory(s,&inventory);
     if(!iso_preflight_ok(&inventory,boot.address)){
@@ -163,6 +167,15 @@ static void start_collection(System *st,void *image){
         }
     }
     puts16(L"  leaving firmware: a green bar across the top means the kernel is being started\r\n");
+#endif
+#ifdef BLADE_QUIET
+    if(!diagnose){                      // the kernel hides its lines too (GRAPHICS_MODE), and leaves the logo where it is
+        boot_args *quiet=(boot_args*)stack;
+        if(quiet->CommandLine[0]=='-'&&quiet->CommandLine[1]=='v')quiet->CommandLine[0]=quiet->CommandLine[1]=' ';
+        quiet->Video.v_display=GRAPHICS_MODE;
+        quiet->flags|=kBootArgsFlagHiDPI|kBootArgsFlagBlackBg;  // Apple's loading bar: Retina size, for a black screen
+        fb=0;                           // no green bar
+    }
 #endif
     enum Result result=leave_firmware(s,image,(boot_args*)stack,0x100000,
         BLADE_SURVEY_END,code,stack,1);
