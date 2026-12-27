@@ -868,6 +868,16 @@ ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const 
 		fMakingNs = fMakingMaxNs = 0;
 		fSameAgain = 0;
 """,1))
+# How many pictures really reached the laptop's screen since the start, the time spent waiting for the chip and copying (microseconds); for everybody
+# to read: ioreg, tools/turn_time.m. Every 16th picture.
+ACCELERATOR+=(('	fCopyNsTotal += ns;\n',"""	fCopyNsTotal += ns;
+	if (!fOutside && fAccel && fFrames % 16 == 0) {
+		const uint64_t numbers[4] = { fFrames, fWaitedAllNs / 1000ULL, fCopyNsTotal / 1000ULL, fVBLCount };
+		fAccel->setProperty("BladePictures", (void *)numbers, sizeof(numbers));
+	}
+""",1),
+    ('	fPendingNs += waited;\n','	fPendingNs += waited;\n	fWaitedAllNs += waited;\n',1),
+    ('	uint64_t fPendingNs = 0, fPendingMaxNs = 0;','	uint64_t fWaitedAllNs = 0, fPendingNs = 0, fPendingMaxNs = 0;',1))
 # With a desktop larger than the panel no frame counts as "the display waits for it" (bladeLargerDesktop), so nothing was marked as
 # still being drawn, and the kernel (waitDrawn) copied at once whatever WindowServer handed in: black dashes at the top of a picture
 # that then stayed (owner's video, 2026-12-21). Now all it draws of the panel's size or more is marked from commit until it is written.
@@ -1662,6 +1672,7 @@ PANEL+=(
 	uint32_t turnOf(IODisplayModeID mode) const { return mode == kOwnModeID + 1 ? 0x30 : mode == kOwnModeID + 2 ? 0x60 : mode == kOwnModeID + 3 ? 0x50 : 0; }
 	static bool isTurned(IODisplayModeID mode) { return mode > kOwnModeID && mode <= kOwnModeID + 3; }
 	bool fCanTurn = false;
+	TimingAsker fAsker {};
 	IODisplayScalerInformation fScaler {};
 	IOWorkLoop *fVBLWorkLoop = nullptr;
 """,1),
@@ -1705,6 +1716,7 @@ PANEL+=(
     ("""	info->imageWidth = kPanelWidthMM;
 	info->imageHeight = kPanelHeightMM;
 ""","""	const bool onEdge = displayMode == turnedMode(0x30) || displayMode == turnedMode(0x50);
+	fAsker.information();
 	info->imageWidth = onEdge ? kPanelHeightMM : kPanelWidthMM;
 	info->imageHeight = onEdge ? kPanelWidthMM : kPanelHeightMM;
 """,1),
@@ -1718,8 +1730,16 @@ PANEL+=(
 		tellSize();
 """,1),
     ('	    (w == dw ? kDisplayModeDefaultFlag : 0) |','	    (w == dw || isTurned(displayMode) ? kDisplayModeDefaultFlag : 0) |',1),
-    ('	t.dynamicRange = kIODynamicRangeSDR;\n	return kIOReturnSuccess;\n','	t.dynamicRange = kIODynamicRangeSDR;\n	if (isTurned(displayMode)) info->flags = 0;\n	return kIOReturnSuccess;\n',1),
-    ('static constexpr unsigned int kLinuxChan = 4;','#include "pointer_turn.h"\nextern volatile bool bladePanelTurned;\nvolatile bool bladePanelTurned;            // BladeMetal.cpp copies a turned screen\'s pictures: CoreDisplay draws into them again too soon\nstatic constexpr unsigned int kLinuxChan = 4;',1),
+    ('	t.dynamicRange = kIODynamicRangeSDR;\n	return kIOReturnSuccess;\n','	t.dynamicRange = kIODynamicRangeSDR;\n	if (isTurned(displayMode) && !fAsker.setup(displayMode)) info->flags = 0;\n	return kIOReturnSuccess;\n',1),
+    # IOFramebuffer's own measuring of a refresh goes wrong while turned (metal/kext/turn_refresh.h).
+    ('	if (self->fVBLProc) self->fVBLProc(self->fVBLTarget, self->fVBLRef);\n',"""	if (self->fVBLProc) self->fVBLProc(self->fVBLTarget, self->fVBLRef);
+	if (isTurned(self->fMode)) bladeTellRefresh(self->priv, self->fVBLDelta);
+""",1),
+    ('	fVBLEnabled = (state != 0);\n','	fVBLEnabled = (state != 0);\n	if (isTurned(fMode)) bladeTellRefresh(priv, fVBLDelta);\n',1),
+    ('	bzero(pixelInfo, sizeof(*pixelInfo));\n','	bzero(pixelInfo, sizeof(*pixelInfo));\n	fAsker.pixels(displayMode);\n',1),
+    # Twice as sharp on its edge too: CoreDisplay offers that by itself only from 2048 dots across.
+    ('	info->flags = flags | kDisplayModeAlwaysShowFlag;\n','	info->flags = flags | kDisplayModeAlwaysShowFlag | (turnOf(displayMode) & 0x10 ? kDisplayModeValidForHiResFlag : 0);\n',1),
+    ('static constexpr unsigned int kLinuxChan = 4;','#include "pointer_turn.h"\n#include "turn_refresh.h"\nextern volatile bool bladePanelTurned;\nvolatile bool bladePanelTurned;            // BladeMetal.cpp copies a turned screen\'s pictures: CoreDisplay draws into them again too soon\nstatic constexpr unsigned int kLinuxChan = 4;',1),
 )
 
 def kext(folder,surface=False):

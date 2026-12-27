@@ -15,6 +15,7 @@
 #include <libkern/c++/OSNumber.h>
 #include "blade_log.h"
 #include "outside.h"
+#include "turn_refresh.h"
 
 
 class BladeOutsideFramebuffer : public IOFramebuffer {
@@ -43,6 +44,7 @@ class BladeOutsideFramebuffer : public IOFramebuffer {
 	OSObject *fRefreshTarget = nullptr, *fConnectTarget = nullptr;
 	void *fRefreshRef = nullptr, *fConnectRef = nullptr;
 	volatile bool fRefreshOn = false;
+	TimingAsker fAsker {};
 	IOLock *fConnectLock = nullptr;         // the three fConnect words; held while calling, so that unregistering waits
 	bool fConnectOn = true, fConnectMissed = false;
 	bool fPower = true;
@@ -222,13 +224,14 @@ IOReturn BladeOutsideFramebuffer::getInformationForDisplayMode(IODisplayModeID m
 {
 	if (!known(mode) || !info) return kIOReturnBadArgument;
 	bzero(info, sizeof(*info));
+	fAsker.information();
 	info->nominalWidth = onEdge(mode) ? fScreen.timing.down : fScreen.timing.across;
 	info->nominalHeight = onEdge(mode) ? fScreen.timing.across : fScreen.timing.down;
 	info->refreshRate = (IOFixed1616)(((1000000000ULL << 16) + fPeriod / 2) / fPeriod);
 	info->maxDepthIndex = 0;
 	IOOptionBits flags = 0;
 	connectFlags(0, mode, &flags);
-	info->flags = flags | kDisplayModeAlwaysShowFlag;
+	info->flags = flags | kDisplayModeAlwaysShowFlag | (onEdge(mode) ? kDisplayModeValidForHiResFlag : 0);     // an offer, not the first choice
 	info->imageWidth = onEdge(mode) ? fScreen.high_mm : fScreen.wide_mm;
 	info->imageHeight = onEdge(mode) ? fScreen.wide_mm : fScreen.high_mm;
 	return kIOReturnSuccess;
@@ -238,6 +241,7 @@ IOReturn BladeOutsideFramebuffer::getPixelInformation(IODisplayModeID mode, IOIn
 {
 	if (!known(mode) || depth || aperture != kIOFBSystemAperture || !info) return kIOReturnBadArgument;
 	bzero(info, sizeof(*info));
+	fAsker.pixels(mode);
 	info->bytesPerRow = onEdge(mode) ? fScreen.timing.down * 4 : fScreen.row;
 	info->bitsPerPixel = 32;
 	info->pixelType = kIORGBDirectPixels;
@@ -265,7 +269,7 @@ IOReturn BladeOutsideFramebuffer::getTimingInfoForDisplayMode(IODisplayModeID mo
 	const LightTiming &s = fScreen.timing;
 	bzero(info, sizeof(*info));
 	// Turned, it says no timing: IOGraphicsLib would take the size for one to be scaled and turned by itself, and strike it off the list.
-	info->flags = turnOf(mode) ? 0 : kIODetailedTimingValid;
+	info->flags = turnOf(mode) && !fAsker.setup(mode) ? 0 : kIODetailedTimingValid;
 	IODetailedTimingInformationV2 &t = info->detailedInfo.v2;
 	t.signalConfig = kIODigitalSignal;
 	t.pixelClock = t.minPixelClock = t.maxPixelClock = (UInt64)s.khz * 1000;
@@ -419,6 +423,11 @@ void BladeOutsideFramebuffer::refreshed(OSObject *owner, IOTimerEventSource *)
 	BladeOutsideFramebuffer *me = OSDynamicCast(BladeOutsideFramebuffer, owner);
 	if (!me || !me->fRefreshOn) return;
 	if (me->fRefresh) me->fRefresh(me->fRefreshTarget, me->fRefreshRef);
+	if (turnOf(me->fMode)) {
+		uint64_t delta = 0;
+		nanoseconds_to_absolutetime(me->fPeriod, &delta);
+		bladeTellRefresh(me->priv, delta);
+	}
 	me->arm();
 }
 

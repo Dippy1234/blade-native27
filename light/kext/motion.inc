@@ -7,7 +7,7 @@
 // BladeTurnMap 0 to 7 (turn.h), BladeMotionWatch true (the sensor stays on in every shape, to look at its numbers).
 #include "turn.h"
 
-enum { kShapeGroup = 0x26, kShapeSources = 1, kShapeNow = 2, kSetTransform = 0x400 /* kIOFBSetTransform */, kHeldMS = 600, kRestMS = 3000 };
+enum { kShapeGroup = 0x26, kShapeSources = 1, kShapeNow = 2, kSetTransform = 0x400 /* kIOFBSetTransform */, kHeldMS = 400, kRestMS = 1800 };
 
 // The laptop's shape, asked once a second.
 UInt32

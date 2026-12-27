@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: APSL-2.0
+// How long one refresh of a turned screen takes. Programs must not see a detailed timing with a turned size (IOGraphicsLib would strike it off), but
+// without one IOFramebuffer does not know the refresh: CoreDisplay then takes 33.3 ms, or what was measured between two refresh signals that
+// WindowServer switches off and on (16.7), and macOS drew 30 or 60 pictures a second instead of 120 (seen on the laptop, 2026-12-27).
+#pragma once
+#include <IOKit/graphics/IOFramebufferShared.h>
+
+// IOFramebuffer sets itself up for a size by asking for its pixels and then its timing, on one thread; a program's question is for the size's
+// information and then its timing. Only the first gets a timing. Any other order: none, as before.
+struct TimingAsker {
+	thread_t pixelsBy;
+	IODisplayModeID pixelsOf;
+	void pixels(IODisplayModeID mode) { pixelsOf = mode; pixelsBy = current_thread(); }
+	void information() { pixelsBy = nullptr; }
+	bool setup(IODisplayModeID mode)
+	{
+		const bool is = pixelsBy == current_thread() && pixelsOf == mode;
+		pixelsBy = nullptr;
+		return is;
+	}
+};
+
+// Second way, should the first not work: the time goes into the words that IOFramebuffer shares with WindowServer.
+static inline bool
+bladeTellRefresh(StdFBShmem_t *shared, uint64_t delta)
+{
+	if (!shared || !delta || shared->version != kIOFBCurrentShmemVersion ||
+	    shared->structSize < (int)(offsetof(StdFBShmem_t, vblDeltaReal) + sizeof(shared->vblDeltaReal))) return false;
+	const uint64_t is = shared->vblDelta;
+	if (is > delta - delta / 20 && is < delta + delta / 20) return true;
+	shared->vblDelta = delta;
+	shared->vblDeltaReal = delta;
+	return true;
+}

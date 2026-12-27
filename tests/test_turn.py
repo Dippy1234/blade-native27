@@ -11,12 +11,18 @@ class Turn(unittest.TestCase):
             'activeWidth = onEdge(mode) ? fScreen.timing.down : fScreen.timing.across;','activeHeight = onEdge(mode) ? fScreen.timing.across : fScreen.timing.down;','t.horizontalActive = s.across;'):self.assertIn(own,screen)
         self.assertNotIn('bladeTurn',show+screen);self.assertNotIn('bladeOutsideTurn',show+screen)
         # a turned size with a timing is struck off by IOGraphicsLib; with IOFBScalerInfo it would make sizes of its own
-        self.assertIn('info->flags = turnOf(mode) ? 0 : kIODetailedTimingValid;',screen);self.assertNotIn('kIOFBScalerInfoKey',screen)
+        self.assertIn('info->flags = turnOf(mode) && !fAsker.setup(mode) ? 0 : kIODetailedTimingValid;',screen);self.assertNotIn('kIOFBScalerInfoKey',screen)
 
     def test_a_turned_screen_gets_copies(self):
         """CoreDisplay lets go of a turned picture while it is still shown (seen 24 Dec: "drawn into while shown", glitches when windows move)."""
         screen=Path('metal/kext/BladeOutside.cpp').read_text();show=Path('metal/kext/outside_show.inc').read_text()
         self.assertIn('bladeCopyTurned[fCalls.number & 1] = turnOf(mode) != 0;',screen)
         self.assertIn('if (from && plain && !turned) {',show);self.assertIn('if (turned) fDirectWrong = 0;',show)
+
+    def test_macos_learns_the_refresh_time(self):
+        """Without a timing at the setup CoreDisplay took 33.3 ms: 30 pictures a second on a turned screen (27 Dec). Programs still get none."""
+        screen=Path('metal/kext/BladeOutside.cpp').read_text();panel=Path('tools/metal_bundle.py').read_text()
+        for text,name in ((screen,'mode'),(panel,'displayMode')):
+            for own in (f'fAsker.pixels({name});','fAsker.information();',f'!fAsker.setup({name})','kDisplayModeValidForHiResFlag'):self.assertIn(own,text)
 
 if __name__=='__main__':unittest.main()

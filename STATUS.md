@@ -3210,3 +3210,12 @@ ckktlh5d turned the picture, but (photo, IOFBTransform 0x50): a wide desktop fit
 - **Direction:** 0x30 puts the picture's lower edge at the panel's right, 0x50 at its left. The sensor itself was right (map 0). turn.h and touch_report.h changed.
 - **Pointer:** the chip's cursor plane is not turned by macOS; metal/kext/pointer_turn.h turns picture and place.
 - Checked: tests/turn_view.cpp (directions, fingers, pointer), 76 tests in the usual groups, 3 known failures in the build.
+
+### 27 December, late: _lv6z3y7 RUNS (owner: "working"); the turned screen was slow, kernel surface-mount-_soqgf2h BUILT, NOT RUN
+Measured on _lv6z3y7 with tools/move_test.m (how often macOS lets a window move, NOT pictures on the screen) and tools/turn_time.m:
+- upright 119.9 a second; at 90 degrees 59.9 or 30.0; at 180 29.9. Size 1600x2400 only at single sharpness. A turn takes 1.3 s from request to finished, 1.05 s of it nothing visible happens.
+- **30 and 60:** turned sizes gave no detailed timing (or IOGraphicsLib strikes them off), so IOFramebuffer::setVBLTiming left the refresh time at 0 and CoreDisplay (MPGetVBLTiming) then takes 33,333,333 ns. Now the timing is given to IOFramebuffer's own setup and still not to programs, told apart by the order of the questions (metal/kext/turn_refresh.h, TimingAsker); second way: the time is written into the words shared with WindowServer. Outside monitors too (not tried).
+- **Sharpness:** CoreDisplay's isDisplayDeviceHIDPI wants at least 2048 x 1536. kDisplayModeValidForHiResFlag offers 800x1200 at double sharpness, but not as first choice: Blade Monitor chooses it once for each direction.
+- **Waiting second:** inside macOS, place not found (not displayAcceleratorChange, not SLSSetDisplayRotation, which refuses the built-in screen). Own part shorter: held 400 ms (was 600), rest 1.8 s (was 3).
+- New: BladePictures in the registry, the driver's true count (build/tools-bin/turn-time pictures 5). Goal of the owner: 120 real pictures a second in every direction.
+- Checked: 77 tests in the usual groups, 3 known failures in the build.

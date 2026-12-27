@@ -101,6 +101,31 @@ static int turning(int set) {
 	return is;
 }
 
+// The laptop's screen on its edge: macOS begins with 1600 x 2400 small dots; the same picture twice as sharp (800 x 1200) is one of its sizes.
+// Chosen once for each direction, then macOS remembers what the owner chose.
+static void sharp(void) {
+	CGDirectDisplayID d[8]; uint32_t n = 0;
+	if (CGGetActiveDisplayList(8, d, &n)) return;
+	for (uint32_t i = 0; i < n; i++) {
+		int turned = (int)CGDisplayRotation(d[i]);
+		if (!CGDisplayIsBuiltin(d[i]) || (turned != 90 && turned != 270)) continue;
+		NSString *done = [NSString stringWithFormat:@"Sharp%d", turned];
+		CGDisplayModeRef now = CGDisplayCopyDisplayMode(d[i]);
+		BOOL small = now && CGDisplayModeGetWidth(now) == CGDisplayModeGetPixelWidth(now);
+		size_t dots = now ? CGDisplayModeGetPixelWidth(now) : 0;
+		if (now) CGDisplayModeRelease(now);
+		if (!small || [NSUserDefaults.standardUserDefaults boolForKey:done]) continue;
+		NSArray *all = CFBridgingRelease(CGDisplayCopyAllDisplayModes(d[i], (__bridge CFDictionaryRef)@{ (id)kCGDisplayShowDuplicateLowResolutionModes: @YES }));
+		for (id one in all) {
+			CGDisplayModeRef m = (__bridge CGDisplayModeRef)one; CGDisplayConfigRef c;
+			if (CGDisplayModeGetPixelWidth(m) != dots || CGDisplayModeGetWidth(m) * 2 != dots || CGBeginDisplayConfiguration(&c)) continue;
+			CGConfigureDisplayWithDisplayMode(c, d[i], m, NULL);
+			if (!CGCompleteDisplayConfiguration(c, kCGConfigurePermanently)) [NSUserDefaults.standardUserDefaults setBool:YES forKey:done];
+			break;
+		}
+	}
+}
+
 @interface Monitor : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @end
 @implementation Monitor { NSStatusItem *item; NSMenu *menu; NSArray<NSMenuItem *> *rows, *apps; NSMenuItem *login, *turn; NSTimer *timer; BOOL open, asking; NSString *shown; NSDictionary *mono; }
@@ -167,6 +192,7 @@ static int turning(int set) {
 - (void)menuWillOpen:(NSMenu *)m { open = YES; int t = turning(-1); turn.hidden = t < 0; turn.state = t > 0; login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled; [self tick]; }
 - (void)menuDidClose:(NSMenu *)m { open = NO; }
 - (void)activity:(id)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/System/Applications/Utilities/Activity Monitor.app"]]; }
+- (void)applicationDidChangeScreenParameters:(NSNotification *)note { sharp(); }
 - (void)turn:(id)sender { int t = turning(turn.state ? 0 : 1); [NSUserDefaults.standardUserDefaults setBool:t == 0 forKey:@"TurnOff"]; }
 - (void)login:(id)sender {
 	NSError *e = nil; SMAppService *s = SMAppService.mainAppService;
