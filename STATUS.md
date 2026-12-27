@@ -3200,3 +3200,6 @@ Not installed yet: translator `build/hao-jit/out23`, graphics translator `build/
 - By hand: tools/turn.sh (show, watch, on, off, 0/90/180/270, try, map). Blade Monitor has a tick for it.
 - Checked: sensor description, direction rule, finger places (tests/turn_view.cpp), the usual test groups (71 tests), the build with its 3 known failures.
 - Not known: which way round the sensor sits (tools/turn.sh map 0 to 7 changes it live), whether the controller answers the shape question, whether 90 and 270 are accepted on the panel, touch on a turned panel.
+
+### 22:25 ckktlh5d RUNS: the screen turns by itself and touch works on the turned picture (owner)
+The controller answers the shape question (one source, 3). The turn by command (90 and back) worked too. The trackpad did nothing for a while after the first turn and came back by itself; its drivers logged no fault, cause unknown (the start's heavy load, or macOS setting up the screen anew). Not tried: turned outside monitors with the new wait.
