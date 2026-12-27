@@ -47,6 +47,8 @@ class BladeTouch : public IOHIDDevice {
 	TouchReport fLast = {};
 	uint32_t fSent = 0;
 	BladeTouchTwin *fTwins[TWINS] = {};
+	IOService *fScreen = nullptr;
+	uint32_t turn();
 	void twins();
 	void deliver(const TouchReport &report);
 public:
@@ -148,6 +150,7 @@ BladeTouch::free()
 	for (BladeTouchTwin *&twin : fTwins) {
 		OSSafeReleaseNULL(twin);
 	}
+	OSSafeReleaseNULL(fScreen);
 	OSSafeReleaseNULL(fReport);
 	IOHIDDevice::free();
 }
@@ -169,11 +172,28 @@ BladeTouch::newReportDescriptor(IOMemoryDescriptor **descriptor) const
 // A finger wakes the screen and keeps it on, as a key does (our kernel's IOPMrootDomain, at most twice a second).
 extern "C" void blade_root_active(void *root, IOService *device, const char *reason) __asm("__ZN14IOPMrootDomain17requestUserActiveEP9IOServicePKc");
 
+// How macOS turned the laptop's screen: IOGraphics keeps it there.
+uint32_t
+BladeTouch::turn()
+{
+	if (fScreen == nullptr) {
+		OSDictionary *match = IOService::serviceMatching("XnuAppleIntelFramebuffer");
+		fScreen = match ? IOService::copyMatchingService(match) : nullptr;      // takes the reference; kept
+		OSSafeReleaseNULL(match);
+	}
+	OSObject *said = fScreen ? fScreen->copyProperty("IOFBTransform") : nullptr;
+	OSNumber *number = OSDynamicCast(OSNumber, said);
+	const uint32_t turn = number ? number->unsigned32BitValue() & 0x70 : 0;
+	OSSafeReleaseNULL(said);
+	return turn;
+}
+
 void
 BladeTouch::deliver(const TouchReport &report)
 {
-	fLast = report;
-	fReport->writeBytes(0, &report, sizeof(report));
+	fLast = report;                         // the panel's own places: a turn in between does not lose a finger
+	const TouchReport turned = touchTurned(report, turn());
+	fReport->writeBytes(0, &turned, sizeof(turned));
 	handleReport(fReport, kIOHIDReportTypeInput, 0);
 	for (BladeTouchTwin *twin : fTwins) {
 		if (twin != nullptr && !twin->isInactive()) {

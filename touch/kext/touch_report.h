@@ -58,6 +58,19 @@ const uint8_t kTouchDescriptor[] = {
 	0xc0,
 };
 
+// The panel's place of every finger, as a place in a picture that macOS turned (IOGraphics' transformLocation, the other way round):
+// 0x10 across and down are changed over, 0x20 and 0x40 the panel's across and down run backwards.
+static inline TouchReport
+touchTurned(TouchReport r, uint32_t turn)
+{
+	for (TouchFinger &f : r.finger) {
+		uint16_t x = turn & 0x20 ? (uint16_t)(kTouchMax - f.x) : f.x, y = turn & 0x40 ? (uint16_t)(kTouchMax - f.y) : f.y;
+		f.x = turn & 0x10 ? y : x;
+		f.y = turn & 0x10 ? x : y;
+	}
+	return r;
+}
+
 static inline bool
 touchDown(const TouchReport &r)
 {

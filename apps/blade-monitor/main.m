@@ -89,9 +89,21 @@ static NSArray<NSString *> *lines(Numbers n) {
 	];
 }
 
+// The laptop's picture turns by itself when the screen lies on the keyboard (light/kext/motion.inc). 1 on, 0 off, -1: this kernel cannot.
+static int turning(int set) {
+	io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("BladeLight"));
+	if (!s) return -1;
+	NSString *state = CFBridgingRelease(IORegistryEntryCreateCFProperty(s, CFSTR("BladeMotionState"), NULL, 0));
+	int is = !state || [state hasPrefix:@"no "] || [state hasPrefix:@"switched"] ? -1 : 1;
+	if (is >= 0 && set >= 0) IORegistryEntrySetCFProperty(s, CFSTR("BladeTurnAuto"), set ? kCFBooleanTrue : kCFBooleanFalse);
+	if (is >= 0) { NSNumber *on = CFBridgingRelease(IORegistryEntryCreateCFProperty(s, CFSTR("BladeTurnAuto"), NULL, 0)); is = !on || on.boolValue; }
+	IOObjectRelease(s);
+	return is;
+}
+
 @interface Monitor : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @end
-@implementation Monitor { NSStatusItem *item; NSMenu *menu; NSArray<NSMenuItem *> *rows, *apps; NSMenuItem *login; NSTimer *timer; BOOL open, asking; NSString *shown; NSDictionary *mono; }
+@implementation Monitor { NSStatusItem *item; NSMenu *menu; NSArray<NSMenuItem *> *rows, *apps; NSMenuItem *login, *turn; NSTimer *timer; BOOL open, asking; NSString *shown; NSDictionary *mono; }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
 	mono = @{ NSFontAttributeName: [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular], NSForegroundColorAttributeName: NSColor.labelColor };
@@ -107,6 +119,8 @@ static NSArray<NSString *> *lines(Numbers n) {
 	for (int i = 0; i < 5; i++) [b addObject:[menu addItemWithTitle:@"" action:@selector(nothing:) keyEquivalent:@""]];
 	[menu addItem:NSMenuItem.separatorItem];
 	[menu addItemWithTitle:@"Open Activity Monitor" action:@selector(activity:) keyEquivalent:@""];
+	turn = [menu addItemWithTitle:@"Turn the screen automatically" action:@selector(turn:) keyEquivalent:@""];
+	if ([NSUserDefaults.standardUserDefaults boolForKey:@"TurnOff"]) turning(0);       // the kernel begins with it on
 	login = [menu addItemWithTitle:@"Open at login" action:@selector(login:) keyEquivalent:@""];
 	[menu addItemWithTitle:@"Quit Blade Monitor" action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
 	for (NSMenuItem *m in menu.itemArray) if (m.action && !m.target) m.target = self;
@@ -150,9 +164,10 @@ static NSArray<NSString *> *lines(Numbers n) {
 		});
 	});
 }
-- (void)menuWillOpen:(NSMenu *)m { open = YES; login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled; [self tick]; }
+- (void)menuWillOpen:(NSMenu *)m { open = YES; int t = turning(-1); turn.hidden = t < 0; turn.state = t > 0; login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled; [self tick]; }
 - (void)menuDidClose:(NSMenu *)m { open = NO; }
 - (void)activity:(id)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/System/Applications/Utilities/Activity Monitor.app"]]; }
+- (void)turn:(id)sender { int t = turning(turn.state ? 0 : 1); [NSUserDefaults.standardUserDefaults setBool:t == 0 forKey:@"TurnOff"]; }
 - (void)login:(id)sender {
 	NSError *e = nil; SMAppService *s = SMAppService.mainAppService;
 	BOOL good = s.status == SMAppServiceStatusEnabled ? [s unregisterAndReturnError:&e] : [s registerAndReturnError:&e];

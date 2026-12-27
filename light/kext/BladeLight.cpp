@@ -14,6 +14,7 @@
 #include <IOKit/hidevent/IOHIDEventService.h>
 #include <pexpert/pexpert.h>
 #include "light_sensor.h"
+#include "turn.h"
 
 // BigSurface's own classes, as far as they are used here.
 class SurfaceSerialHubClient : public IOService {
@@ -75,6 +76,21 @@ class BladeLight : public SurfaceSerialHubClient {
 	LightNews fNews = {};
 	UInt32 fTold = 0;
 	bool fOffered = false;          // tried once
+	// motion.inc
+	LightSensor fMotion = {};
+	UInt8 fMotionFound[64] = {};
+	bool fMotionKept = false, fMotionOn = false, fTurning = false, fShapeKnown = false, fShapeTold = false, fUprightDue = false;
+	volatile bool fAuto = true, fWatch = false;
+	volatile UInt64 fMoved = 0;     // x, y, z in 16 bits each; written by the controller's thread
+	volatile UInt32 fMotionReports = 0, fByHand = kUnknownShape, fMap = 0;
+	UInt32 fMotionSeen = 0, fMotionFailed = 0, fShape = kUnknownShape, fShapeSource = 0, fShapeFailed = 0, fSinceShape = 1000, fRest = 0, fTurns = 0;
+	TurnRule fRule = { kNoTurn, 0 };
+	IOService *fScreen = nullptr, *fWrangler = nullptr;
+	UInt32 shape();
+	bool motion(bool on);
+	bool lit();
+	bool turn(UInt8 way, const char *why);
+	void turning();
 	bool describe(UInt8 instance, UInt8 entry, UInt8 *into, UInt32 room, UInt32 *length);
 	bool find(UInt8 instance);
 	bool wake(bool hurry);
@@ -85,11 +101,14 @@ public:
 	bool start(IOService *provider) override;
 	void stop(IOService *provider) override;
 	void free() override;
+	IOReturn setProperties(OSObject *properties) override;
 	void eventReceived(UInt8 group, UInt8 target, UInt8 instance, UInt8 command, UInt8 *data, UInt16 length) override;
 };
 
 OSDefineMetaClassAndStructors(BladeLight, SurfaceSerialHubClient);
 OSDefineMetaClassAndStructors(BladeLightEvents, IOHIDEventService);
+
+#include "motion.inc"
 
 IOHIDEvent *
 BladeLightEvents::event(UInt32 lux)
@@ -196,7 +215,9 @@ BladeLight::start(IOService *provider)
 		IOService::stop(provider);
 		return false;
 	}
+	setProperty("BladeTurnAuto", fAuto);
 	say("waiting");
+	registerService();                      // so that programs find it (motion.inc)
 	fTimer->setTimeoutMS(6000);             // after the keyboard, the touchpad and the battery
 	return true;
 }
@@ -222,6 +243,8 @@ BladeLight::stop(IOService *provider)
 void
 BladeLight::free()
 {
+	OSSafeReleaseNULL(fScreen);
+	OSSafeReleaseNULL(fWrangler);
 	OSSafeReleaseNULL(fEvents);
 	OSSafeReleaseNULL(fTimer);
 	OSSafeReleaseNULL(fLoop);
@@ -278,6 +301,11 @@ BladeLight::find(UInt8 instance)
 			snprintf(key, sizeof(key), "BladeLightDescriptor%u", instance);
 			setProperty(key, all, size);
 			good = light_parse(all, size, &fSensor);
+			int on = 1;
+			char word[8];
+			PE_parse_boot_argn("blade-turn", &on, sizeof(on));
+			fTurning = good && motion_parse(all, size, &fMotion) && on && !PE_parse_boot_argn("-v", word, sizeof(word));
+			setProperty("BladeMotionState", fTurning ? "off" : on ? "no sensor, or Diagnose Mode" : "switched off");
 		}
 		IOFreeData(all, size);
 	}
@@ -343,6 +371,9 @@ BladeLight::eventReceived(UInt8 group, UInt8 target, UInt8 instance, UInt8 comma
 		}
 		fMilli = milli;
 		fReports = fReports + 1;
+	} else if (Motion m; fTurning && motion_read(&fMotion, data, length, &m)) {
+		fMoved = (UInt64)(UInt16)m.x | (UInt64)(UInt16)m.y << 16 | (UInt64)(UInt16)m.z << 32;
+		fMotionReports = fMotionReports + 1;
 	} else {
 		fOthers = fOthers + 1;
 	}
@@ -373,6 +404,7 @@ BladeLight::tick(IOTimerEventSource *)
 	}
 	const UInt32 reports = fReports;
 	fTimer->setTimeoutMS(kTickMS);
+	turning();
 	if (reports != 0 && !fOffered) {
 		fOffered = true;
 		int on = 1;

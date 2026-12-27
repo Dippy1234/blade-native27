@@ -125,11 +125,37 @@ static void bladeTouchSize(size_t width, size_t height) {
     gBladePicture.store((uint64_t)width << 32 | (uint32_t)height, std::memory_order_relaxed);
     dispatch_once(&once, ^{
         const bool wanted = bladeTouchWanted();
+        gBladeLook = bladeLookTurned;
         const int done = wanted ? bladeGeometryInstall(objc_getClass("WSDisplayRenderSpace")) : 0;
         os_log(OS_LOG_DEFAULT, "BladeMetal: touch size %zux%zu: %{public}s", width, height, done ? "in place" : wanted ? "this macOS is different" : "off");
     });
 }
 static id bladeAnyDevice();
+// How the laptop's screen and the outside ones are turned (IOGraphics keeps it as IOFBTransform), read again at most every 250 ms.
+static std::atomic<bool> gBladeAnyTurned{false};
+static uint32_t bladeTurnOf(const char *service) {
+    uint32_t all = 0;
+    io_iterator_t each = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(service), &each) != KERN_SUCCESS) return 0;
+    for (io_service_t one; (one = IOIteratorNext(each)); IOObjectRelease(one)) {
+        uint32_t is = 0;
+        CFTypeRef value = IORegistryEntryCreateCFProperty(one, CFSTR("IOFBTransform"), kCFAllocatorDefault, 0);
+        if (value && CFGetTypeID(value) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)value, kCFNumberSInt32Type, &is);
+        if (value) CFRelease(value);
+        all |= is & 0x70;
+    }
+    IOObjectRelease(each);
+    return all;
+}
+static void bladeLookTurned() {
+    static std::atomic<uint64_t> read{0};
+    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    uint64_t last = read.load(std::memory_order_relaxed);
+    if (now - last < 250000000ull || !read.compare_exchange_strong(last, now, std::memory_order_relaxed)) return;
+    const uint32_t own = bladeTurnOf("XnuAppleIntelFramebuffer"), others = bladeTurnOf("BladeOutsideFramebuffer");
+    if (own != gBladeTurn.exchange(own, std::memory_order_relaxed)) os_log(OS_LOG_DEFAULT, "BladeMetal: the laptop's screen is turned, %#x", own);
+    gBladeAnyTurned.store(own || others, std::memory_order_relaxed);
+}
 static std::atomic<uint32_t> gBladeFitted[3];
 static bool bladeIsFitted(IOSurfaceRef surf) {
     const uint32_t sid = surf ? IOSurfaceGetID(surf) : 0;
@@ -246,9 +272,12 @@ static uint32_t bladeScreenSize() {
 }
 // A desktop larger than the panel: CoreDisplay shrinks each picture itself, and the copies put off (-_oweTwin:) or not waited
 // for then show older pictures (seen as flicker; gone with xnu-cpu-metal-wait-frames, 2026-12-21). Every frame is waited for.
+// The same goes for a turned screen: CoreDisplay turns each picture itself.
 static bool bladeLargerDesktop() {
     const uint32_t panel = bladePanelSize();
-    return panel && xcmIsWindowServer() && bladeScreenSize() > panel;
+    if (!panel || !xcmIsWindowServer()) return false;
+    bladeLookTurned();
+    return bladeScreenSize() > panel || gBladeAnyTurned.load(std::memory_order_relaxed);
 }
 static bool gBladeSwapsItself;          // on the present queue: CoreDisplay shows its frames itself, ours are thrown away
 static void xcmPresentNow(IOSurfaceRef surf, uint32_t why) {      // on the present queue
@@ -705,9 +734,9 @@ ACCELERATOR+=(("""		if (guessed && fAccel && fAccel->fSwapper) {
 			return kIOReturnSuccess;""","""		if (guessed && fAccel && fAccel->fSwapper) {
 			IOLockUnlock(fLock);
 			return kIOReturnNotReady;       // thrown away: BladeMetal.bundle need not prepare the next ones""",1),)
-ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); bool (*take)(void *, uint64_t, uint32_t, uint32_t, uint64_t); bool (*settled)(void); bool (*early)(void); } bladeFlip;\n',1),
+ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nextern volatile bool bladePanelTurned;       // BladePanel.cpp\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); bool (*take)(void *, uint64_t, uint32_t, uint32_t, uint64_t); bool (*settled)(void); bool (*early)(void); } bladeFlip;\n',1),
     ('	uint8_t *dstBase = fFbHdr ? (fScanout + (size_t)nextSlot * fFbSlotStride) : fScanout;\n',"""	bool direct = false;
-	if (bladeFlip.take && format == kFormatBGRA && width == fVideo.v_width && height == fVideo.v_height && base + height * rowBytes <= memory->getLength()) {
+	if (bladeFlip.take && !bladePanelTurned && format == kFormatBGRA && width == fVideo.v_width && height == fVideo.v_height && base + height * rowBytes <= memory->getLength()) {
 		outsideWatchLive(fLastSurface);
 		if (fDirectWrong < 8) {
 			// The screen reads memory, not the processor's cache. The first one only after it was taken: while this is off, nothing is emptied.
@@ -1578,10 +1607,90 @@ ACCELERATOR+=(
 MEMORY_LABEL="""	using IOFramebuffer::setProperty;
 	bool setProperty(const char *key, unsigned long long value, unsigned int bits) override
 	{
+		// IOGraphics writes the turn down here, before WindowServer looks at the sizes: IOGraphicsLib reads the scaler first of all.
+		if (key && !strcmp(key, "IOFBTransform") && fScaler.maxHorizontalPixels) {
+			if (value & 0x70) removeProperty(kIOFBScalerInfoKey);
+			else if (!propertyExists(kIOFBScalerInfoKey)) IOFramebuffer::setProperty(kIOFBScalerInfoKey, &fScaler, sizeof(fScaler));
+		}
 		return IOFramebuffer::setProperty(key, key && !strcmp(key, kIOFBMemorySizeKey) ? 1536ULL << 20 : value, bits);
 	}
 """
 PANEL+=(('	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;\n',MEMORY_LABEL+'	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;\n',1),)
+
+# The laptop's own screen, turned. Bit 0x400 of IOFBProbeOptions makes System Settings offer it; IOGraphics keeps the turn in IOFBTransform and CoreDisplay
+# turns the pictures, so nothing here turns (as BladeOutside.cpp, 2026-12-24). Turned, there is one size, the panel's own, with a number for each
+# direction, no detailed timing and no scaler: with either of them IOGraphicsLib takes it for one to be scaled and turned by itself. The library
+# changes width and height over, not the millimetres. blade-turn=0 and Diagnose Mode (-v) leave all of it out.
+PANEL+=(
+    ('	IOWorkLoop *fVBLWorkLoop = nullptr;\n',"""	uint32_t turned()                       // what IOGraphics was asked for: 0, 0x30, 0x60, 0x50
+	{
+		OSObject *said = fCanTurn ? copyProperty("IOFBTransform") : nullptr;
+		OSNumber *number = OSDynamicCast(OSNumber, said);
+		const uint32_t turn = number ? number->unsigned32BitValue() & 0x70 : 0;
+		OSSafeReleaseNULL(said);
+		return turn == 0x30 || turn == 0x60 || turn == 0x50 ? turn : 0;
+	}
+	static IODisplayModeID turnedMode(uint32_t turn) { return kOwnModeID + (turn == 0x30 ? 1 : turn == 0x60 ? 2 : turn == 0x50 ? 3 : 0); }
+	static bool isTurned(IODisplayModeID mode) { return mode > kOwnModeID && mode <= kOwnModeID + 3; }
+	bool fCanTurn = false;
+	IODisplayScalerInformation fScaler {};
+	IOWorkLoop *fVBLWorkLoop = nullptr;
+""",1),
+    ('		setProperty(kIOFBScalerInfoKey, &scaler, sizeof(scaler));\n',"""		setProperty(kIOFBScalerInfoKey, &scaler, sizeof(scaler));
+		fScaler = scaler;
+""",1),
+    ('	fVBLWorkLoop = IOWorkLoop::workLoop();\n	if (fVBLWorkLoop) {\n',"""	int turnable = 1;
+	char word[8];
+	PE_parse_boot_argn("blade-turn", &turnable, sizeof(turnable));
+	fCanTurn = turnable && fAccelerated && !PE_parse_boot_argn("-v", word, sizeof(word));
+	if (fCanTurn) setProperty("IOFBProbeOptions", 0x400ULL, 32);
+
+	fVBLWorkLoop = IOWorkLoop::workLoop();
+	if (fVBLWorkLoop) {
+""",1),
+    ("""	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;
+	if (mode == kOwnModeID) {""","""	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;
+	if (isTurned(mode)) {
+		*w = tw;
+		*h = th;
+		return fCanTurn;
+	}
+	if (mode == kOwnModeID) {""",1),
+    ("""IOItemCount XnuAppleIntelFramebuffer::getDisplayModeCount()
+{
+	uint32_t w, h;
+""","""IOItemCount XnuAppleIntelFramebuffer::getDisplayModeCount()
+{
+	uint32_t w, h;
+	if (turned()) return 1;
+""",1),
+    ("""	if (!allDisplayModes) return kIOReturnBadArgument;
+	uint32_t w, h;
+""","""	if (!allDisplayModes) return kIOReturnBadArgument;
+	uint32_t w, h;
+	if (const uint32_t turn = turned()) {
+		*allDisplayModes = turnedMode(turn);
+		return kIOReturnSuccess;
+	}
+""",1),
+    ("""	info->imageWidth = kPanelWidthMM;
+	info->imageHeight = kPanelHeightMM;
+""","""	const bool onEdge = displayMode == turnedMode(0x30) || displayMode == turnedMode(0x50);
+	info->imageWidth = onEdge ? kPanelHeightMM : kPanelWidthMM;
+	info->imageHeight = onEdge ? kPanelWidthMM : kPanelHeightMM;
+""",1),
+    ("""	if (displayMode != fMode) {
+		fMode = displayMode;
+		tellSize();
+""","""	if (displayMode != fMode) {
+		if (isTurned(displayMode) || isTurned(fMode)) IOLog("XnuDisplay: turned, %u\\n", isTurned(displayMode) ? (unsigned)(displayMode - kOwnModeID) * 90 : 0);
+		fMode = displayMode;
+		bladePanelTurned = isTurned(displayMode);
+		tellSize();
+""",1),
+    ('	t.dynamicRange = kIODynamicRangeSDR;\n	return kIOReturnSuccess;\n','	t.dynamicRange = kIODynamicRangeSDR;\n	if (isTurned(displayMode)) info->flags = 0;\n	return kIOReturnSuccess;\n',1),
+    ('static constexpr unsigned int kLinuxChan = 4;','extern volatile bool bladePanelTurned;\nvolatile bool bladePanelTurned;            // BladeMetal.cpp copies a turned screen\'s pictures: CoreDisplay draws into them again too soon\nstatic constexpr unsigned int kLinuxChan = 4;',1),
+)
 
 def kext(folder,surface=False):
     """Builds the kernel service; returns its row for collection_probe.build(own=...)."""

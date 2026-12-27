@@ -5,15 +5,17 @@ CLANG=Path.home()/'xnu86-kit/gpu-build/bin/mac-clang'
 DEXT=Path('/System/Library/DriverExtensions/com.apple.DriverKit-UVCUserService.dext/Info.plist')
 
 class CameraLight(unittest.TestCase):
-    def test_light_description(self):
+    def test_light_description(self):self.program('light_view')
+    def test_turning(self):self.program('turn_view')
+    def program(self,name):
         cc=CLANG if CLANG.exists() else shutil.which('clang++')
         with tempfile.TemporaryDirectory() as t:
             for extra in ([],['-fsanitize=address,undefined','-fno-sanitize-recover=all']):
-                made=subprocess.run([cc,'-O1','-std=c++17','-xc++','-Wall','-Wextra','-Werror',*extra,'tests/light_view.cpp','-o',t+'/a'],capture_output=True,text=True)
+                made=subprocess.run([cc,'-O1','-std=c++17','-xc++','-Wall','-Wextra','-Werror',*extra,f'tests/{name}.cpp','-o',t+'/a'],capture_output=True,text=True)
                 if extra and made.returncode:continue       # no sanitizer library on this machine
                 self.assertEqual(made.returncode,0,made.stderr)
                 ran=subprocess.run([t+'/a'],capture_output=True,text=True)
-                self.assertEqual((ran.returncode,ran.stdout),(0,'OK\n'),ran.stderr[-1500:])
+                self.assertEqual((ran.returncode,ran.stdout.split('\n')[-2] if ran.stdout else ''),(0,'OK'),ran.stderr[-1500:])
 
     @unittest.skipUnless(DEXT.exists(),'needs macOS 27')
     def test_labels_are_apples(self):

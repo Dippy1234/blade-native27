@@ -36,6 +36,12 @@ int main() {
 	gBladePicture = 2880ull << 32 | 1920;
 	BladeGeometry g = ask(blank, blank);
 	CHECK(g.size.width == 2880 && g.size.height == 1920 && g.scale == 2 && g.turn == 0 && g.unit.size.width == 1 && g.unit.size.height == 1);
+	gBladeTurn = 0x30;                                              // on its edge
+	g = ask(blank, blank);
+	CHECK(g.size.width == 1920 && g.size.height == 2880 && g.turn == 0);
+	gBladeTurn = 0x60;
+	CHECK(ask(blank, blank).size.width == 2880);
+	gBladeTurn = 0;
 	CHECK(ask(3024, 1964).size.width == 3024);                      // filled in: never changed
 	CHECK(ask(0, 0).size.height == 1920 && ask(NAN, NAN).size.width == 2880);
 	// The finger of 18:49:28, as BackBoard places it: it was 81395712 before.

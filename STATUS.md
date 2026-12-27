@@ -3189,3 +3189,14 @@ Not installed yet: translator `build/hao-jit/out23`, graphics translator `build/
 - mds_stores (Apple's Intel code) locks itself now and then (dispatch_sync on its own queue); macOS restarts it.
 - **21:52 it runs** (kern.uuid DEC043DF, translator 10603217325e, one start). `tests/other_programs.c`: Intel 0 of 18 not allowed; ARM 1, set_state, the known gap (a thread that waits in the system); the four deadly cases of before are gone in both. `tests/arm_jit.c` with BLADE_FREED=1 all right. The new graphics translator is loaded. The screenshot tool starts through its real way and stays, no report. Chess: window after 1.8 s, 2 % busy. Weather and Freeform live. Not looked at yet: `.pkg` that asks for ARM, desktop smoothness, long use.
 - CORRECTION, owner, 27 Dec evening: Cmd-Shift-5 does NOT work. Only checked before: the tool's program starts and does not crash; whether its bar appears was never looked at. PARKED by the owner ("skip this").
+
+## 2026-12-27 22:25 The laptop's screen turns by itself: kernel surface-mount-ckktlh5d BUILT, NOT RUN
+
+- **Sensors:** the controller's HID device 0x15/6 (BladeLight) also offers an accelerometer (report 0xa1, thousandths of g), device orientation (0xb1), gyrometer (0xb4), gravity, compass, tilt. Full description: tests/turn_sensors.h.
+- **light/kext/motion.inc:** asks the controller for the laptop's shape once a second (group 0x26, commands 1 and 2, from Linux's surface_aggregator_tabletsw.c). Shape "tablet": accelerometer on, five readings a second; a direction held 0.6 s is asked of IOGraphics as System Settings does (requestProbe, 0x400 | turn << 16). Other shapes: upright once, sensor off. Nothing while the screen is dark, in Diagnose Mode or with blade-turn=0.
+- **Panel (tools/metal_bundle.py):** IOFBProbeOptions 0x400, one size per direction without timing, scaler information away while turned. Turned pictures are copied, never shown directly.
+- **BladeMetal in WindowServer:** waits for every picture while any screen is turned, as for desktops larger than the panel. Possibly also the cause of the glitches on turned monitors (24 Dec); not tried.
+- **Touch:** BladeTouch turns the fingers' places; touch_size.h gives the turned size.
+- By hand: tools/turn.sh (show, watch, on, off, 0/90/180/270, try, map). Blade Monitor has a tick for it.
+- Checked: sensor description, direction rule, finger places (tests/turn_view.cpp), the usual test groups (71 tests), the build with its 3 known failures.
+- Not known: which way round the sensor sits (tools/turn.sh map 0 to 7 changes it live), whether the controller answers the shape question, whether 90 and 270 are accepted on the panel, touch on a turned panel.

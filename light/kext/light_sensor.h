@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Finds the ambient light sensor in a HID report descriptor (HID Usage Tables, chapter Sensors): where its reading is, and the
-// two switches that turn it on. No kernel calls here, so the tests run it as an ordinary program.
+// Finds the ambient light sensor, and the accelerometer, in a HID report descriptor (HID Usage Tables, chapter Sensors): where the readings
+// are, and the two switches that turn one on. No kernel calls here, so the tests run it as an ordinary program.
 #pragma once
 #include <stdint.h>
 #include <string.h>
 
 enum {
 	kLightSensor = 0x200041, kIlluminance = 0x2004d1, kReportingState = 0x200316, kAllEvents = 0x200841,
+	kAccelerometer = 0x200073, kAccelerationX = 0x200453, kAccelerationY = 0x200454, kAccelerationZ = 0x200455,
 	kPowerState = 0x200319, kFullPower = 0x200851, kInterval = 0x20030e, kLeastInterval = 0x200304,
 };
 
@@ -20,6 +21,7 @@ struct LightField {
 
 struct LightSensor {
 	LightField lux, reporting, power, interval, least;
+	LightField across, away;        // an accelerometer: y and z; its x is in lux
 	uint16_t featureBytes;  // of the report the switches are in
 };
 
@@ -29,8 +31,9 @@ struct LightGlobals {
 	uint8_t report, exponent;
 };
 
+// The first sensor of this kind, with its first reading; second and third: 0 for none.
 static inline bool
-light_parse(const uint8_t *d, uint32_t length, LightSensor *out)
+sensor_parse(const uint8_t *d, uint32_t length, uint32_t kind, uint32_t first, uint32_t second, uint32_t third, LightSensor *out)
 {
 	enum { kUsages = 32, kDepth = 16, kStack = 4 };
 	LightGlobals g = {}, stack[kStack];
@@ -90,7 +93,7 @@ light_parse(const uint8_t *d, uint32_t length, LightSensor *out)
 			break;
 		case 0xa0:                      // a collection opens
 			depth++;
-			if (inside == 0 && usages && usage[usages - 1] == kLightSensor) {
+			if (inside == 0 && usages && usage[usages - 1] == kind) {
 				inside = depth;
 				sensors++;
 			}
@@ -115,13 +118,15 @@ light_parse(const uint8_t *d, uint32_t length, LightSensor *out)
 			}
 			const uint16_t start = (uint16_t)(*next + (g.report ? 8 : 0));
 			*next = (uint16_t)(*next + g.size * g.count);
-			if (inside && sensors == 1 && !(u & 1)) {       // the first light sensor; not constant
+			if (inside && sensors == 1 && !(u & 1)) {       // the first such sensor; not constant
 				LightField f = { g.report, start, (uint16_t)g.size, 0,
 					(int8_t)(g.exponent > 7 ? g.exponent - 16 : g.exponent), true, g.low < 0 };
 				for (uint32_t i = 0; i < usages; i++) {
-					if (!feature && (u & 2) && i < g.count && usage[i] == kIlluminance && !out->lux.found) {
-						out->lux = f;
-						out->lux.bit = (uint16_t)(start + i * g.size);
+					LightField *reading = usage[i] == first ? &out->lux : second && usage[i] == second ? &out->across :
+					    third && usage[i] == third ? &out->away : nullptr;
+					if (!feature && (u & 2) && i < g.count && reading != nullptr && !reading->found) {
+						*reading = f;
+						reading->bit = (uint16_t)(start + i * g.size);
 					}
 					if (feature && (u & 2) && i < g.count && (usage[i] == kInterval || usage[i] == kLeastInterval)) {
 						LightField *t = usage[i] == kInterval ? &out->interval : &out->least;
@@ -153,6 +158,20 @@ light_parse(const uint8_t *d, uint32_t length, LightSensor *out)
 		out->featureBytes = (uint16_t)((bits[1][out->reporting.report] + 7) / 8 + (out->reporting.report ? 1 : 0));
 	}
 	return true;
+}
+
+static inline bool
+light_parse(const uint8_t *d, uint32_t length, LightSensor *out)
+{
+	return sensor_parse(d, length, kLightSensor, kIlluminance, 0, 0, out);
+}
+
+// All three directions, in one report.
+static inline bool
+motion_parse(const uint8_t *d, uint32_t length, LightSensor *out)
+{
+	return sensor_parse(d, length, kAccelerometer, kAccelerationX, kAccelerationY, kAccelerationZ, out) && out->across.found && out->away.found &&
+	    out->across.size && out->away.size && out->across.report == out->lux.report && out->away.report == out->lux.report;
 }
 
 static inline uint32_t
@@ -212,5 +231,38 @@ light_news(LightNews *n, uint64_t milli, uint32_t passed)
 		return false;
 	}
 	*n = LightNews{ lux, 0, true };
+	return true;
+}
+
+// One direction in thousandths of the earth's pull, at most 32 times it.
+static inline int32_t
+motion_part(const uint8_t *report, const LightField *f)
+{
+	int64_t v = light_bits(report, f->bit, f->size);
+	if (f->sign && (v >> (f->size - 1) & 1)) {
+		v -= (int64_t)1 << f->size;
+	}
+	v *= 1000;
+	for (int e = f->exponent; e > 0 && v < INT64_MAX / 10 && v > INT64_MIN / 10; e--) {
+		v *= 10;
+	}
+	for (int e = f->exponent; e < 0; e++) {
+		v /= 10;
+	}
+	return (int32_t)(v > 32000 ? 32000 : v < -32000 ? -32000 : v);
+}
+
+struct Motion { int32_t x, y, z; };
+
+static inline bool
+motion_read(const LightSensor *s, const uint8_t *report, uint32_t length, Motion *out)
+{
+	const LightField *f[3] = { &s->lux, &s->across, &s->away };
+	for (const LightField *one : f) {
+		if (!one->found || length == 0 || (one->report && report[0] != one->report) || (uint32_t)one->bit + one->size > length * 8) {
+			return false;
+		}
+	}
+	*out = Motion{ motion_part(report, f[0]), motion_part(report, f[1]), motion_part(report, f[2]) };
 	return true;
 }

@@ -18,6 +18,8 @@ struct BladeGeometry { CGSize size; double scale; unsigned char turn; CGRect uni
 static_assert(sizeof(BladeGeometry) == 64, "SkyLight's struct");
 typedef BladeGeometry (*BladeGeometryCall)(id, SEL, id);
 static BladeGeometryCall gBladeGeometry;
+static std::atomic<uint32_t> gBladeTurn;            // IOFBTransform of the laptop's screen; the touch driver turns the fingers' places itself
+static void (*gBladeLook)();                        // reads it anew
 static std::atomic<uint64_t> gBladePicture;         // width << 32 | height, in pixels
 
 static bool bladeBlank(double v) { return !(v >= 1 && v <= 65536); }       // also true for "not a number"
@@ -26,7 +28,11 @@ static BladeGeometry bladeGeometry(id self, SEL name, id display) {
 	BladeGeometry g = gBladeGeometry(self, name, display);
 	const uint64_t picture = gBladePicture.load(std::memory_order_relaxed);
 	if (picture && bladeBlank(g.size.width) && bladeBlank(g.size.height)) {
-		g.size = CGSizeMake((double)(picture >> 32), (double)(uint32_t)picture);
+		if (gBladeLook) gBladeLook();
+		const uint32_t turn = gBladeTurn.load(std::memory_order_relaxed);
+		const double width = (double)(picture >> 32), height = (double)(uint32_t)picture;
+		g.size = turn & 0x10 ? CGSizeMake(height, width) : CGSizeMake(width, height);
+		if (turn) g.turn = 0;
 	}
 	return g;
 }
