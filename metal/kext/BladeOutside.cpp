@@ -22,8 +22,9 @@ class BladeOutsideFramebuffer : public IOFramebuffer {
 	IODisplayModeID fMode = 1;              // 1 to 4, one for each direction
 	static uint32_t turnOf(IODisplayModeID mode) { static const uint32_t turns[] = {0, 0x30, 0x60, 0x50}; return known(mode) ? turns[mode - 1] : 0; }
 	static bool known(IODisplayModeID mode) { return mode >= 1 && mode <= 4; }
-	// CoreDisplay turns the pictures and hands them over in the monitor's own shape; IOGraphicsLib swaps width and height of a mode on its side by
-	// itself. So every mode here says the monitor's own size, and nothing in our drivers turns.
+	// CoreDisplay turns the pictures and hands them over in the monitor's own shape, so nothing in our drivers turns. A mode for the monitor on its
+	// edge says width and height changed over: IOGraphicsLib does not do that for these numbers (seen on the laptop's own screen, 2026-12-27).
+	static bool onEdge(IODisplayModeID mode) { return turnOf(mode) & 0x10; }
 	IODisplayModeID wanted()                // what IOGraphics was asked for
 	{
 		OSObject *said = copyProperty("IOFBTransform");
@@ -221,15 +222,15 @@ IOReturn BladeOutsideFramebuffer::getInformationForDisplayMode(IODisplayModeID m
 {
 	if (!known(mode) || !info) return kIOReturnBadArgument;
 	bzero(info, sizeof(*info));
-	info->nominalWidth = fScreen.timing.across;
-	info->nominalHeight = fScreen.timing.down;
+	info->nominalWidth = onEdge(mode) ? fScreen.timing.down : fScreen.timing.across;
+	info->nominalHeight = onEdge(mode) ? fScreen.timing.across : fScreen.timing.down;
 	info->refreshRate = (IOFixed1616)(((1000000000ULL << 16) + fPeriod / 2) / fPeriod);
 	info->maxDepthIndex = 0;
 	IOOptionBits flags = 0;
 	connectFlags(0, mode, &flags);
 	info->flags = flags | kDisplayModeAlwaysShowFlag;
-	info->imageWidth = fScreen.wide_mm;
-	info->imageHeight = fScreen.high_mm;
+	info->imageWidth = onEdge(mode) ? fScreen.high_mm : fScreen.wide_mm;
+	info->imageHeight = onEdge(mode) ? fScreen.wide_mm : fScreen.high_mm;
 	return kIOReturnSuccess;
 }
 
@@ -237,7 +238,7 @@ IOReturn BladeOutsideFramebuffer::getPixelInformation(IODisplayModeID mode, IOIn
 {
 	if (!known(mode) || depth || aperture != kIOFBSystemAperture || !info) return kIOReturnBadArgument;
 	bzero(info, sizeof(*info));
-	info->bytesPerRow = fScreen.row;
+	info->bytesPerRow = onEdge(mode) ? fScreen.timing.down * 4 : fScreen.row;
 	info->bitsPerPixel = 32;
 	info->pixelType = kIORGBDirectPixels;
 	info->componentCount = 3;
@@ -246,8 +247,8 @@ IOReturn BladeOutsideFramebuffer::getPixelInformation(IODisplayModeID mode, IOIn
 	info->componentMasks[1] = 0x0000ff00;
 	info->componentMasks[2] = 0x000000ff;
 	strlcpy(info->pixelFormat, IO32BitDirectPixels, sizeof(info->pixelFormat));
-	info->activeWidth = fScreen.timing.across;
-	info->activeHeight = fScreen.timing.down;
+	info->activeWidth = onEdge(mode) ? fScreen.timing.down : fScreen.timing.across;
+	info->activeHeight = onEdge(mode) ? fScreen.timing.across : fScreen.timing.down;
 	return kIOReturnSuccess;
 }
 

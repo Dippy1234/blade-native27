@@ -3,7 +3,8 @@
 #pragma once
 #include <stdint.h>
 
-// IOGraphics' numbers for a turned picture (IOGraphicsTypes.h: kIOScaleSwapAxes 0x10, InvertX 0x20, InvertY 0x40).
+// IOGraphics' numbers for a turned picture. What macOS 27 does with them was seen on the laptop (2026-12-27): 0x30 puts the picture's lower edge at
+// the panel's right, 0x50 at its left. Apple's old IOFramebuffer::transformLocation has these two the other way round.
 enum : uint8_t { kUpright = 0, kTurn90 = 0x30, kTurn180 = 0x60, kTurn270 = 0x50, kNoTurn = 0xff };
 // How the sensor sits behind the screen: x and y changed over, then x, then y the other way round.
 enum : uint32_t { kMapSwap = 1, kMapX = 2, kMapY = 4 };
@@ -35,7 +36,7 @@ turn_wanted(int32_t x, int32_t y, int32_t z, uint32_t map)
 		return y < 0 ? kUpright : kTurn180;
 	}
 	if (a * 10 > b * 14) {                  // the edge that is down: right, or left
-		return x > 0 ? kTurn270 : kTurn90;
+		return x > 0 ? kTurn90 : kTurn270;
 	}
 	return kNoTurn;
 }

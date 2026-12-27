@@ -4,16 +4,14 @@
 #include "../light/kext/light_sensor.h"
 #include "../light/kext/turn.h"
 #include "../touch/kext/touch_report.h"
+#include "../metal/kext/pointer_turn.h"
 #include "turn_sensors.h"
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 struct Point { int x, y; };
-// IOFramebuffer::transformLocation: from the picture to the panel (across x down pixels).
+// From the picture to the panel (across x down pixels), as the pointer goes there.
 static Point panel(Point p, uint32_t turn, int across, int down) {
-	int x = p.x, y = p.y;
-	if (turn & 0x10) { int t = x; x = y; y = t; }
-	if (turn & 0x20) x = across - x - 1;
-	if (turn & 0x40) y = down - y - 1;
-	return {x, y};
+	const TurnedPlace t = pointerTurnedPlace(turn, p.x, p.y, 1, 1, across, down);
+	return {t.x, t.y};
 }
 int main(void) {
 	LightSensor light, s;
@@ -53,7 +51,7 @@ int main(void) {
 		free(d);
 	}
 	// Whatever edge is down, "down" in the turned picture points to it.
-	static const struct { int x, y; uint8_t turn; } way[] = {{0, -1000, kUpright}, {1000, 0, kTurn270}, {0, 1000, kTurn180}, {-1000, 0, kTurn90}};
+	static const struct { int x, y; uint8_t turn; } way[] = {{0, -1000, kUpright}, {1000, 0, kTurn90}, {0, 1000, kTurn180}, {-1000, 0, kTurn270}};
 	for (auto &w : way) {
 		CHECK(turn_wanted(w.x, w.y, 0, 0) == w.turn);
 		CHECK(turn_wanted(w.x * 6 / 10, w.y * 6 / 10, -800, 0) == w.turn);        // leaning back
@@ -62,7 +60,7 @@ int main(void) {
 		CHECK((low.x - top.x) * 100 == w.x && (low.y - top.y) * 100 == -w.y);      // the panel counts its lines downwards
 	}
 	CHECK(turn_wanted(700, -700, 0, 0) == kNoTurn && turn_wanted(0, 0, 0, 0) == kNoTurn && turn_wanted(0, -2000, 0, 0) == kNoTurn);
-	CHECK(turn_wanted(0, -1000, 0, kMapY) == kTurn180 && turn_wanted(-1000, 0, 0, kMapX) == kTurn270 && turn_wanted(-1000, 0, 0, kMapSwap) == kUpright);
+	CHECK(turn_wanted(0, -1000, 0, kMapY) == kTurn180 && turn_wanted(-1000, 0, 0, kMapX) == kTurn90 && turn_wanted(-1000, 0, 0, kMapSwap) == kUpright);
 	for (uint32_t map = 0; map < 8; map++) {        // every way the sensor can sit has all four directions
 		uint32_t seen = 0;
 		for (auto &w : way) seen |= 1u << (turn_wanted(w.x, w.y, 0, map) >> 4);
@@ -82,6 +80,18 @@ int main(void) {
 		t.finger[1] = {7, 1, (uint16_t)((at.x + 0.5) * 32767 / 2400), (uint16_t)((at.y + 0.5) * 32767 / 1600)};
 		const TouchFinger f = touchTurned(t, turn).finger[1];
 		CHECK(abs((int)((double)f.x * wide / 32767) - p.x) <= 1 && abs((int)((double)f.y * high / 32767) - p.y) <= 1 && f.state == 7 && f.id == 1);
+	}
+	// The pointer: every dot of its picture lands where that dot of the desktop is, and the hot spot stays under it.
+	uint32_t from[12 * 20], to[12 * 20];
+	for (uint32_t i = 0; i < 240; i++) from[i] = i + 1;
+	for (uint32_t turn : turns) {
+		const uint32_t wide = turn & 0x10 ? 20 : 12;
+		pointerTurnedPicture(turn, from, 12, 20, to);
+		const TurnedPlace corner = pointerTurnedPlace(turn, 300, 40, 12, 20, 2400, 1600);
+		for (int y = 0; y < 20; y++) for (int x = 0; x < 12; x++) {
+			const Point at = panel({300 + x, 40 + y}, turn, 2400, 1600);
+			CHECK(to[(at.y - corner.y) * (int)wide + at.x - corner.x] == from[y * 12 + x]);
+		}
 	}
 	puts("OK");
 	return 0;

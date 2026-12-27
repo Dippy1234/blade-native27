@@ -3203,3 +3203,10 @@ Not installed yet: translator `build/hao-jit/out23`, graphics translator `build/
 
 ### 22:25 ckktlh5d RUNS: the screen turns by itself and touch works on the turned picture (owner)
 The controller answers the shape question (one source, 3). The turn by command (90 and back) worked too. The trackpad did nothing for a while after the first turn and came back by itself; its drivers logged no fault, cause unknown (the start's heavy load, or macOS setting up the screen anew). Not tried: turned outside monitors with the new wait.
+
+### 27 December, late: how the turned screen really looked (owner's photo), and kernel surface-mount-_lv6z3y7 BUILT, NOT RUN
+ckktlh5d turned the picture, but (photo, IOFBTransform 0x50): a wide desktop fitted into the tall screen with black bars, upside down for the person holding it, and the pointer not turned.
+- **Size:** IOGraphicsLib changes a mode's sides over only for kIOFBSwapAxes (1), not for the numbers System Settings uses (0x10). The driver now says 1600x2400 for 90 and 270; the timing stays the panel's. The conclusion of 24 December ("the library swaps by itself") was wrong; the outside monitors (BladeOutside.cpp) got the same correction, not tried.
+- **Direction:** 0x30 puts the picture's lower edge at the panel's right, 0x50 at its left. The sensor itself was right (map 0). turn.h and touch_report.h changed.
+- **Pointer:** the chip's cursor plane is not turned by macOS; metal/kext/pointer_turn.h turns picture and place.
+- Checked: tests/turn_view.cpp (directions, fingers, pointer), 76 tests in the usual groups, 3 known failures in the build.

@@ -3,11 +3,12 @@ from pathlib import Path
 
 class Turn(unittest.TestCase):
     def test_macos_turns_and_the_driver_does_not(self):
-        """CoreDisplay's RunGPUDisplayPipe draws the turned picture in the monitor's own shape, and IOGraphicsLib swaps a mode's sides by itself."""
+        """CoreDisplay's RunGPUDisplayPipe draws the turned picture in the monitor's own shape; a size on its edge is said with its sides changed over."""
         screen=Path('metal/kext/BladeOutside.cpp').read_text();show=Path('metal/kext/outside_show.inc').read_text()
         self.assertIn('setProperty("IOFBProbeOptions", (uint64_t)0x400, 32)',screen)      # System Settings offers Rotation
         self.assertIn('{0, 0x30, 0x60, 0x50}',screen)
-        for own in ('nominalWidth = fScreen.timing.across;','nominalHeight = fScreen.timing.down;','activeWidth = fScreen.timing.across;','activeHeight = fScreen.timing.down;'):self.assertIn(own,screen)
+        for own in ('nominalWidth = onEdge(mode) ? fScreen.timing.down : fScreen.timing.across;','nominalHeight = onEdge(mode) ? fScreen.timing.across : fScreen.timing.down;',
+            'activeWidth = onEdge(mode) ? fScreen.timing.down : fScreen.timing.across;','activeHeight = onEdge(mode) ? fScreen.timing.across : fScreen.timing.down;','t.horizontalActive = s.across;'):self.assertIn(own,screen)
         self.assertNotIn('bladeTurn',show+screen);self.assertNotIn('bladeOutsideTurn',show+screen)
         # a turned size with a timing is struck off by IOGraphicsLib; with IOFBScalerInfo it would make sizes of its own
         self.assertIn('info->flags = turnOf(mode) ? 0 : kIODetailedTimingValid;',screen);self.assertNotIn('kIOFBScalerInfoKey',screen)

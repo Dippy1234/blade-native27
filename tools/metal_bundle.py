@@ -961,7 +961,7 @@ PANEL+=(('	SInt32 fValue = 768;\n	bool fSaid = false;\n	void publish();\n',
 	}""",1),
     ('	IOReturn getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) override;\n',
      '	IOReturn getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) override;\n	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;\n	IOReturn setDetailedTimings(OSArray *array) override;\n',1),
-    ('	IOWorkLoop *fVBLWorkLoop = nullptr;\n','	void flushCursor() override;\n	IOReturn setCursorImage(void *image) override;\n	IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;\n	struct { bool (*picture)(const uint32_t *, uint32_t, uint32_t); void (*place)(int32_t, int32_t, bool); } fPointer = {};\n	uint32_t *fPointerPixels = nullptr;\n	uint32_t fPointerDrawn = 0, fPointerMoved = 0, fPointerPictures = 0, fPointerRefused = 0;\n	uint64_t fPointerTold = 0;\n	uint64_t (*fHwVBL)(uint64_t, bool) = nullptr;\n\tstatic constexpr IODisplayModeID kScaledBaseID = 200;\n	static constexpr uint32_t kMaxScaledModes = 32;\n	IODetailedTimingInformationV2 fScaled[kMaxScaledModes] {};\n	IODisplayModeID fScaledID[kMaxScaledModes] {};\n	uint32_t fScaledCount = 0, fScaledOwn = 0;\n	uint32_t fValidateLog = 0;\n	int32_t scaledIndex(IODisplayModeID mode) const { for (uint32_t i = 0; i < fScaledCount; i++) if (fScaledID[i] == mode) return (int32_t)i; return -1; }\n	IOWorkLoop *fVBLWorkLoop = nullptr;\n',1),
+    ('	IOWorkLoop *fVBLWorkLoop = nullptr;\n','	void flushCursor() override;\n	IOReturn setCursorImage(void *image) override;\n	IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;\n	struct { bool (*picture)(const uint32_t *, uint32_t, uint32_t); void (*place)(int32_t, int32_t, bool); } fPointer = {};\n	uint32_t *fPointerPixels = nullptr, *fPointerTurned = nullptr;\n	uint32_t fPointerWide = 0, fPointerHigh = 0, fPointerTurn = 0;\n	bool showPointer();\n	uint32_t fPointerDrawn = 0, fPointerMoved = 0, fPointerPictures = 0, fPointerRefused = 0;\n	uint64_t fPointerTold = 0;\n	uint64_t (*fHwVBL)(uint64_t, bool) = nullptr;\n\tstatic constexpr IODisplayModeID kScaledBaseID = 200;\n	static constexpr uint32_t kMaxScaledModes = 32;\n	IODetailedTimingInformationV2 fScaled[kMaxScaledModes] {};\n	IODisplayModeID fScaledID[kMaxScaledModes] {};\n	uint32_t fScaledCount = 0, fScaledOwn = 0;\n	uint32_t fValidateLog = 0;\n	int32_t scaledIndex(IODisplayModeID mode) const { for (uint32_t i = 0; i < fScaledCount; i++) if (fScaledID[i] == mode) return (int32_t)i; return -1; }\n	IOWorkLoop *fVBLWorkLoop = nullptr;\n',1),
     ('	// Boot display marker; IOGraphics/AppleDisplay populates IOFBConfig and display properties itself.\n	setProperty("AAPL,boot-display", kOSBooleanTrue);\n',
      """	// Boot display marker; IOGraphics/AppleDisplay populates IOFBConfig and display properties itself.
 	setProperty("AAPL,boot-display", kOSBooleanTrue);
@@ -1025,6 +1025,10 @@ PANEL+=(('	SInt32 fValue = 768;\n	bool fSaid = false;\n	void publish();\n',
     ("""	if (fAccel)
 		fAccel->callPlatformFunction("XnuDisplaySize", false, (void *)(uintptr_t)w, (void *)(uintptr_t)h, nullptr, nullptr);""",
      """	const bool isScaled = scaledIndex(fMode) >= 0;
+	if (isTurned(fMode)) {          // everybody here goes by the panel's own shape
+		w = (uint32_t)fVideo.v_width;
+		h = (uint32_t)fVideo.v_height;
+	}
 	const uint32_t pw = isScaled ? (uint32_t)fVideo.v_width : w;
 	const uint32_t ph = isScaled ? (uint32_t)fVideo.v_height : h;
 	if (fAccel)
@@ -1106,6 +1110,10 @@ IOReturn XnuAppleIntelFramebuffer::getDisplayModes(IODisplayModeID *allDisplayMo
 	bzero(info, sizeof(*info));
 	info->appleTimingID = 0;
 	info->flags = kIODetailedTimingValid;
+	if (isTurned(displayMode)) {
+		w = (uint32_t)fVideo.v_width;
+		h = (uint32_t)fVideo.v_height;
+	}
 	int32_t si = scaledIndex(displayMode);
 	if (si >= 0) {
 		info->flags = kIODetailedTimingValid | kIOScalingInfoValid;
@@ -1131,6 +1139,7 @@ IOReturn XnuAppleIntelFramebuffer::getDisplayModes(IODisplayModeID *allDisplayMo
 	if (OSData *calls = provider ? OSDynamicCast(OSData, provider->getProperty("BladePointer")) : nullptr) {
 		fPointerPixels = calls->getLength() == sizeof(fPointer) ? (uint32_t *)IOMallocData(256 * 256 * 4) : nullptr;
 		if (fPointerPixels) memcpy(&fPointer, calls->getBytesNoCopy(), sizeof(fPointer));
+		if (fPointerPixels) fPointerTurned = (uint32_t *)IOMallocData(256 * 256 * 4);
 		provider->removeProperty("BladePointer");
 	}
 	if (OSData *vbl = provider ? OSDynamicCast(OSData, provider->getProperty("BladeVBL")) : nullptr) {
@@ -1170,6 +1179,17 @@ void XnuAppleIntelFramebuffer::flushCursor()
 	IOFramebuffer::flushCursor();
 }
 
+// macOS's pointer, turned as the desktop is. Under IOFramebuffer's pointer lock, as its two callers.
+bool XnuAppleIntelFramebuffer::showPointer()
+{
+	const uint32_t turn = fPointerTurned ? turnOf(fMode) : 0;
+	fPointerTurn = turn;
+	if (!turn || !fPointerWide || !fPointerHigh || fPointerWide > 256 || fPointerHigh > 256)
+		return fPointer.picture(fPointerPixels, fPointerWide, fPointerHigh);
+	pointerTurnedPicture(turn, fPointerPixels, fPointerWide, fPointerHigh, fPointerTurned);
+	return fPointer.picture(fPointerTurned, turn & 0x10 ? fPointerHigh : fPointerWide, turn & 0x10 ? fPointerWide : fPointerHigh);
+}
+
 IOReturn XnuAppleIntelFramebuffer::setCursorImage(void *image)
 {
 	if (!fPointerPixels) return kIOReturnUnsupported;
@@ -1182,7 +1202,12 @@ IOReturn XnuAppleIntelFramebuffer::setCursorImage(void *image)
 	made.majorVersion = kHardwareCursorInfoMajorVersion;
 	made.minorVersion = kHardwareCursorInfoMinorVersion;
 	made.hardwareCursorData = (UInt8 *)fPointerPixels;
-	const bool good = convertCursorImage(image, &kind, &made) && fPointer.picture(fPointerPixels, made.cursorWidth, made.cursorHeight);
+	bool good = convertCursorImage(image, &kind, &made);
+	if (good) {
+		fPointerWide = made.cursorWidth;
+		fPointerHigh = made.cursorHeight;
+		good = showPointer();
+	}
 	if (good ? fPointerPictures++ < 3 : fPointerRefused++ < 3)
 		IOLog("XnuDisplay: pointer picture %ux%u %s\\n", made.cursorWidth, made.cursorHeight, good ? "shown" : "REFUSED");
 	return good ? kIOReturnSuccess : kIOReturnUnsupported;
@@ -1277,7 +1302,9 @@ IOReturn XnuAppleIntelFramebuffer::setCursorState(SInt32 x, SInt32 y, bool visib
 		x = (SInt32)((int64_t)x * (int64_t)fVideo.v_width / (int64_t)mw);
 		y = (SInt32)((int64_t)y * (int64_t)fVideo.v_height / (int64_t)mh);
 	}
-	fPointer.place(x, y, visible);
+	if (fPointerTurn != turnOf(fMode) && fPointerWide && fPointerTurned) showPointer();
+	const TurnedPlace at = pointerTurnedPlace(fPointerTurn, x, y, (int32_t)fPointerWide, (int32_t)fPointerHigh, (int32_t)fVideo.v_width, (int32_t)fVideo.v_height);
+	fPointer.place(at.x, at.y, visible);
 	uint64_t now = 0;
 	absolutetime_to_nanoseconds(mach_absolute_time(), &now);
 	fPointerMoved++;
@@ -1619,8 +1646,9 @@ PANEL+=(('	IOReturn validateDetailedTiming(void *description, IOByteCount descri
 
 # The laptop's own screen, turned. Bit 0x400 of IOFBProbeOptions makes System Settings offer it; IOGraphics keeps the turn in IOFBTransform and CoreDisplay
 # turns the pictures, so nothing here turns (as BladeOutside.cpp, 2026-12-24). Turned, there is one size, the panel's own, with a number for each
-# direction, no detailed timing and no scaler: with either of them IOGraphicsLib takes it for one to be scaled and turned by itself. The library
-# changes width and height over, not the millimetres. blade-turn=0 and Diagnose Mode (-v) leave all of it out.
+# direction, no detailed timing and no scaler: with either of them IOGraphicsLib takes it for one to be scaled and turned by itself. On its edge the size
+# is said with width and height changed over, or macOS fits a wide desktop into the tall screen (seen 2026-12-27); the timing stays the panel's. The
+# library changes them over by itself only for the other set of numbers (kIOFBSwapAxes, 1). blade-turn=0 and Diagnose Mode (-v) leave all of it out.
 PANEL+=(
     ('	IOWorkLoop *fVBLWorkLoop = nullptr;\n',"""	uint32_t turned()                       // what IOGraphics was asked for: 0, 0x30, 0x60, 0x50
 	{
@@ -1631,6 +1659,7 @@ PANEL+=(
 		return turn == 0x30 || turn == 0x60 || turn == 0x50 ? turn : 0;
 	}
 	static IODisplayModeID turnedMode(uint32_t turn) { return kOwnModeID + (turn == 0x30 ? 1 : turn == 0x60 ? 2 : turn == 0x50 ? 3 : 0); }
+	uint32_t turnOf(IODisplayModeID mode) const { return mode == kOwnModeID + 1 ? 0x30 : mode == kOwnModeID + 2 ? 0x60 : mode == kOwnModeID + 3 ? 0x50 : 0; }
 	static bool isTurned(IODisplayModeID mode) { return mode > kOwnModeID && mode <= kOwnModeID + 3; }
 	bool fCanTurn = false;
 	IODisplayScalerInformation fScaler {};
@@ -1651,8 +1680,8 @@ PANEL+=(
     ("""	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;
 	if (mode == kOwnModeID) {""","""	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;
 	if (isTurned(mode)) {
-		*w = tw;
-		*h = th;
+		*w = turnOf(mode) & 0x10 ? th : tw;
+		*h = turnOf(mode) & 0x10 ? tw : th;
 		return fCanTurn;
 	}
 	if (mode == kOwnModeID) {""",1),
@@ -1688,8 +1717,9 @@ PANEL+=(
 		bladePanelTurned = isTurned(displayMode);
 		tellSize();
 """,1),
+    ('	    (w == dw ? kDisplayModeDefaultFlag : 0) |','	    (w == dw || isTurned(displayMode) ? kDisplayModeDefaultFlag : 0) |',1),
     ('	t.dynamicRange = kIODynamicRangeSDR;\n	return kIOReturnSuccess;\n','	t.dynamicRange = kIODynamicRangeSDR;\n	if (isTurned(displayMode)) info->flags = 0;\n	return kIOReturnSuccess;\n',1),
-    ('static constexpr unsigned int kLinuxChan = 4;','extern volatile bool bladePanelTurned;\nvolatile bool bladePanelTurned;            // BladeMetal.cpp copies a turned screen\'s pictures: CoreDisplay draws into them again too soon\nstatic constexpr unsigned int kLinuxChan = 4;',1),
+    ('static constexpr unsigned int kLinuxChan = 4;','#include "pointer_turn.h"\nextern volatile bool bladePanelTurned;\nvolatile bool bladePanelTurned;            // BladeMetal.cpp copies a turned screen\'s pictures: CoreDisplay draws into them again too soon\nstatic constexpr unsigned int kLinuxChan = 4;',1),
 )
 
 def kext(folder,surface=False):
