@@ -636,7 +636,7 @@ edit('src/loader/macho.c',
 ('        if (!next) return HAO_EXPORT_NONE;\n        p = next;','        if (!next || empty > 64) return HAO_EXPORT_NONE;\n        p = next;'))
 
 # --- features of an ARM processor that the translator really has: every ARM program may know them (Qt ends without them). They do not name
-# an architecture, so macOS's own helpers still see the real machine in hw.machine, hw.cputype and hw.optional.arm64.
+# an architecture, so macOS's own helpers still see the real machine in hw.machine, hw.cputype and hw.optional.arm64. (Programs from elsewhere: see "What an ARM program is told" below.)
 edit('src/translate/hostcpu.c',
 ('    {"hw.optional.floatingpoint", 1, NULL, true},\n    {"hw.optional.neon", 1, NULL, true},\n','''    {"hw.optional.floatingpoint", 1, NULL, false},
     {"hw.optional.neon", 1, NULL, false},
@@ -1021,18 +1021,35 @@ static int leaf_cmp(const void *a, const void *b) { return strcmp(a, *(const cha
 static bool leaf_name(const char *gname)
 {
     static const char *const names[] = {   /* sorted (strcmp) */
-        "__bzero", "__error", "__exp10", "__exp10f",
-        "acos", "acosf", "asin", "asinf", "atan", "atan2", "atan2f", "atanf", "atoi", "atol", "atoll", "bcmp", "bcopy", "bzero",
-        "calloc", "cbrt", "cbrtf", "ceil", "ceilf", "clock_gettime_nsec_np", "cos", "cosf", "cosh", "coshf",
-        "dispatch_semaphore_signal", "erf", "erff", "exp", "exp2", "exp2f", "expf", "expm1", "expm1f", "floor", "floorf", "fmax", "fmaxf", "fmin", "fminf",
-        "fmod", "fmodf", "free", "frexp", "frexpf", "getpid", "hypot", "hypotf", "ldexp", "ldexpf", "llround", "llroundf", "log", "log10", "log10f",
-        "log1p", "log1pf", "log2", "log2f", "logf", "lrint", "lrintf", "lround", "lroundf", "mach_absolute_time", "mach_continuous_time", "malloc",
-        "malloc_size", "memchr", "memcmp", "memcpy", "memmem", "memmove", "memset", "memset_pattern16", "memset_pattern4", "memset_pattern8", "modf", "modff",
-        "nearbyint", "nearbyintf", "os_unfair_lock_lock", "os_unfair_lock_unlock", "posix_memalign", "pow", "powf",
-        "pthread_getspecific", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_rwlock_rdlock", "pthread_rwlock_unlock", "pthread_rwlock_wrlock",
-        "pthread_self", "realloc", "rint", "rintf", "round", "roundf", "sin", "sinf", "sinh", "sinhf", "sqrt", "sqrtf", "stpcpy", "strcasecmp", "strcat",
-        "strchr", "strcmp", "strcpy", "strcspn", "strlcat", "strlcpy", "strlen", "strncasecmp", "strncat", "strncmp", "strncpy", "strnlen", "strpbrk",
-        "strrchr", "strspn", "strstr", "strtod", "strtof", "strtol", "strtoll", "strtoul", "strtoull", "tan", "tanf", "tanh", "tanhf", "trunc", "truncf", "wcslen",
+        "___mb_cur_max", "___runetype", "___tolower", "___toupper", "__bzero", "__cospi", "__cospif", "__error", "__exp10", "__exp10f", "__maskrune", "__mb_cur_max",
+        "__memccpy_chk", "__memcpy_chk", "__memmove_chk", "__memset_chk", "__runetype", "__sincos", "__sincosf", "__sinpi", "__sinpif", "__stpcpy_chk", "__stpncpy_chk",
+        "__strcat_chk", "__strcpy_chk", "__strlcat_chk", "__strlcpy_chk", "__strncat_chk", "__strncpy_chk", "__tanpi", "__tanpif", "__tolower", "__toupper", "acos",
+        "acosf", "acosh", "acoshf", "aligned_alloc", "arc4random", "arc4random_buf", "arc4random_uniform", "asin", "asinf", "asinh", "asinhf", "atan", "atan2", "atan2f",
+        "atanf", "atanh", "atanhf", "atof", "atoi", "atol", "atoll", "bcmp", "bcopy", "btowc", "bzero", "calloc", "cbrt", "cbrtf", "ceil", "ceilf", "clock",
+        "clock_gettime", "clock_gettime_nsec_np", "copysign", "copysignf", "cos", "cosf", "cosh", "coshf", "digittoint", "dispatch_semaphore_signal", "drand48",
+        "erand48", "erf", "erfc", "erfcf", "erff", "exp", "exp2", "exp2f", "expf", "expm1", "expm1f", "fabs", "fabsf", "fdim", "fdimf", "ffs", "ffsl", "ffsll", "floor",
+        "floorf", "fls", "flsl", "flsll", "fma", "fmaf", "fmax", "fmaxf", "fmin", "fminf", "fmod", "fmodf", "free", "frexp", "frexpf", "getegid", "getenv", "geteuid",
+        "getgid", "getpid", "getppid", "gettimeofday", "getuid", "gmtime_r", "hypot", "hypotf", "ilogb", "ilogbf", "index", "isalnum", "isalpha", "isblank", "iscntrl",
+        "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace", "isupper", "iswalnum", "iswalpha", "iswblank", "iswcntrl", "iswctype", "iswdigit", "iswgraph",
+        "iswlower", "iswprint", "iswpunct", "iswspace", "iswupper", "iswxdigit", "isxdigit", "j0", "j1", "ldexp", "ldexpf", "lgamma", "lgamma_r", "lgammaf", "llrint",
+        "llrintf", "llround", "llroundf", "log", "log10", "log10f", "log1p", "log1pf", "log2", "log2f", "logb", "logbf", "logf", "lrand48", "lrint", "lrintf", "lround",
+        "lroundf", "mach_absolute_time", "mach_approximate_time", "mach_continuous_approximate_time", "mach_continuous_time", "malloc", "malloc_good_size", "malloc_size",
+        "mblen", "mbrlen", "mbrtowc", "mbrtowc_l", "mbsinit", "mbsnrtowcs", "mbsrtowcs", "mbstowcs", "mbtowc", "memccpy", "memchr", "memcmp", "memcpy", "memmem",
+        "memmove", "memrchr", "memset", "memset_pattern16", "memset_pattern4", "memset_pattern8", "memset_s", "modf", "modff", "mrand48", "nearbyint", "nearbyintf",
+        "nextafter", "nextafterf", "os_unfair_lock_assert_owner", "os_unfair_lock_lock", "os_unfair_lock_lock_with_options", "os_unfair_lock_unlock", "posix_memalign",
+        "pow", "powf", "pthread_cond_broadcast", "pthread_cond_signal", "pthread_equal", "pthread_getspecific", "pthread_mach_thread_np", "pthread_main_np",
+        "pthread_mutex_destroy", "pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_trylock", "pthread_mutex_unlock", "pthread_rwlock_rdlock",
+        "pthread_rwlock_tryrdlock", "pthread_rwlock_trywrlock", "pthread_rwlock_unlock", "pthread_rwlock_wrlock", "pthread_self", "pthread_setspecific",
+        "pthread_threadid_np", "rand", "rand_r", "random", "realloc", "remainder", "remainderf", "remquo", "remquof", "rindex", "rint", "rintf", "round", "roundf",
+        "scalbln", "scalblnf", "scalbn", "scalbnf", "sched_yield", "sin", "sinf", "sinh", "sinhf", "sqrt", "sqrtf", "srand", "srand48", "srandom", "stpcpy", "stpncpy",
+        "strcasecmp", "strcasecmp_l", "strcasestr", "strcat", "strchr", "strcmp", "strcoll", "strcoll_l", "strcpy", "strcspn", "strdup", "strerror_r", "strlcat",
+        "strlcpy", "strlen", "strncasecmp", "strncasecmp_l", "strncat", "strncmp", "strncpy", "strndup", "strnlen", "strnstr", "strpbrk", "strrchr", "strsep", "strspn",
+        "strstr", "strtod", "strtod_l", "strtof", "strtof_l", "strtoimax", "strtok", "strtok_r", "strtol", "strtol_l", "strtoll", "strtoll_l", "strtoul", "strtoul_l",
+        "strtoull", "strtoull_l", "strtoumax", "strxfrm", "strxfrm_l", "tan", "tanf", "tanh", "tanhf", "tgamma", "tgammaf", "time", "timegm", "timingsafe_bcmp",
+        "tolower", "toupper", "towlower", "towupper", "trunc", "truncf", "valloc", "wcrtomb", "wcrtomb_l", "wcscasecmp", "wcscat", "wcschr", "wcscmp", "wcscoll",
+        "wcscpy", "wcscspn", "wcslcat", "wcslcpy", "wcslen", "wcsncasecmp", "wcsncat", "wcsncmp", "wcsncpy", "wcsnlen", "wcsnrtombs", "wcspbrk", "wcsrchr", "wcsrtombs",
+        "wcsspn", "wcsstr", "wcstod", "wcstol", "wcstoll", "wcstombs", "wcstoul", "wcstoull", "wcswidth", "wcsxfrm", "wctob", "wctomb", "wctype", "wcwidth", "wmemchr",
+        "wmemcmp", "wmemcpy", "wmemmove", "wmemset", "y0", "y1",
     };
     char n[40];
     if (!gname || *gname != '_') return false;
@@ -1141,3 +1158,1593 @@ static bool native_sym(void *h, const char *name, bool flat, uint64_t *addr)
 {
 '''),
 ('    if (!p) return false;\n    if (hao_ffi_native(name, p, addr)) {\n','    if (!p) return false;\n    if (!strcmp(name, "__os_feature_enabled_impl") && p != (void *)feature_enabled) { feature_real = p; p = feature_enabled; }\n    if (hao_ffi_native(name, p, addr)) {\n'))
+# --- Chromium's programs (Antigravity and every other Electron app, 26 December) bring their own memory allocator, guest code with a lock that must not be taken twice by one thread. When it
+# calls the lock's function while it holds that lock, our name lookup must not allocate: the note for dlerror was made with calloc on every thread's first lookup, and a lookup that fails makes
+# dyld write an error text. Every helper process died of it ("Trying to recursively lock an os_unfair_lock"). So: no note without an error, its memory from the kernel, and no question to
+# dyld for a name that no loaded library has.
+edit('src/loader/native_bundle_identity.c',
+('#include <string.h>\n','#include <string.h>\n#include <sys/mman.h>\n'),
+('static void error_init(void) { pthread_key_create(&error_key, free); }\nstatic struct error_state *error_state(void)\n','static void error_free(void *s) { munmap(s, sizeof(struct error_state)); }\nstatic void error_init(void) { pthread_key_create(&error_key, error_free); }\nstatic struct error_state *error_state(bool make)\n'),
+('    if (!s) { s = calloc(1, sizeof *s); if (s) pthread_setspecific(error_key, s); }\n','''    if (!s && make) {
+        s = mmap(NULL, sizeof *s, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (s == MAP_FAILED) return NULL;
+        pthread_setspecific(error_key, s);
+    }
+'''),
+('    struct error_state *s = error_state();\n    if (s) { s->pending','    struct error_state *s = error_state(text != NULL);\n    if (s) { s->pending'),
+('        struct error_state *s = error_state();\n        if (s && s->pending)','        struct error_state *s = error_state(false);\n        if (s && s->pending)'))
+edit('src/loader/runtime.c',('''    void *v = dlsym(RTLD_DEFAULT, name);
+    if (v) __atomic_store_n(site, v, __ATOMIC_RELAXED);
+    else if (!hao_native_exported(name)) __atomic_store_n(none, g, __ATOMIC_RELAXED);
+''','''    void *v = NULL;
+    if (!hao_native_exported(name)) __atomic_store_n(none, g, __ATOMIC_RELAXED);
+    else if ((v = dlsym(RTLD_DEFAULT, name))) __atomic_store_n(site, v, __ATOMIC_RELAXED);
+'''))
+# --- A thread that blocks SIGSEGV and SIGBUS and then calls the app's ARM code spins for ever: that call arrives as a fault, and macOS runs a fault again whose signal is blocked. Mesa blocks
+# every signal while it makes a thread (u_thread.c), and Chromium takes pthread_create over: Antigravity's main program and its graphics helper each lost whole cores to it, and their Metal
+# device never came. So those two stay open when an Intel library blocks signals. What the app itself asks for (it comes through libhao) and libhao's own calls are unchanged.
+edit('src/loader/process_identity.c',
+('typedef void (*mask_hook_t)(int blocked);\n','typedef void (*mask_hook_t)(int blocked);\nstatic void libhao_find(const void *fn);\n'),
+('static bool sync_masked(const sigset_t *m) {','''static uintptr_t libhao_lo, libhao_hi;
+static void libhao_find(const void *fn)
+{
+    Dl_info d;
+    unsigned long size = 0;
+    if (!fn || !dladdr(fn, &d) || !d.dli_fbase || !getsegmentdata((const struct mach_header_64 *)d.dli_fbase, "__TEXT", &size)) return;
+    libhao_hi = (uintptr_t)d.dli_fbase + size;
+    __atomic_store_n(&libhao_lo, (uintptr_t)d.dli_fbase, __ATOMIC_RELEASE);
+}
+/* the set an Intel library may block: *room, or set itself */
+static const sigset_t *open_faults(int how, const sigset_t *set, sigset_t *room, const void *from)
+{
+    uintptr_t lo = __atomic_load_n(&libhao_lo, __ATOMIC_ACQUIRE), at = (uintptr_t)from;
+    if (!set || !lo || (at >= lo && at < libhao_hi) || (how != SIG_BLOCK && how != SIG_SETMASK)) return set;
+    *room = *set & ~(sigset_t)(sigmask(SIGSEGV) | sigmask(SIGBUS));
+    return room;
+}
+
+static bool sync_masked(const sigset_t *m) {'''),
+('    atomic_store(&handler_hook, hfn);\n    atomic_store(&mask_hook, fn);\n','    atomic_store(&handler_hook, hfn);\n    atomic_store(&mask_hook, fn);\n    libhao_find((const void *)fn);\n'),
+('    sigset_t s, o;\n    if (set) s = *set;   /* oset may be set */\n','    sigset_t s, o, open;\n    set = open_faults(how, set, &open, __builtin_return_address(0));\n    if (set) s = *set;   /* oset may be set */\n'),
+('    sigset_t s, o;\n    if (set) s = *set;\n    int r = sigprocmask(','    sigset_t s, o, open;\n    set = open_faults(how, set, &open, __builtin_return_address(0));\n    if (set) s = *set;\n    int r = sigprocmask('))
+# --- Prepared translations for programs that do not say where their functions start. Electron's 200 MB framework (every Electron app) has no LC_FUNCTION_STARTS, so nothing at all was
+# prepared and each of an app's 7 to 9 processes translated the same code again at every start. The starts are found from the code itself: what follows a jump, return or trap, and every
+# target of a call. A program too large for one file keeps what fits (learned addresses first) in place of nothing.
+edit('src/translate/jit.c',('''    for (size_t k = im->nfstarts; k-- > 0;) PUSH(im->fstarts[k]);
+''','''    if (!im->nfstarts) {
+        for (int r = im->ncode; r-- > 0;) {
+            const uint64_t lo = (im->code_lo[r] + 3) & ~3ull, hi = im->code_hi[r] & ~3ull;
+            for (uint64_t a = hi; a > lo + 4;) {   /* highest first: taken in address order */
+                a -= 4;
+                uint32_t before, w;
+                memcpy(&w, (const void *)(uintptr_t)a, 4);
+                if (!w || w == 0xd503201f) continue;
+                memcpy(&before, (const void *)(uintptr_t)(a - 4), 4);
+                bool begins = !before || before == 0xd503201f || (before & 0xfc000000) == 0x14000000 ||
+                              (before & 0xfffffc1f) == 0xd65f0000 || (before & 0xfffffc1f) == 0xd61f0000 ||
+                              (before & 0xffe0001f) == 0xd4200000 || (before & 0xfffffbff) == 0xd65f0bff;
+                if (begins) PUSH(a);
+                if ((w & 0xfc000000) == 0x94000000) {
+                    int64_t to = (int64_t)(int32_t)(w << 6) >> 4;
+                    PUSH(a + (uint64_t)to);
+                }
+                if (oom) goto oom;
+            }
+        }
+    }
+    for (size_t k = im->nfstarts; k-- > 0;) PUSH(im->fstarts[k]);
+'''),
+('''    while (nwork) {
+        uint64_t pc = work[--nwork];
+        uint32_t insns[MAX_BLOCK_INSNS];
+''','''    const size_t most = im->nfstarts ? SIZE_MAX : (size_t)AOT_SWEEP_MB << 20;
+    while (nwork) {
+        if (xb_len(&t.b) + 24 * nents > most) {
+            fprintf(stderr, "hao-aot: %s: %zu starts left out, the file is full\\n", im->path, nwork);
+            break;
+        }
+        uint64_t pc = work[--nwork];
+        uint32_t insns[MAX_BLOCK_INSNS];
+'''),
+('static int aot_generate(hao_image *im,','#define AOT_SWEEP_MB 1600   /* code, block and link records: under HAO_AOT_MAX_FILE */\nstatic int aot_generate(hao_image *im,'))
+# Test builds only (tools/hao_build.py with HAO_EXTRA=-DBLADE_TEST_AOT="/a/folder"): prepared translations are read from a folder of ours too. Never in a build that ships.
+edit('src/aot/aot_policy.c',('''    snprintf(out[k].path, sizeof out[k].path, "%s", HAO_AOT_SYS_DIR);
+    out[k].kind = HAO_AOT_SYS;
+''','''#ifdef BLADE_TEST_AOT
+    snprintf(out[k].path, sizeof out[k].path, "%s", BLADE_TEST_AOT);
+    out[k].kind = HAO_AOT_EXPLICIT;
+#else
+    snprintf(out[k].path, sizeof out[k].path, "%s", HAO_AOT_SYS_DIR);
+    out[k].kind = HAO_AOT_SYS;
+#endif
+'''))
+# --- Large prepared files load at once. Every process read a whole file to check it (656 MB for Antigravity's language server) and sorted an index of millions of entries, for seconds at
+# every start. The sorted index is now part of the file and shared by all, and a file in the system's own folder (only root can write there; the job that makes the files checks each one whole)
+# is not read through again. A file may be larger than 1 GB: Electron needs it.
+edit('include/hao/aot.h',('#define HAO_AOT_VERSION 10','#define HAO_AOT_VERSION 11   /* v11: hdr | ents | links | by[nblocks] (block indices by guest_off) | code */'),
+('#define HAO_AOT_MAX_FILE (1024ull << 20)','#define HAO_AOT_MAX_FILE (1800ull << 20)'),
+('    const uint8_t *code_id;\n    uint64_t cpu;\n','    const uint8_t *code_id;\n    uint64_t cpu;\n    bool sealed;             /* from a folder only root writes: its payload is not read through */\n'),
+('    const hao_aot_link *links;\n    const uint8_t *code;','    const hao_aot_link *links;\n    const uint32_t *by;\n    const uint8_t *code;'))
+edit('src/aot/aot_policy.c',('links_sz = (uint64_t)h.nlinks * sizeof(hao_aot_link);\n','links_sz = (uint64_t)h.nlinks * sizeof(hao_aot_link), by_sz = (uint64_t)h.nblocks * 4;\n'),
+('__builtin_add_overflow(total, links_sz, &total) ||\n','__builtin_add_overflow(total, links_sz, &total) || __builtin_add_overflow(total, by_sz, &total) ||\n'),
+('    if (hao_aot_file_hash(b, size) != h.payload_hash) REJ("payload hash mismatch");\n','    if (!x->sealed && hao_aot_file_hash(b, size) != h.payload_hash) REJ("payload hash mismatch");\n'),
+('    const uint8_t *code = payload + ents_sz + links_sz;\n    for (uint32_t k = 0; k < h.nblocks; k++) {','''    const uint32_t *by = (const uint32_t *)(const void *)(payload + ents_sz + links_sz);
+    const uint8_t *code = payload + ents_sz + links_sz + by_sz;
+    for (uint32_t k = 0; k < h.nblocks && !x->sealed; k++) {
+        if (by[k] >= h.nblocks || (k && ents[by[k]].guest_off <= ents[by[k - 1]].guest_off)) REJ("block index %u out of order", k);
+    }
+    for (uint32_t k = 0; k < h.nblocks && !x->sealed; k++) {'''),
+('    for (uint32_t k = 0; k < h.nlinks; k++) {\n        uint64_t s = links[k].site;','    for (uint32_t k = 0; k < h.nlinks && !x->sealed; k++) {\n        uint64_t s = links[k].site;'),
+('    for (uint64_t k = 0, prev = 0; k < nl; k++) {','    for (uint64_t k = 0, prev = 0; k < nl && !x->sealed; k++) {'),
+('v->links = links; v->code = code;','v->links = links; v->by = by; v->code = code;'))
+edit('src/translate/jit.c',('#define CODE_MB_MAX 1024 ','#define CODE_MB_MAX 1900 '),('#define CODE_MB_DEFAULT 1024 ','#define CODE_MB_DEFAULT 1900 '),
+('    const size_t maxbuf = (size_t)1 << 30;','    const size_t maxbuf = (size_t)1600 << 20;'),
+('    uint32_t *by_guest;        /*','    const uint32_t *by_guest;  /*'),
+('''    uint32_t *by = malloc((size_t)nb * sizeof *by);
+    uint8_t *filled = calloc(nb, 1);
+    if (!z || !by || !filled) { free(z); free(by); free(filled); snprintf(why, n, "out of memory for its index"); return false; }
+    for (uint32_t k = 0; k < nb; k++) by[k] = k;
+    qsort_r(by, nb, sizeof *by, (void *)v->ents, aot_cmp_guest);
+''','''    const uint32_t *by = v->by;   /* in the file, which stays mapped */
+    uint8_t *filled = calloc(nb, 1);
+    if (!z || !filled) { free(z); free(filled); snprintf(why, n, "out of memory for its index"); return false; }
+'''),
+('        free(by); free(filled); free(z);','        free(filled); free(z);'),
+('static bool aot_lazy_ok(const hao_aot_view *v)\n{','static bool aot_lazy_ok(const hao_aot_view *v, bool sealed)\n{'),
+('    for (uint32_t k = 0; k < nl; k++) {\n        const hao_aot_link *l = &v->links[k];\n        if ((uint64_t)l->site + 4 > cs','    for (uint32_t k = 0; k < nl && !sealed; k++) {\n        const hao_aot_link *l = &v->links[k];\n        if ((uint64_t)l->site + 4 > cs'),
+('mapped && aot_lazy_ok(&v);','mapped && aot_lazy_ok(&v, x.sealed);'),
+('        bool mapped = true;\n        uint8_t *buf = aot_map_file(fd, fsz);\n','''        bool mapped = true;
+        uint8_t *buf = aot_map_file(fd, fsz);
+#ifdef BLADE_TEST_AOT
+        x.sealed = buf != NULL;
+#else
+        x.sealed = buf && dirs[d].kind == HAO_AOT_SYS_RO && st.st_uid == 0;
+#endif
+'''),
+('    h.file_size = sizeof h + nents * sizeof *ents + nl * sizeof *links + h.code_size;','    h.file_size = sizeof h + nents * (sizeof *ents + 4) + nl * sizeof *links + h.code_size;'),
+('    memcpy(q, links, nl * sizeof *links); q += nl * sizeof *links;\n','    memcpy(q, links, nl * sizeof *links); q += nl * sizeof *links;\n    for (size_t e = 0; e < nents; e++, q += 4) { uint32_t i = (uint32_t)sorted[e]; memcpy(q, &i, 4); }\n'))
+# --- The allocator of Chromium programs: hao/zone.inc.
+(out/'src/bridge/abi/zone.inc').write_text((Path(__file__).resolve().parent/'zone.inc').read_text())
+edit('src/bridge/abi/ioreg.c',('static const char *const names[] = {\n    "_IORegistryEntryCreateCFProperty"','#include "zone.inc"\n\nstatic const char *const names[] = {\n    "_IORegistryEntryCreateCFProperty"'))
+edit('src/bridge/abi/interpose.c',('    {hao_ioreg_interpose, hao_ioreg_interpose_names},\n','    {hao_ioreg_interpose, hao_ioreg_interpose_names},\n    {hao_zone_interpose, hao_zone_interpose_names},\n'),
+('extern bool hao_objc_interpose(const char *, uint64_t *);\n','extern bool hao_objc_interpose(const char *, uint64_t *);\nextern bool hao_zone_interpose(const char *, uint64_t *);\nextern void hao_zone_interpose_names(hao_name_fn cb, void *ctx);\n'))
+# --- FJCVTZS, ARM's instruction for JavaScript numbers (double to a wrapped 32-bit integer): nearly every calculation of a script uses it, and each took a call into the interpreter (40 ns).
+# CVTTSD2SI answers for results that fit, with ARM's exception flags; a larger number up to 2^95 is wrapped with integer shifts, with the invalid flag that CVTTSD2SI raised. NaN, infinity, a flushed
+# denormal and the smallest integer go to the interpreter as before. Z says the result is the operand exactly (and not -0). tests/jcvt.c compares both ways.
+edit('src/translate/jit.c',('''    if ((i & 0x7F3EFC00) == 0x1E380000) {            /* FCVTZS / FCVTZU (scalar, integer) */
+''','''    if ((i & 0xFFFFFC00) == 0x1E7E0000) { fp_jcvt_z(t, i, pc); return true; }
+    if ((i & 0x7F3EFC00) == 0x1E380000) {            /* FCVTZS / FCVTZU (scalar, integer) */
+'''),
+('''static void fp_to_int_z(tctx *t, uint32_t i, uint64_t pc)
+{''','''static void fp_jcvt_z(tctx *t, uint32_t i, uint64_t pc)
+{
+    unsigned rd = BITS(i, 4, 0), rn = BITS(i, 9, 5);
+    bool flags = t->live_out[t->idx];
+    fl_clobber(t);
+    fp_load(t, 0, rn, 1);
+    x_sse_rr(&t->b, 0xF2, 0x2C, 0, RAX, 0);                    /* cvttsd2si eax: IE as IOC, PE as IXC */
+    x_alu_ri(&t->b, XCMP, 0, RAX, 1);
+    size_t large = x_jcc32(&t->b, XCC_O);                      /* the integer indefinite */
+    x_test_rr(&t->b, 0, RAX, RAX);
+    size_t nonzero = x_jcc8(&t->b, XCC_NE);
+    x_mov_ld(&t->b, 8, RCX, VR(rn));
+    x_alu_rr(&t->b, XADD, 1, RCX, RCX);
+    size_t zero = x_jcc8(&t->b, XCC_E);
+    x_shift_ri(&t->b, XSHR, 1, RCX, 53);
+    size_t denormal = x_jcc32(&t->b, XCC_E);
+    x_patch8(&t->b, nonzero, xb_len(&t->b));
+    x_patch8(&t->b, zero, xb_len(&t->b));
+    if (flags) {
+        x_sse_rr(&t->b, 0x66, 0xEF, 0, 1, 1);
+        x_sse_rr(&t->b, 0xF2, 0x2A, 0, 1, RAX);                /* cvtsi2sd xmm1, eax: exact */
+        xb_u8(&t->b, 0x66); xb_u8(&t->b, 0x48); xb_u8(&t->b, 0x0F); xb_u8(&t->b, 0x7E); xb_u8(&t->b, 0xCA);   /* movq rdx, xmm1 */
+        x_alu_rm(&t->b, XCMP, 1, RDX, VR(rn));
+        x_setcc(&t->b, XCC_E, RDX);
+        x_movzx8_rr(&t->b, RDX, RDX);
+        x_shift_ri(&t->b, XSHL, 0, RDX, 14);                   /* HAO_FL_ZF */
+        x_lea(&t->b, 0, RDX, xm(RDX, HAO_FL_BASE | HAO_FL_CF));   /* N = C = V = 0 */
+        x_mov_st(&t->b, 8, FLAGS, RDX);
+    }
+    size_t store = x_jmp32(&t->b);
+
+    x_patch32(&t->b, large, xb_len(&t->b));
+    x_mov_ld(&t->b, 8, RSI, VR(rn));
+    x_mov_rr(&t->b, 1, RCX, RSI);
+    x_alu_rr(&t->b, XADD, 1, RCX, RCX);
+    x_shift_ri(&t->b, XSHR, 1, RCX, 53);
+    x_alu_ri(&t->b, XSUB, 0, RCX, 1075 - 21);                  /* from 2^31 on */
+    x_alu_ri(&t->b, XCMP, 0, RCX, 63);
+    size_t special = x_jcc32(&t->b, XCC_A);
+    x_mov_rr(&t->b, 1, RAX, RSI);
+    x_shift_ri(&t->b, XSHL, 1, RAX, 12);
+    x_shift_ri(&t->b, XSHR, 1, RAX, 12);
+    x_mov_ri(&t->b, RDX, 1ull << 52);
+    x_alu_rr(&t->b, XXOR, 1, RAX, RDX);   /* the bit is clear */
+    x_shift_cl(&t->b, XSHL, 1, RAX);
+    x_shift_ri(&t->b, XSHR, 1, RAX, 21);                       /* the low 32 bits: the magnitude, truncated */
+    x_shift_ri(&t->b, XSAR, 1, RSI, 63);
+    x_alu_rr(&t->b, XXOR, 0, RAX, RSI);
+    x_alu_rr(&t->b, XSUB, 0, RAX, RSI);
+    x_alu_ri(&t->b, XCMP, 0, RAX, 1);
+    size_t least = x_jcc32(&t->b, XCC_O);                      /* perhaps -2^31 itself, which fits */
+    if (flags) x_mov_mi(&t->b, 8, FLAGS, HAO_FL_BASE | HAO_FL_CF);
+    x_patch32(&t->b, store, xb_len(&t->b));
+    stx(t, rd, RAX, false);
+    size_t done = x_jmp32(&t->b);
+    x_patch32(&t->b, denormal, xb_len(&t->b));
+    x_patch32(&t->b, special, xb_len(&t->b));
+    x_patch32(&t->b, least, xb_len(&t->b));
+    helper(t, i, pc, true);
+    if (!t->dry) st_helper--;                                  /* counted as native */
+    x_patch32(&t->b, done, xb_len(&t->b));
+}
+static void fp_to_int_z(tctx *t, uint32_t i, uint64_t pc)
+{'''))
+# The same for what the program itself blocks: Node.js (every Electron app) blocks all signals, makes a thread and puts them back. That thread's first instruction is ARM code, so it faulted for
+# ever: one core lost from the first second, and the thread never ran. SIGSEGV and SIGBUS now stay open for the program's calls too; what it asked for is kept per thread and given back
+# when it reads its mask. libhao's own short critical sections block them as before. tests/arm_masked_thread.c.
+edit('src/loader/process_identity.c',('static uintptr_t libhao_lo, libhao_hi;\n','static uintptr_t libhao_lo, libhao_hi, guest_call;   /* guest_call: hao_native_call, from which the program calls */\nstatic pthread_key_t wish_key;\n'),
+('    libhao_hi = (uintptr_t)d.dli_fbase + size;\n','''    libhao_hi = (uintptr_t)d.dli_fbase + size;
+    uintptr_t g = (uintptr_t)dlsym(RTLD_DEFAULT, "hao_native_call");
+    if (g >= (uintptr_t)d.dli_fbase && g < libhao_hi && pthread_key_create(&wish_key, NULL) == 0) guest_call = g;
+'''),
+('/* the set an Intel library may block: *room, or set itself */\n','''/* The program's own call? Its fault signals as it last set them: 1 SIGSEGV, 2 SIGBUS */
+static bool guest_caller(const void *from)
+{
+    uintptr_t at = (uintptr_t)from;
+    return __atomic_load_n(&libhao_lo, __ATOMIC_ACQUIRE) && guest_call && at >= guest_call && at - guest_call < 0x400;
+}
+static unsigned fault_bits(const sigset_t *m) { return (sigismember(m, SIGSEGV) == 1 ? 1u : 0) | (sigismember(m, SIGBUS) == 1 ? 2u : 0); }
+static void wish_answer(int how, const sigset_t *asked, sigset_t *oset)
+{
+    unsigned was = (unsigned)(uintptr_t)pthread_getspecific(wish_key), now = was;
+    if (oset) *oset |= (sigset_t)((was & 1 ? sigmask(SIGSEGV) : 0) | (was & 2 ? sigmask(SIGBUS) : 0));
+    if (!asked) return;
+    unsigned a = fault_bits(asked);
+    now = how == SIG_BLOCK ? was | a : how == SIG_UNBLOCK ? was & ~a : a;
+    if (now != was) pthread_setspecific(wish_key, (void *)(uintptr_t)now);
+}
+/* the set an Intel library or the program may block: *room, or set itself */
+'''),
+('    if (!set || !lo || (at >= lo && at < libhao_hi) ||','    if (!set || !lo || (at >= lo && at < libhao_hi && !guest_caller(from)) ||'),
+('''    sigset_t s, o, open;
+    set = open_faults(how, set, &open, __builtin_return_address(0));
+    if (set) s = *set;   /* oset may be set */
+''','''    sigset_t s, o, open, asked;
+    const bool guest = guest_caller(__builtin_return_address(0)), sets = set != NULL;
+    if (set) asked = *set;
+    set = open_faults(how, set, &open, __builtin_return_address(0));
+    if (set) s = *set;   /* oset may be set */
+'''),
+('''    int r = pthread_sigmask(how, set, oset ? oset : &o);
+    if (r == 0 && set) mask_note(how, &s, oset ? oset : &o);
+''','''    int r = pthread_sigmask(how, set, oset ? oset : &o);
+    if (r == 0 && set) mask_note(how, &s, oset ? oset : &o);
+    if (r == 0 && guest) wish_answer(how, sets ? &asked : NULL, oset);
+'''),
+('''    sigset_t s, o, open;
+    set = open_faults(how, set, &open, __builtin_return_address(0));
+    if (set) s = *set;
+''','''    sigset_t s, o, open, asked;
+    const bool guest = guest_caller(__builtin_return_address(0)), sets = set != NULL;
+    if (set) asked = *set;
+    set = open_faults(how, set, &open, __builtin_return_address(0));
+    if (set) s = *set;
+'''),
+('''    int r = sigprocmask(how, set, oset ? oset : &o);
+    if (r == 0 && set) mask_note(how, &s, oset ? oset : &o);
+''','''    int r = sigprocmask(how, set, oset ? oset : &o);
+    if (r == 0 && set) mask_note(how, &s, oset ? oset : &o);
+    if (r == 0 && guest) wish_answer(how, sets ? &asked : NULL, oset);
+'''))
+# --- Prepared code is run where it lies. It was copied into each process piece by piece as it was first reached (27 us a piece, 100000 pieces in one of Antigravity's page programs, each time
+# with a write mapping made and removed), and every process kept its own copy. The file's code now starts on a page of its own, and a file from the system's own folder is mapped executable over
+# the space kept for it in the code cache: nothing is copied, links are whole from the start, and all processes share the pages. The first page (the image's address) stays a private one.
+# Refused by a program with library validation, and not for a file with Swift literals, which are filled in per process: those are copied as before.
+edit('src/aot/aot_policy.c',('by_sz = (uint64_t)h.nblocks * 4;\n','by_sz = (uint64_t)h.nblocks * 4;\n    by_sz += -(sizeof h + ents_sz + links_sz + by_sz) & 4095;   /* the code starts on a page */\n'))
+edit('src/translate/jit.c',('    uint8_t *filled;           /* per block:','    bool direct;               /* the file itself is mapped executable: every block is there */\n    uint8_t *filled;           /* per block:'),
+('static bool aot_lazy_install(hao_image *im, const hao_aot_view *v, const uint8_t *file, uint64_t file_size, char *why, size_t n)','static bool aot_lazy_install(hao_image *im, const hao_aot_view *v, const uint8_t *file, uint64_t file_size, int fd, char *why, size_t n)'),
+('nb, v->hdr->nlinks, by, filled};','nb, v->hdr->nlinks, by, false, filled};'),
+('cache_full, __ATOMIC_ACQUIRE)) code = cache_alloc((size_t)z->cs);\n','''cache_full, __ATOMIC_ACQUIRE)) code = cache_alloc((size_t)z->cs + (fd >= 0 ? 2 * WX_PAGE : 0));
+    if (code && fd >= 0) {
+        const uint64_t at = (uint64_t)(v->code - file);
+        code = (uint8_t *)(((uintptr_t)code + WX_PAGE - 1) & ~(uintptr_t)(WX_PAGE - 1));
+        z->direct = z->cs > WX_PAGE && !v->nlits && !(at & (WX_PAGE - 1)) && v->ents[0].code_off >= WX_PAGE && !wx_rosetta &&
+                    mmap(code + WX_PAGE, (size_t)z->cs - WX_PAGE, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_FIXED, fd, (off_t)(at + WX_PAGE)) == code + WX_PAGE;
+    }
+'''),
+('    if (!z->filled[i] && !aot_lazy_fill(z, i)) return NULL;','    if (!z->direct && !z->filled[i] && !aot_lazy_fill(z, i)) return NULL;'),
+('    if (!z) return false;\n    bool handled = false;\n','    if (!z) return false;\n    if (z->direct) return true;      /* its links are whole; what the file does not have is reached through the dispatcher */\n    bool handled = false;\n'),
+('        if (!__atomic_load_n(&z->filled[lo], __ATOMIC_ACQUIRE)) return false;','        if (!z->direct && !__atomic_load_n(&z->filled[lo], __ATOMIC_ACQUIRE)) return false;'),
+('        close(fd);\n        if (!buf) { aot_reject(dirs[d].path, name, st.st_size','        if (!buf) close(fd);\n        if (!buf) { aot_reject(dirs[d].path, name, st.st_size'),
+('        if (r != 0) { aot_free_all(buf, fsz); aot_reject(dirs[d].path, name, why); continue; }\n','        if (r != 0) { close(fd); aot_free_all(buf, fsz); aot_reject(dirs[d].path, name, why); continue; }\n'),
+('            aot_free_all(buf, fsz);\n            __atomic_fetch_add(&st_aot_rejected','            close(fd);\n            aot_free_all(buf, fsz);\n            __atomic_fetch_add(&st_aot_rejected'),
+('aot_lazy_install(im, &v, buf, fsz, why, sizeof why) : aot_install(im, &v, why, sizeof why);\n','aot_lazy_install(im, &v, buf, fsz, x.sealed ? fd : -1, why, sizeof why) : aot_install(im, &v, why, sizeof why);\n        close(fd);\n'),
+('lazy ? ", each block copied in when it first runs" : "");','lazy ? im->aot_lazy && ((aot_lazy *)im->aot_lazy)->direct ? ", run where it lies" : ", each block copied in when it first runs" : "");'),
+('    t.mapped_text = mapped;\n    if (mapped) {','    t.mapped_text = mapped;\n    if (!mapped) while (xb_len(&t.b) < WX_PAGE) x_int3(&t.b);   /* the first page is written to at load */\n    if (mapped) {'),
+('    h.file_size = sizeof h + nents * (sizeof *ents + 4) + nl * sizeof *links + h.code_size;','    const size_t pad = -(sizeof h + nents * (sizeof *ents + 4) + nl * sizeof *links) & 4095;\n    h.file_size = sizeof h + nents * (sizeof *ents + 4) + nl * sizeof *links + pad + h.code_size;'),
+('uint32_t i = (uint32_t)sorted[e]; memcpy(q, &i, 4); }\n','uint32_t i = (uint32_t)sorted[e]; memcpy(q, &i, 4); }\n    memset(q, 0, pad); q += pad;\n'))
+# A hardened app (library validation: Antigravity, most apps of known makers) may only map signed files as code. So a prepared file carries an ordinary ad-hoc signature behind its contents, and
+# the kernel checks each page against it when the page is first used. It is attached once per file, by the first process that is refused.
+edit('src/translate/jit.c',('static bool aot_lazy_install(hao_image *im, const hao_aot_view *v,','''/* The contents' size: what follows is the signature. The whole size where the header does not say */
+static uint64_t aot_payload(const uint8_t *buf, uint64_t size)
+{
+    const hao_aot_hdr *h = (const void *)buf;
+    return size > sizeof *h && h->version == HAO_AOT_VERSION && h->file_size > sizeof *h && h->file_size < size ? h->file_size : size;
+}
+static uint8_t *aot_signature(const uint8_t *file, uint64_t size, uint64_t *off, size_t *len)
+{
+    static const char ident[] = "blade.aot";
+    enum { FIXED = 88, HEAD = 20 };
+    const uint64_t limit = (size + 15) & ~15ull, pages = (limit + 4095) / 4096;
+    const uint32_t hashes = FIXED + sizeof ident, cd_len = (uint32_t)(hashes + 32 * pages);
+    uint8_t *b = calloc(1, HEAD + (size_t)cd_len), *cd = b + HEAD;
+    if (!b || limit > UINT32_MAX) { free(b); return NULL; }
+#define BE(p, o, v) OSWriteBigInt32(p, o, (uint32_t)(v))
+    BE(b, 0, 0xfade0cc0); BE(b, 4, HEAD + cd_len); BE(b, 8, 1); BE(b, 12, 0); BE(b, 16, HEAD);
+    BE(cd, 0, 0xfade0c02); BE(cd, 4, cd_len); BE(cd, 8, 0x20400); BE(cd, 12, 2 /* ad hoc */); BE(cd, 16, hashes); BE(cd, 20, FIXED);
+    BE(cd, 28, pages); BE(cd, 32, limit); cd[36] = 32; cd[37] = 2 /* SHA-256 */; cd[39] = 12 /* 4 KB */;
+#undef BE
+    memcpy(cd + FIXED, ident, sizeof ident);
+    for (uint64_t k = 0; k < pages; k++) {
+        const uint64_t at = 4096 * k, n = limit - at < 4096 ? limit - at : 4096;
+        uint8_t last[4096];
+        const uint8_t *from = file + at;
+        if (at + n > size) { memset(last, 0, sizeof last); memcpy(last, from, (size_t)(size - at)); from = last; }
+        CC_SHA256(from, (CC_LONG)n, cd + hashes + 32 * k);
+    }
+    *off = limit;
+    *len = HEAD + (size_t)cd_len;
+    return b;
+}
+static bool aot_map_code(uint8_t *to, size_t n, int fd, uint64_t at, uint64_t sig, uint64_t end)
+{
+    if (mmap(to, n, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_FIXED, fd, (off_t)at) == (void *)to) return true;
+    sig = (sig + 15) & ~15ull;
+    if (errno != EPERM || sig >= end) return false;
+    fsignatures_t s = {0, (void *)(uintptr_t)sig, (size_t)(end - sig)};
+    (void)fcntl(fd, F_ADDFILESIGS_RETURN, &s);
+    return mmap(to, n, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_FIXED, fd, (off_t)at) == (void *)to;
+}
+static bool aot_lazy_install(hao_image *im, const hao_aot_view *v,'''),
+('                    mmap(code + WX_PAGE, (size_t)z->cs - WX_PAGE, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_FIXED, fd, (off_t)(at + WX_PAGE)) == code + WX_PAGE;','                    aot_map_code(code + WX_PAGE, (size_t)z->cs - WX_PAGE, fd, at + WX_PAGE, v->hdr->file_size, file_size);'),
+('        int r = hao_aot_check(buf, (uint64_t)st.st_size, &x, &v, why, sizeof why);','        int r = hao_aot_check(buf, aot_payload(buf, fsz), &x, &v, why, sizeof why);'),
+('                    r = hao_aot_check(buf, (uint64_t)st.st_size, &x, &v, why, sizeof why);','                    r = hao_aot_check(buf, aot_payload(buf, fsz), &x, &v, why, sizeof why);'),
+('        int r = hao_aot_check(buf, fsz, &x, &v, w, sizeof w);','        int r = hao_aot_check(buf, aot_payload(buf, fsz), &x, &v, w, sizeof w);'),
+('                r = hao_aot_check(buf, fsz, &x, &v, w, sizeof w);','                r = hao_aot_check(buf, aot_payload(buf, fsz), &x, &v, w, sizeof w);'),
+('                 : write_all(ofd, file, (size_t)h.file_size)) || fsync(ofd) != 0) cr = -1;','                 : write_all(ofd, file, (size_t)h.file_size)) || !(mapped || aot_write_signature(ofd, file, h.file_size)) || fsync(ofd) != 0) cr = -1;'),
+('#define AOT_SWEEP_MB 1600 ','''static bool aot_write_signature(int fd, const uint8_t *file, uint64_t size)
+{
+    static const uint8_t zero[16];
+    uint64_t off;
+    size_t len;
+    uint8_t *s = aot_signature(file, size, &off, &len);
+    bool ok = s && write_all(fd, zero, (size_t)(off - size)) && write_all(fd, s, len);
+    free(s);
+    return ok;
+}
+#define AOT_SWEEP_MB 1600 '''))
+edit('src/translate/jit.c',('#include <fcntl.h>\n','#include <fcntl.h>\n#include <CommonCrypto/CommonDigest.h>\n'))
+# The measuring build (HAO_PERF_BUILD) also names the traps.
+edit('src/loader/runtime.c',('static void run_trap(hao_thread *t, uint64_t pc)\n{\n    int k = (int)((pc - (uint64_t)(uintptr_t)trap_base) / 16);\n','''#ifdef HAO_PERF_BUILD
+static uint64_t trap_counts[TRAP_SLOTS];
+void hao_perf_traps(FILE *f)
+{
+    for (int n = 0; n < 24; n++) {
+        int best = -1;
+        uint64_t most = 0;
+        for (int k = 0; k < TRAP_SLOTS; k++) if (trap_counts[k] > most) { most = trap_counts[k]; best = k; }
+        if (best < 0) return;
+        fprintf(f, "hao-perf: trap %10llu  %s\\n", (unsigned long long)most, traps[best].name);
+        trap_counts[best] = 0;
+    }
+}
+#endif
+static void run_trap(hao_thread *t, uint64_t pc)
+{
+    int k = (int)((pc - (uint64_t)(uintptr_t)trap_base) / 16);
+#ifdef HAO_PERF_BUILD
+    if (hao_opt.perf) __atomic_fetch_add(&trap_counts[k], 1, __ATOMIC_RELAXED);
+#endif
+'''))
+edit('src/aot/perf.c',('    unsigned no = ++snapshot_no;\n','    unsigned no = ++snapshot_no;\n    extern void hao_perf_traps(FILE *);\n    hao_perf_traps(f);\n'))
+# --- Instructions that went through a helper call (40-200 ns) and have a direct form here: LDAPUR/STLUR (Chromium and V8 are built with them: 16 million in one page's start), SHA-256 (the
+# processor's own instructions do the same two rounds, with the state packed another way), UMAXP of bytes (the usual "any match?" of string searches).
+edit('include/hao/cpufeat.h',('(HAO_CPU_AES | HAO_CPU_PCLMUL | HAO_CPU_FMA)','(HAO_CPU_AES | HAO_CPU_PCLMUL | HAO_CPU_FMA | HAO_CPU_SHA)'))
+edit('src/translate/x86_emit.c',('void x_sse3a_rri(xbuf *b,','''void x_sha_rr(xbuf *b, uint8_t op, int dst, int src)
+{
+    enc_rr(b, P_NONE, 0, 0, (const uint8_t[]){0x0F, 0x38, op}, 3, dst, src);
+}
+void x_sse3a_rri(xbuf *b,'''))
+edit('src/translate/jit.c',('/* lane compares in every size: pcmpeqq (SSE4.1), pcmpgtq (SSE4.2) */','''void x_sha_rr(xbuf *b, uint8_t op, int dst, int src);
+/* SHA256H, SHA256H2: four rounds on {a,b,c,d} and {e,f,g,h}; sha256rnds2 does two on {f,e,b,a} and {h,g,d,c}. SHA256SU0, SU1: sha256msg1, msg2 */
+static bool t_sha256(tctx *t, uint32_t i)
+{
+    unsigned op = BITS(i, 14, 12), rm = BITS(i, 20, 16), rn = BITS(i, 9, 5), rd = BITS(i, 4, 0);
+    if (!(t->cpu & HAO_CPU_SHA)) return false;
+    if ((i & 0xFFFFFC00) == 0x5E282800) {
+        vld(t, 0, rd); vld(t, 1, rn);
+        x_sha_rr(&t->b, 0xCC, 0, 1);
+    } else if ((i & 0xFFE08C00) == 0x5E000000 && op == 6) {
+        vld(t, 1, rm); vld(t, 2, rn); vld(t, 0, rd);
+        P(0x6F, 3, 1);
+        x_sse3a_rri(&t->b, 0x0F, 3, 2, 4);                       /* palignr: w9..w12 */
+        P(0xFE, 0, 3);
+        x_sha_rr(&t->b, 0xCD, 0, 1);
+    } else if ((i & 0xFFE08C00) == 0x5E000000 && (op == 4 || op == 5)) {
+        vld(t, 2, op == 4 ? rd : rn); vld(t, 1, op == 4 ? rn : rd); vld(t, 0, rm);
+        x_sse_rri(&t->b, 0x66, 0x70, 2, 2, 0xB1);                /* b a d c */
+        x_sse_rri(&t->b, 0x66, 0x70, 1, 1, 0xB1);                /* f e h g */
+        P(0x6F, 3, 1);
+        P(0x6C, 1, 2);                                           /* f e b a */
+        P(0x6D, 3, 2);                                           /* h g d c */
+        x_sha_rr(&t->b, 0xCB, 3, 1);
+        x_sse_rri(&t->b, 0x66, 0x70, 0, 0, 0x0E);
+        x_sha_rr(&t->b, 0xCB, 1, 3);
+        P(op == 4 ? 0x6D : 0x6C, 1, 3);
+        x_sse_rri(&t->b, 0x66, 0x70, 0, 1, 0xB1);
+    } else return false;
+    vst(t, rd, 0, 1);
+    return true;
+}
+static bool t_umaxp_b(tctx *t, uint32_t i)
+{
+    unsigned Q = BIT(i, 30), rm = BITS(i, 20, 16), rn = BITS(i, 9, 5), rd = BITS(i, 4, 0);
+    vld(t, 0, rn); vld(t, 1, rm);
+    for (int k = 0; k < 2; k++) {
+        P(0x6F, 2, k); x_sse_shift_ri(&t->b, 0x71, 2, 2, 8);
+        P(0xDE, k, 2);
+        x_sse_shift_ri(&t->b, 0x71, 6, k, 8); x_sse_shift_ri(&t->b, 0x71, 2, k, 8);
+    }
+    P(0x67, 0, 1);
+    if (!Q) x_sse_rri(&t->b, 0x66, 0x70, 0, 0, 0x08);
+    vst(t, rd, 0, (int)Q);
+    return true;
+}
+
+/* lane compares in every size: pcmpeqq (SSE4.1), pcmpgtq (SSE4.2) */'''),
+('    if ((i & 0xFF3E0C00) == 0x4E280800) return t_aes(t, i);','''    if ((i & 0xFF3E0C00) == 0x4E280800) return t_aes(t, i);
+    if ((i & 0xBFE0FC00) == 0x2E20A400) return t_umaxp_b(t, i);'''),
+('        else if ((i & 0x3F000000) == 0x08000000) ok = t_ordered(t, i);','''        else if ((i & 0x3F000000) == 0x08000000) ok = t_ordered(t, i);
+        else if ((i & 0x3F200C00) == 0x19000000) ok = t_rcpc_unscaled(t, i);'''),
+('/* Match a64_fpcr/fpsr_{read,write}, including shared native MXCSR state','''/* LDAPUR, LDAPURS, STLUR: as LDAPR and STLR, with an offset */
+static bool t_rcpc_unscaled(tctx *t, uint32_t i)
+{
+    unsigned size = BITS(i, 31, 30), opc = BITS(i, 23, 22), rt = BITS(i, 4, 0), rn = BITS(i, 9, 5);
+    int bytes = 1 << size;
+    int32_t off = (int32_t)sext(BITS(i, 20, 12), 9);
+    if (opc >= 2 && (size == 3 || (size == 2 && opc == 3))) return false;
+    ldx(t, RAX, rn, 1, true);
+    if (!opc) { ldx(t, RDX, rt, 1, false); x_xchg_mr(&t->b, bytes, xm(RAX, off), RDX); return true; }
+    if (opc == 1) x_mov_ld(&t->b, bytes, RDX, xm(RAX, off));
+    else x_movs_ld(&t->b, bytes, opc == 2, RDX, xm(RAX, off));
+    stx(t, rt, RDX, false);
+    return true;
+}
+
+/* Match a64_fpcr/fpsr_{read,write}, including shared native MXCSR state'''))
+edit('src/translate/jit.c',('    case 0xF:\n','    case 0xF:\n        if ((i & 0xFF000000) == 0x5E000000 && t_sha256(t, i)) { ok = true; break; }\n'))
+# --- The signature check of every page of an image, with the SHA instructions (hao/pagesum.inc)
+(out/'src/loader/pagesum.inc').write_text((Path(__file__).parent/'pagesum.inc').read_text())
+edit('src/loader/libval.c',('static bool pages_valid(const uint8_t *bytes,','#include "pagesum.inc"\nstatic bool pages_valid(const uint8_t *bytes,'),
+('    for (uint64_t at = 0, i = 0; at < s->code_limit; at += page, i++) {\n','''    uint64_t right = 0;                                         /* found right the quick way; a wrong page is looked at again below, which reports it */
+    if ((s->hash_type == CS_HASHTYPE_SHA256 || s->hash_type == CS_HASHTYPE_SHA256_TRUNCATED) && page >= 64)
+        right = ps_whole(bytes, slots, s->hash_size, page, s->code_limit / page);
+    for (uint64_t at = right * page, i = right; at < s->code_limit; at += page, i++) {
+'''))
+# --- Only the library is wanted here, not the name: dladdr also searched the library's whole symbol table for it (a third of the time an Electron program takes to load).
+edit('src/bridge/abi/varsniff.c',('    if (!dladdr((const void *)(uintptr_t)fn, &d) || !d.dli_fbase) return false;','    extern const struct mach_header *dyld_image_header_containing_address(const void *);\n    if (!(d.dli_fbase = (void *)dyld_image_header_containing_address((const void *)(uintptr_t)fn))) return false;'))
+edit('src/bridge/abi/bridge.c',('HAO_PERF_KCALL(HAO_PK_DLADDR_HOSTCODE, dladdr((void *)(uintptr_t)pc, &di));','HAO_PERF_KCALL(HAO_PK_DLADDR_HOSTCODE, (di.dli_fbase = (void *)dyld_image_header_containing_address((void *)(uintptr_t)pc)) != NULL);'),
+('    if (!dladdr((void *)(uintptr_t)afp, &da) || !da.dli_fbase) return;','    if (!(da.dli_fbase = (void *)dyld_image_header_containing_address((void *)(uintptr_t)afp))) return;'),
+('    if (!dladdr((void *)(uintptr_t)fn, &df) || df.dli_fbase != da.dli_fbase) return;','    if ((df.dli_fbase = (void *)dyld_image_header_containing_address((void *)(uintptr_t)fn)) != da.dli_fbase) return;'))
+(out/'src/aot/rips.inc').write_text((Path(__file__).parent/'rips.inc').read_text())
+edit('src/aot/perf.c',('''#include <unistd.h>
+''','''#include <unistd.h>
+#include <mach/mach_vm.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "rips.inc"
+'''))
+# --- Finding a prepared block. The list of block numbers sorted by guest address needed 23 steps for Electron's 9 million blocks, each in another page of two tables of 37 and 74 MB: most of the
+# time a program's start spends in hao. Now the guest address stands in the list itself, and a table says where each 4 KB of the program begins in it: about 8 steps, in one page.
+edit('include/hao/aot.h',('/* v11: hdr | ents | links | by[nblocks] (block indices by guest_off) | code */','/* v11: hdr | ents | links | by[nblocks] (blocks by guest_off) | pg[(vmsize >> 12) + 2] (by\'s first with guest_off >= n << 12) | 0 | code, on a page | signature */'),
+('typedef struct { uint32_t site, target; } hao_aot_link; ','typedef struct { uint32_t guest_off, code_off; } hao_aot_by;\ntypedef struct { uint32_t site, target; } hao_aot_link; '),
+('    const uint32_t *by;\n','    const hao_aot_by *by;\n    const uint32_t *pg;\n'))
+edit('src/aot/aot_policy.c',('by_sz = (uint64_t)h.nblocks * 4;','by_sz = (uint64_t)h.nblocks * sizeof(hao_aot_by) + ((h.vmsize >> 12) + 2) * 4;'),
+('const uint32_t *by = (const uint32_t *)(const void *)(payload + ents_sz + links_sz);','const hao_aot_by *by = (const hao_aot_by *)(const void *)(payload + ents_sz + links_sz);\n    const uint32_t *pg = (const uint32_t *)(const void *)(by + h.nblocks);'),
+('        if (by[k] >= h.nblocks || (k && ents[by[k]].guest_off <= ents[by[k - 1]].guest_off)) REJ("block index %u out of order", k);\n    }\n','''        if (k && by[k].guest_off <= by[k - 1].guest_off) REJ("block index %u out of order", k);
+        uint32_t lo = 0, hi = h.nblocks;                        /* the block that starts there */
+        while (lo < hi) { uint32_t m = lo + (hi - lo) / 2; if (ents[m].code_off < by[k].code_off) lo = m + 1; else hi = m; }
+        if (lo == h.nblocks || ents[lo].code_off != by[k].code_off || ents[lo].guest_off != by[k].guest_off) REJ("block index %u names no block", k);
+    }
+    for (uint64_t p = 0, k = 0; p < (h.vmsize >> 12) + 2 && !x->sealed; p++) {
+        while (k < h.nblocks && by[k].guest_off < p << 12) k++;
+        if (pg[p] != k) REJ("page index %llu wrong", (unsigned long long)p);
+    }
+'''),('v->by = by;','v->by = by; v->pg = pg;'))
+edit('src/translate/jit.c',('    const uint32_t *by_guest;  /* block indices by guest_off */\n',''),
+('    const uint32_t *by = v->by;   /* in the file, which stays mapped */\n',''),
+('v->hdr->nlinks, by, false, filled};','v->hdr->nlinks, false, filled};'),
+('''lo = 0, hi = z->nb;
+    while (lo < hi) {
+        uint32_t m = lo + (hi - lo) / 2;
+        if (z->v.ents[z->by_guest[m]].guest_off < go) lo = m + 1; else hi = m;
+    }
+    if (lo == z->nb || z->v.ents[z->by_guest[lo]].guest_off != go) return NULL;
+    uint32_t i = z->by_guest[lo];
+''','''lo, hi;
+    if (go >= z->v.hdr->vmsize) return NULL;
+    lo = z->v.pg[go >> 12]; hi = z->v.pg[(go >> 12) + 1];
+    if (hi > z->nb) return NULL;
+    while (lo < hi) {
+        uint32_t m = lo + (hi - lo) / 2;
+        if (z->v.by[m].guest_off < go) lo = m + 1; else hi = m;
+    }
+    if (lo == z->nb || z->v.by[lo].guest_off != go) return NULL;
+    const uint32_t co = z->v.by[lo].code_off;
+    if (co >= z->cs) return NULL;
+    if (z->direct) {
+        if (!insert(pc, z->dst + co)) { cache_exhausted(); return NULL; }
+        return z->dst + co;
+    }
+    uint32_t i = 0;
+    for (hi = z->nb; i < hi;) { uint32_t m = i + (hi - i) / 2; if (z->v.ents[m].code_off < co) i = m + 1; else hi = m; }
+    if (i == z->nb) return NULL;
+'''),
+('    const size_t pad = -(sizeof h + nents * (sizeof *ents + 4) + nl * sizeof *links) & 4095;\n    h.file_size = sizeof h + nents * (sizeof *ents + 4) + nl * sizeof *links + pad + h.code_size;',
+'''    const size_t npg = (size_t)(h.vmsize >> 12) + 2, tables = nents * (sizeof *ents + sizeof(hao_aot_by)) + nl * sizeof *links + npg * 4;
+    const size_t pad = -(sizeof h + tables) & 4095;
+    h.file_size = sizeof h + tables + pad + h.code_size;'''),
+('    for (size_t e = 0; e < nents; e++, q += 4) { uint32_t i = (uint32_t)sorted[e]; memcpy(q, &i, 4); }\n','''    uint32_t *pg = (uint32_t *)(void *)(q + nents * sizeof(hao_aot_by));
+    size_t p = 0;
+    for (size_t e = 0; e < nents; e++, q += sizeof(hao_aot_by)) {
+        const uint32_t i = (uint32_t)sorted[e];
+        const hao_aot_by b = {ents[i].guest_off, ents[i].code_off};
+        for (; p < npg && (uint64_t)p << 12 <= b.guest_off; p++) pg[p] = (uint32_t)e;
+        memcpy(q, &b, sizeof b);
+    }
+    for (; p < npg; p++) pg[p] = (uint32_t)nents;
+    q += npg * 4;
+'''),
+# --- Generated code was translated one block at a time, each with a write mapping of its own (made, touched for the first time, removed: 15 of the 20 us). Now what the block leads to is done
+# with it, as in image code, as long as it is in the same 4 KB: that is readable, and the program's own notice of a change (IC IVAU) drops every block of it that was noted.
+('    if (t->gen) {           /* nothing may be chained to code that can be written over */\n','''    if (t->gen) {           /* nothing may be chained to code that can be written over */
+        if (t->links && !t->dry && t->nlinks < t->caplinks) {   /* only so that the burst knows where it leads: an odd site is never written to */
+            t->links[t->nlinks].site = 1;
+            t->links[t->nlinks++].target = target;
+        }
+'''),
+('typedef struct { uint64_t pc; uint8_t *code; } burst_blk;','typedef struct { uint64_t pc; uint8_t *code; } burst_blk;\nstatic uint64_t burst_after;   /* jit_lock: where the block returns to when it ends in a call */'),
+('    int n = fetch_block(p, im, insns);\n    tctx t;\n    memset(&t, 0, sizeof t);\n    t.cpu = jit_cpu;\n    if (im) {','''    int n = fetch_block(p, im, insns);
+    burst_after = n && ((insns[n - 1] & 0xFC000000) == 0x94000000 || (insns[n - 1] & 0xFEFFF000) == 0xD63F0000) ? p + 4u * (unsigned)n : 0;
+    tctx t;
+    memset(&t, 0, sizeof t);
+    t.cpu = jit_cpu;
+    if (im) {'''),
+('burst_find(made_blk, made, p) || !im || hao_image_for_code(p) != im || im->aot ||','burst_find(made_blk, made, p) || (im ? hao_image_for_code(p) != im || im->aot : !gen || p >> 12 != pc >> 12) ||'),
+('    unsigned nexit = 0, qn = 0, qi = 0, made = 0;\n','    unsigned nexit = 0, qn = 0, qi = 0, made = 0;\n    const bool gen = !im && hao_guest_gen(pc);\n'),
+('            if (qn < BURST * BURST_LINKS + 1) queue[qn++] = links[k].target;\n        }\n','            if (qn < BURST * BURST_LINKS + 1) queue[qn++] = links[k].target;\n        }\n        if (gen && burst_after && qn < BURST * BURST_LINKS + 1) queue[qn++] = burst_after;\n'))
+edit('src/translate/jit.c',('    if (code && fd >= 0) {\n','''    if (code && fd >= 0) {
+        struct radvisory ra = {(off_t)((const uint8_t *)v->by - file), (int)(v->code - (const uint8_t *)v->by)};
+        (void)fcntl(fd, F_RDADVISE, &ra);                       /* the list blocks are found in: read ahead, not page by page */
+'''))
+# --- The translation table's hash. x ^ x >> 10 ^ x >> 20 keeps neighbours next to each other; densely packed generated code and several such areas over each other made rows of thousands of
+# taken slots, and each look-up walked them (measured on a model: 67-126 steps on average, 2.2 now). Groups of eight instructions stay together (one or two cache lines), the groups are scattered.
+edit('src/translate/jit.c',('    return (uint32_t)(x ^ (x >> 10) ^ (x >> 20)) & mask;','    return (uint32_t)((((x >> 3) * 0x9E3779B97F4A7C15ull) >> 29) ^ x) & mask;'),
+('/* The home slot, as exit_indirect\'s inline probe computes it: x ^ x >> 10 ^\n * x >> 20 of x = pc >> 2, so code aligned to pages (functions spread over\n * many images) still spreads over a small table. */','/* The home slot, as the probe stub computes it too, of x = pc >> 2 */'),
+('''    x_shift_ri(&b, XSHR, 1, R10, 10);
+    x_alu_rr(&b, XXOR, 1, R9, R10);
+    x_shift_ri(&b, XSHR, 1, R10, 10);
+    x_alu_rr(&b, XXOR, 1, R9, R10);                              /* x ^ x >> 10 ^ x >> 20 */
+''','''    x_shift_ri(&b, XSHR, 1, R10, 3);
+    x_mov_ri(&b, R11, 0x9E3779B97F4A7C15ull);
+    x_imul_rr(&b, 1, R10, R11);
+    x_shift_ri(&b, XSHR, 1, R10, 29);
+    x_alu_rr(&b, XXOR, 1, R9, R10);                              /* (x >> 3) * K >> 29 ^ x */
+'''))
+# --- The jump cache: 2048 blocks per thread were far too few for a large JavaScript program (a third of Antigravity's start was spent in what a miss there costs).
+edit('include/hao/runtime.h',('#define HAO_JIT_JC_SLOTS 2048 ','#ifndef HAO_JC\n#define HAO_JC 16384\n#endif\n#define HAO_JIT_JC_SLOTS HAO_JC '))
+# The measuring build also counts what the probe stub does (HAO_COUNT_DX=1).
+edit('src/translate/jit.c',('    size_t probe_at = xb_len(&b);\n','''#ifdef HAO_PERF_BUILD
+    jit_count_dispatch = getenv("HAO_COUNT_DX") != NULL;
+#endif
+    size_t probe_at = xb_len(&b);
+'''),('    if (b.overflow || b.bad) abort();\n    static uint8_t eh_probe[96]','''#ifdef HAO_PERF_BUILD
+    jit_count_dispatch = false;
+#endif
+    if (b.overflow || b.bad) abort();
+    static uint8_t eh_probe[96]'''),
+('static void dx_count(xbuf *b, int k) { dx_count_r(b, k, RCX); }','''static void dx_count(xbuf *b, int k) { dx_count_r(b, k, RCX); }
+#ifdef HAO_PERF_BUILD
+void hao_perf_dx(FILE *f)
+{
+    fprintf(f, "hao-perf: stub: probes %llu (found %llu, not found %llu, second table %llu), native calls %llu; import calls %llu (guest %llu, native %llu, back %llu)\\n", st_dx[DX_PROBE], st_dx[DX_PROBE_HIT],
+            st_dx[DX_PROBE_MISS], st_dx[DX_VICTIM_HIT], st_dx[DX_NATIVE_MADE], st_dx[DX_FUSED], st_dx[DX_FUSED_HIT], st_dx[DX_FUSED_MADE], st_dx[DX_FUSED_BACK]);
+}
+#endif'''))
+edit('src/aot/perf.c',('    hao_perf_traps(f);\n','    hao_perf_traps(f);\n    extern void hao_perf_dx(FILE *);\n    hao_perf_dx(f);\n'))
+edit('src/translate/jit.c',('    dx_count_r(&b, DX_PROBE_HIT, R8);\n','''    dx_count_r(&b, DX_PROBE_HIT, R8);
+#ifdef HAO_PERF_BUILD
+    if (jit_count_dispatch) {                                   /* the last million targets found in the table */
+        x_mov_ri(&b, R8, (uint64_t)(uintptr_t)&dx_ring_n);
+        x_mov_ld(&b, 8, R9, xm(R8, 0));
+        x_alu_mi(&b, XADD, 1, xm(R8, 0), 1);
+        x_alu_ri(&b, XAND, 1, R9, DX_RING - 1);
+        x_mov_ri(&b, R10, (uint64_t)(uintptr_t)dx_ring);
+        x_shift_ri(&b, XSHL, 1, R9, 1);
+        x_mov_st(&b, 8, xmi(R10, R9, 8, 0), RAX);
+        x_mov_st(&b, 8, xmi(R10, R9, 8, 8), RBX);
+    }
+#endif
+'''),('#ifdef HAO_PERF_BUILD\nvoid hao_perf_dx(FILE *f)\n{\n','''#ifdef HAO_PERF_BUILD
+#define DX_RING (1 << 21)
+static uint64_t dx_ring[2 * DX_RING], dx_ring_n;
+void hao_perf_dx(FILE *f)
+{
+    if (getenv("HAO_RIPS")) {
+        char name[1024];
+        snprintf(name, sizeof name, "%s/%d.ring", getenv("HAO_RIPS"), getpid());
+        FILE *o = fopen(name, "w");
+        if (o) { fwrite(dx_ring, 16, dx_ring_n < DX_RING ? dx_ring_n : DX_RING, o); fclose(o); }
+    }
+'''))
+# --- The jump cache's index. V8 keeps a second copy of its built-in functions, at an address with the same low 16 bits: each function and its copy fought for one slot (2.8 million misses in the
+# first five seconds of Antigravity, at any size of the cache). Mixing in the bits above leaves a quarter.
+def edit_all(name,n,old,new):
+    t=done.get(name) or (src/name).read_text()
+    if t.count(old)!=n:raise SystemExit(f'{name}: {t.count(old)} times, not {n}: {old[:70]!r}')
+    done[name]=t=t.replace(old,new);(out/name).write_text(t)
+edit_all('src/translate/jit.c',3,'    x_mov_rr(&b, 0, RDX, RAX);\n    x_alu_ri(&b, XAND, 0, RDX, (int32_t)((HAO_JIT_JC_SLOTS - 1) << 2));\n','    jc_index(&b);\n')
+edit('src/translate/jit.c',('    x_mov_rr(&t->b, 0, RDX, RAX);\n    x_alu_ri(&t->b, XAND, 0, RDX, (int32_t)((HAO_JIT_JC_SLOTS - 1) << 2));\n','    jc_index(&t->b);\n'),
+('static void exit_indirect(tctx *t, int kind)\n{\n','''/* edx = four times the jump cache slot of the target in rax: (pc ^ pc >> 14) >> 2, within the low 32 bits (jc_slot) */
+static void jc_index(xbuf *b)
+{
+    x_mov_rr(b, 0, RDX, RAX);
+    x_shift_ri(b, XSHR, 0, RDX, 14);
+    x_alu_rr(b, XXOR, 0, RDX, RAX);
+    x_alu_ri(b, XAND, 0, RDX, (int32_t)((HAO_JIT_JC_SLOTS - 1) << 2));
+}
+static inline uint32_t jc_slot(uint64_t pc) { return (((uint32_t)pc ^ (uint32_t)pc >> 14) >> 2) & (HAO_JIT_JC_SLOTS - 1); }
+static void exit_indirect(tctx *t, int kind)
+{
+'''),
+('&th->jit_jc[(c->pc >> 2) & (HAO_JIT_JC_SLOTS - 1)];','&th->jit_jc[jc_slot(c->pc)];'),
+('rdx = (pc & (SLOTS - 1) << 2), twice the slot\'s offset / 4: the','rdx = four times the slot (jc_index): the'))
+# the misses' records (16 bytes each) need not grow with the cache: 2048 of them
+edit('include/hao/runtime.h',('#define HAO_JIT_JC_WORDS (3 * HAO_JIT_JC_SLOTS + HAO_JIT_JC_VICTIMS)','#define HAO_JIT_JC_MISSES 2048  /* two words each */\n#define HAO_JIT_JC_VICTIM0 (HAO_JIT_JC_SLOTS + 2 * HAO_JIT_JC_MISSES)\n#define HAO_JIT_JC_WORDS (HAO_JIT_JC_VICTIM0 + HAO_JIT_JC_VICTIMS)'))
+edit_all('src/translate/jit.c',2,'24 * HAO_JIT_JC_SLOTS','8 * HAO_JIT_JC_VICTIM0')
+edit_all('src/translate/jit.c',2,'jc[3 * HAO_JIT_JC_SLOTS + ','jc[HAO_JIT_JC_VICTIM0 + ')
+edit('src/translate/jit.c',('    x_lea(&b, 1, RDI, xmi(RCX, RDX, 4, 8 * HAO_JIT_JC_SLOTS)); ','    x_mov_rr(&b, 0, RDI, RDX);\n    x_alu_ri(&b, XAND, 0, RDI, (HAO_JIT_JC_MISSES - 1) << 2);\n    x_lea(&b, 1, RDI, xmi(RCX, RDI, 4, 8 * HAO_JIT_JC_SLOTS)); '))
+# --- Preparing files: one block that cannot be written (data between functions read as code, with an address far outside the file) no longer costs the whole file, as in the ffmpeg library
+# of every Electron app. The block is left out; should a program really run it, it is translated then, like any other block a file lacks.
+edit('src/translate/jit.c',('        nents++;\n        emit_block(&t, pc, insns, n);\n        if (!t.links) goto oom;\n','''        nents++;
+        const int links_before = t.nlinks;
+        emit_block(&t, pc, insns, n);
+        if (!t.links) goto oom;
+        if (!mapped && !t.b.overflow && (t.not_pic || t.b.bad)) {
+            t.b.p = buf + ents[--nents].code_off;
+            t.nlinks = links_before;
+            t.not_pic = t.b.bad = false;
+            left_out++;
+            continue;
+        }
+'''),
+('    uint64_t ninsns = 0;\n    const size_t most =','    uint64_t ninsns = 0;\n    size_t left_out = 0;\n    const size_t most ='),
+('    /* the literal table after the blocks, located by code[8..15] (aot.h) */\n','    if (left_out && verbose) fprintf(stderr, "hao-aot: %s: %zu blocks left out: they name addresses far outside the file\\n", im->path, left_out);\n    /* the literal table after the blocks, located by code[8..15] (aot.h) */\n'),
+# --- Programs whose LC_UUID is all zeros (Go writes that) shared one file name, so each start made the last one's file again. They go by their code's identity.
+('typedef struct { uint32_t kind, hash; uint8_t id[HAO_AOT_ID_LEN]; } aot_id;\n',''),
+('static void aot_name(hao_image *im, char *out, size_t n, const char *ext)\n{\n    char u[33];\n    for (int k = 0; k < 16; k++) snprintf(u + 2 * k, 3, "%02x", im->uuid[k]);\n','''typedef struct { uint32_t kind, hash; uint8_t id[HAO_AOT_ID_LEN]; } aot_id;
+static bool aot_image_id(const hao_image *im, aot_id *out, char *why, size_t n);
+static void aot_name(hao_image *im, char *out, size_t n, const char *ext)
+{
+    static const uint8_t none[16];
+    char u[33], w[512];
+    const uint8_t *by = im->uuid;
+    aot_id id;
+    if (!memcmp(by, none, sizeof none) && aot_image_id(im, &id, w, sizeof w)) by = id.id;
+    for (int k = 0; k < 16; k++) snprintf(u + 2 * k, 3, "%02x", by[k]);
+'''))
+# The measuring build writes down each instruction that is left to the interpreter (HAO_SLOW=FILE, four bytes each).
+edit('src/translate/jit.c',('        if (translate_insn(t, insns[k], pc + 4u * (unsigned)k)) break;\n','''#ifdef HAO_PERF_BUILD
+        static FILE *slow; static bool slow_asked;
+        if (!slow_asked) { slow_asked = true; const char *f = getenv("HAO_SLOW"); if (f) slow = fopen(f, "a"); }
+        uint64_t slow_was = st_helper;
+        bool slow_end = translate_insn(t, insns[k], pc + 4u * (unsigned)k);
+        if (slow && !t->dry && st_helper > slow_was) fwrite(&insns[k], 4, 1, slow);
+        if (slow_end) break;
+#else
+        if (translate_insn(t, insns[k], pc + 4u * (unsigned)k)) break;
+#endif
+'''))
+# --- lanes.inc: instructions of picture, video, 3D and checksum code that went to the interpreter one at a time.
+(out/'src/translate/lanes.inc').write_text((Path(__file__).with_name('lanes.inc')).read_text())
+edit('src/translate/jit.c',('/* The groups in a64_exec_simd\'s order (none of the masks overlap an\n','#include "lanes.inc"\n\n/* The groups in a64_exec_simd\'s order (none of the masks overlap an\n'),
+('    if (t_simd_dot(t, i)) return true;\n','    if (t_simd_dot(t, i) || t_lanes(t, i, pc)) return true;\n'),
+('        if (BIT(i, 21) || (opc & 1)) return false;               /* LD2-LD4 / ST2-ST4 (and LDnR) */\n','        if (BIT(i, 21) || (opc & 1)) return t_lane_structures(t, i);\n'),
+('static bool t_ldst_simd(tctx *t, uint32_t i, uint64_t pc)\n{\n','static bool t_lane_structures(tctx *t, uint32_t i);\nstatic bool t_ldst_simd(tctx *t, uint32_t i, uint64_t pc)\n{\n'),
+('        if (op == 8 && !dbl) { t_scalar_indexed_mul(t, i, pc, 0, 0); return true; }\n','        if (op == 8) { t_scalar_indexed_mul(t, i, pc, dbl, 0); return true; }\n'),
+('    if ((i & 0xFFE0FC00) == 0x1E208800) {\n        vconst(t, 2, 0x80000000, false);','    if ((i & 0xFFA0FC00) == 0x1E208800) {\n        vconst(t, 2, dbl ? 0x8000000000000000ull : 0x80000000ull, false);'),
+('static bool t_fp(tctx *t, uint32_t i, uint64_t pc)\n{\n','static bool t_fixed_scalar(tctx *t, uint32_t i, uint64_t pc);\nstatic bool t_fp(tctx *t, uint32_t i, uint64_t pc)\n{\n    if ((i & 0x7FBE0000) == 0x1E020000) return t_fixed_scalar(t, i, pc);\n'),
+('static bool t_dp2(tctx *t, uint32_t i)\n{\n','static bool t_crc32_zip(tctx *t, uint32_t i);\nstatic bool t_dp2(tctx *t, uint32_t i)\n{\n    if ((i & 0x7FE0F000) == 0x1AC04000) return t_crc32_zip(t, i);\n'),
+# FACGE, FACGT: the comparison of the absolute values
+('    case 0x44: o = VFP_GE; break;\n    case 0x64: o = VFP_GT; break;\n','    case 0x44: case 0x45: o = VFP_GE; break;\n    case 0x64: case 0x65: o = VFP_GT; break;\n'),
+('        case 0x04: case 0x44: case 0x64:\n','        case 0x04: case 0x44: case 0x64: case 0x45: case 0x65:\n'),
+('            /* cmpeqps x, y; cmpleps y, x (x >= y); cmpltps y, x (x > y) */\n','            if ((insn & 0xBF20FC00) == 0x2E20EC00) { P(0xDB, 0, 6); P(0xDB, 1, 6); }\n            /* cmpeqps x, y; cmpleps y, x (x >= y); cmpltps y, x (x > y) */\n'),
+('    P(0x6F, 2, op == VFP_EQ ? 0 : 1);\n    x_sse_rri(&t->b, 0x66, 0xC2, 2, op == VFP_EQ ? 1 : 0,\n','    if ((i & 0xBF20FC00) == 0x2E20EC00) { P(0xDB, 0, 10); P(0xDB, 1, 10); }\n    P(0x6F, 2, op == VFP_EQ ? 0 : 1);\n    x_sse_rri(&t->b, 0x66, 0xC2, 2, op == VFP_EQ ? 1 : 0,\n'))
+# --- Starting a program (about 1000 small ARM programs belong to macOS itself; each start cost 15 ms more than an Intel one).
+# The identity list is asked for one row, not made into a sorted table of all of them in every process.
+(out/'src/loader/idlist.c').write_text((Path(__file__).with_name('idlist.c')).read_text())
+# The system's own folder of finished translations: once found safe (every folder above it is root's and nobody else may write), only root could change that: not looked at again for each library.
+edit('src/translate/jit.c',('''    why[0] = 0;
+    if (!realpath(d->path, canon)) return -1;
+    if (!hao_aot_literal_ok(d->path, why, n)) return -1;
+''','''    why[0] = 0;
+    static char *safe[4];                                         /* the folder's path, then its real one */
+    const bool system_kind = d->kind == HAO_AOT_SYS || d->kind == HAO_AOT_SYS_RO;
+    const char *known = NULL;
+    for (int k = 0; system_kind && k < 4; k++) {
+        const char *s = __atomic_load_n(&safe[k], __ATOMIC_ACQUIRE);
+        if (s && !strcmp(s, d->path)) known = s + strlen(s) + 1;
+    }
+    if (known) snprintf(canon, sizeof canon, "%s", known);
+    else {
+        if (!realpath(d->path, canon)) return -1;
+        if (!hao_aot_literal_ok(d->path, why, n)) return -1;
+    }
+'''),('    if (!hao_aot_dir_ok(canon, d->kind, geteuid(), why, n)) return -1;\n','''    if (!known) {
+        if (!hao_aot_dir_ok(canon, d->kind, geteuid(), why, n)) return -1;
+        size_t a = strlen(d->path) + 1, b = strlen(canon) + 1;
+        char *s = system_kind ? malloc(a + b) : NULL;
+        if (s) {
+            memcpy(s, d->path, a);
+            memcpy(s + a, canon, b);
+            int k = 0;
+            for (char *none = NULL; k < 4 && !__atomic_compare_exchange_n(&safe[k], &none, s, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); k++) none = NULL;
+            if (k == 4) free(s);
+        }
+    }
+'''))
+# The user's own list of programs that see the real processor: its folder comes from HOME when that is this user's, and only a list that is there costs the question to opendirectoryd.
+edit('src/translate/hostcpu.c',('        struct passwd *pw = got != LIST_NONE ||','''        const char *home = getenv("HOME");
+        struct stat own;
+        if (got == LIST_NONE && home && home[0] == '/' && hao_env_tier() != HAO_ENV_SETUGID) {
+            const char *box = strstr(home, "/Library/Containers/");   /* a program in a sandbox has a HOME of its own */
+            int len = (int)(box ? (size_t)(box - home) : strlen(home));
+            if (len < 1000) {
+                snprintf(p, sizeof p, "%.*s", len, home);
+                if (lstat(p, &own) == 0 && S_ISDIR(own.st_mode) && own.st_uid == getuid()) {
+                    snprintf(p, sizeof p, "%.*s/" NATIVE_CPU_REL, len, home);
+                    if (access(p, F_OK) != 0 && errno == ENOENT) return;
+                }
+            }
+        }
+        struct passwd *pw = got != LIST_NONE ||'''))
+# The user's own folder of translations (~/Library/Caches/hao) is found through opendirectoryd, a question to another process at each start. When HOME is this user's folder and holds none, there is
+# nothing to ask for: HOME can only take that folder away, never name another one.
+edit('src/translate/jit.c',('    const char *pw = tier == HAO_ENV_OPEN ? aot_pw_dir(eu, home, sizeof home) : NULL;\n','    const char *pw = tier == HAO_ENV_OPEN && !hao_aot_system_only && !aot_no_user_folder(eu) ? aot_pw_dir(eu, home, sizeof home) : NULL;\n'),
+('static int aot_dirs(hao_aot_dir *d, int *w, char *why, size_t n)\n{\n','''static bool aot_no_user_folder(uid_t eu)
+{
+    static int known;                                            /* 1: there is none */
+    if (__atomic_load_n(&known, __ATOMIC_ACQUIRE)) return true;
+    const char *h = getenv("HOME");
+    char p[1100];
+    struct stat st;
+    if (!h || h[0] != '/' || strstr(h, "/Library/Containers/") || strlen(h) > 1000 || lstat(h, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != eu) return false;
+    snprintf(p, sizeof p, "%s/Library/Caches/hao", h);
+    if (lstat(p, &st) == 0 || errno != ENOENT) return false;
+    __atomic_store_n(&known, 1, __ATOMIC_RELEASE);
+    return true;
+}
+
+static int aot_dirs(hao_aot_dir *d, int *w, char *why, size_t n)
+{
+'''))
+# --- hao/patches: changes proposed by a review (Google's Antigravity, 26 December 2026), looked through and tested here. A hunk must match exactly, once.
+def patch(file):
+    import re
+    text=(Path(__file__).with_name('patches')/file).read_text()
+    for part in re.split(r'(?m)^--- a/.*\n',text)[1:]:
+        name=re.match(r'\+\+\+ b/(\S+)',part)[1]
+        for h in re.split(r'(?m)^@@.*@@.*\n',part)[1:]:
+            lines=[l if l else ' ' for l in h.rstrip('\n').split('\n')]
+            edit(name,('\n'.join(l[1:] for l in lines if l[0]!='+')+'\n','\n'.join(l[1:] for l in lines if l[0]!='-')+'\n'))
+for f in ('names-once.diff','function-slots.diff','sealed-units.diff','page-at-once.diff'):patch(f)
+# A second review (OpenAI's Codex, 26 December 2026): shorter code for branches, comparisons, CSET and indexed memory, one instruction for atomics without a result, generated code's direct branches,
+# cheaper callbacks and bridge calls. The faults it found are mended below.
+patch('shorter-code.diff')
+# a jump to address 0 matched the table's empty entry
+edit('src/translate/jit.c',('        if (p == pc) return e;\n        if (!p) return NULL;\n','        if (!p) return NULL;\n        if (p == pc) return e;\n'),
+('''    x_alu_rm(&b, XCMP, 1, RAX, xm(R11, 0));
+    size_t hit = x_jcc8(&b, XCC_E);
+    x_alu_mi(&b, XCMP, 1, xm(R11, 0), 0);
+    size_t miss = x_jcc8(&b, XCC_E);
+''','''    x_alu_mi(&b, XCMP, 1, xm(R11, 0), 0);
+    size_t miss = x_jcc8(&b, XCC_E);
+    x_alu_rm(&b, XCMP, 1, RAX, xm(R11, 0));
+    size_t hit = x_jcc8(&b, XCC_E);
+'''),
+('(uint64_t)(sext(BITS(a, 23, 5) << 2 | BITS(a, 30, 29), 21) << 12)','((uint64_t)sext(BITS(a, 23, 5) << 2 | BITS(a, 30, 29), 21) << 12)'),
+# the scratch state of a leaf belongs to it until its results are copied
+('    __atomic_store_n(&th->leaf_busy, 0, __ATOMIC_RELAXED);\n    return s;\n','    return s;                                     /* the caller copies the results, then clears leaf_busy */\n'))
+edit('src/loader/runtime.c',('''    uint64_t x[4] = {s->x[0], s->x[1], s->x[2], s->x[3]};
+    hao_swift_objects_leaf_result(t, f->target, x);
+    for (int k = 0; k < 4; k++) { f->gpr[k] = x[k]; memcpy(f->xmm[k], &s->v[k], 16); }
+''','''    uint64_t x[4] = {s->x[0], s->x[1], s->x[2], s->x[3]};
+    for (int k = 0; k < 4; k++) memcpy(f->xmm[k], &s->v[k], 16);
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    __atomic_store_n(&t->leaf_busy, 0, __ATOMIC_RELAXED);
+    hao_swift_objects_leaf_result(t, f->target, x);
+    for (int k = 0; k < 4; k++) f->gpr[k] = x[k];
+'''))
+# a function that writes its return address is no leaf
+edit('src/bridge/swift/leaf.c',('            int r = step(i, p.pc, &p.gdef, &p.vdef, &t);\n','            int r = step(i, p.pc, &p.gdef, &p.vdef, &t);\n            if (p.gdef >> 30 & 1) r = 0;\n'))
+edit('src/bridge/abi/interpose.c',('#define XS_MAX 2048\n','#define XS_MAX 32768\n'))
+edit('src/bridge/abi/bridge.c',('    hao_plan_table *t = hao_plan_tab;\n    if (!t) return NULL;\n    hao_plan_slot *s = tab_slot(t, a);\n    if (s->key == a) {','    hao_plan_table *t = hao_plan_tab;\n    if (!t || !a) return NULL;                       /* 0 marks an empty place */\n    hao_plan_slot *s = tab_slot(t, a);\n    if (s->key == a) {'))
+edit('src/bridge/swift/leaf.c',('(leaf_path){pc, 0x3fu | 1u << 30, 0}','(leaf_path){pc, 0x3fu, 0}'))
+# a jump into the first page is a fault the program can catch, at that address; no table answers for it (0 marks their empty places)
+edit('src/loader/runtime.c',('static inline bool ncache_get(hao_thread *t, uint64_t pc, uint64_t *target, uint64_t *x1, const hao_plan **plan)\n{\n','static inline bool ncache_get(hao_thread *t, uint64_t pc, uint64_t *target, uint64_t *x1, const hao_plan **plan)\n{\n    if (pc < 4096) return false;\n'),
+('        } else if (hao_is_trap(pc) || (!hao_image_for_code(pc) && !hao_guest_gen(pc))) {\n','        } else if (pc >= 4096 && (hao_is_trap(pc) || (!hao_image_for_code(pc) && !hao_guest_gen(pc)))) {\n'),
+('        int st;\n        if (hao_use_jit) {\n            st = hao_jit_run_block(t);','        int st;\n        if (hao_use_jit && pc >= 4096) {\n            st = hao_jit_run_block(t);'))
+# --- A program file that somebody could change is no longer read into memory of its own (200 MB for each process of an Electron app). The kernel's copy of the mapping (mach_vm_copy) keeps the bytes as they are
+# now: whoever writes to the file later, the kernel first gives our view its own copy of the page (UPL_WILL_MODIFY; build/slow/snap.c: write, uncached write, shared map, sync, replacing). What is checked is still what runs.
+edit('src/loader/macho.c',('''        /* read once; what is read is what is checked and what runs */
+        uint8_t *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (m == MAP_FAILED) SERR(''','''        /* read once; what is read is what is checked and what runs */
+        struct statfs fs;
+        void *view = MAP_FAILED;
+        mach_vm_address_t kept = 0;
+        if (!hao_slice_test_path && sl->size >= 1u << 20 && fstatfs(fd, &fs) == 0 && (fs.f_flags & MNT_LOCAL) && !strcmp(fs.f_fstypename, "apfs"))
+            view = mmap(NULL, len, PROT_READ, MAP_PRIVATE, fd, (off_t)sl->off);
+        if (view != MAP_FAILED) {
+            bool ok = mach_vm_allocate(mach_task_self(), &kept, len, VM_FLAGS_ANYWHERE) == KERN_SUCCESS;
+            if (ok && (mach_vm_copy(mach_task_self(), (mach_vm_address_t)(uintptr_t)view, len, kept) != KERN_SUCCESS || mprotect((void *)(uintptr_t)kept, len, PROT_READ) != 0)) {
+                mach_vm_deallocate(mach_task_self(), kept, len);
+                ok = false;
+            }
+            munmap(view, len);
+            struct stat now;                                    /* shorter now: its end would be a fault, not bytes */
+            if (ok && (fstat(fd, &now) != 0 || now.st_size != st.st_size)) { mach_vm_deallocate(mach_task_self(), kept, len); SERR("the file changed while it was opened"); }
+            if (ok) {
+                madvise((void *)(uintptr_t)kept, len, MADV_WILLNEED);   /* all of it is hashed next: half the cost of its page faults (build/slow/src/pre.c) */
+                sl->bytes = (const uint8_t *)(uintptr_t)kept;
+                sl->copied = true;
+                if (!parse_main_slice(sl, true, fat_sub, why, n)) goto fail;
+                return sl;
+            }
+        }
+        uint8_t *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (m == MAP_FAILED) SERR('''))
+# --- Plain pointers (rebases) of chained fixups are written in place while the chain is walked. Before, each of a million got a 24-byte record first, and a second pass applied them. Imports still wait for their addresses.
+# The image is not finished yet, and one that turns out to be malformed is thrown away as before. The first touch of a page is a write, so that it costs one page fault instead of two.
+edit('src/loader/macho.c',('''static int plan_chained(hao_image *img, const uint8_t *lc_data, uint32_t lc_size, fixup_plan *plan,
+''','''/* the pointer at LOC is VALUE: a function's exact start is a candidate for a native entry point */
+static inline void fnslot_seen(hao_image *img, uint64_t loc, uint64_t value)
+{
+    if (!img->nfstarts || value < img->fstarts[0] || value > img->fstarts[img->nfstarts - 1] || (value & 3)) return;
+    size_t lo = 0, hi = img->nfstarts;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (img->fstarts[mid] < value) lo = mid + 1; else hi = mid;
+    }
+    if (lo < img->nfstarts && img->fstarts[lo] == value) note_fnslot(img, loc);
+}
+
+static int plan_chained(hao_image *img, const uint8_t *lc_data, uint32_t lc_size, fixup_plan *plan,
+'''),('''                uint64_t loc = seg_lo + off;
+                uint64_t raw;
+                memcpy(&raw, (void *)(uintptr_t)loc, 8);
+''','''                uint64_t loc = seg_lo + off;
+                uint64_t raw;
+                if (loc >> 12 != touched) {
+                    touched = loc >> 12;
+                    __asm__ volatile("lock; orb $0, %0" : "+m"(*(uint8_t *)(uintptr_t)loc) : : "cc");
+                }
+                memcpy(&raw, (void *)(uintptr_t)loc, 8);
+'''),('''        uint64_t seg_lo = sg->vmaddr + img->slide, seg_len = sg->vmsize;
+        for (uint32_t pg = 0;''','''        uint64_t seg_lo = sg->vmaddr + img->slide, seg_len = sg->vmsize, touched = 0;
+        for (uint32_t pg = 0;'''),('''                if (!plan_write(plan, loc, val, index)) CERR("out of memory for fixup records");
+''','''                if (index == SIZE_MAX && (!next || next * (uint64_t)stride >= 8)) {      /* the next link does not lie in these 8 bytes */
+                    memcpy((void *)(uintptr_t)loc, &val, 8);
+                    img->n_rebase++;
+                    fnslot_seen(img, loc, val);
+                } else if (!plan_write(plan, loc, val, index)) CERR("out of memory for fixup records");
+'''))
+# --- Code a program writes while it runs (JavaScript): its direct branches are joined too, as those of a program's own code. The idea and the first version came from a third review (Google's Antigravity,
+# 26 December 2026); it joined later as well and took every join back one by one, which cost 60 us each. Here blocks are joined only while they are written, and every such block starts with "test eax, N"
+# (A9 N): no effect, the flags are in memory there. N is the way to the block's last piece, which leaves for the dispatcher. When the program writes over the code, that one byte becomes E9, "jmp N":
+# whoever is joined to the block, one write takes them all back. Other branches use the thread's jump cache as before.
+edit('src/translate/jit.c',
+('typedef struct { uint64_t page; uint64_t start[16]; } gen_page;','typedef struct { uint64_t page; uint64_t start[16], joined[16]; } gen_page;   /* a block starts here; other code jumps straight to it */'),
+("""static void gen_drop(uint64_t pc)
+{
+    for (jtab *t = table; t; t = t->prev) {
+        tentry *e = jtab_find(t, pc);
+        if (e->pc == pc) __atomic_store_n(&e->code, stale_stub, __ATOMIC_RELEASE);
+    }
+    st_gen_stale++;
+}
+""","""static uint8_t *gen_drop(uint64_t pc)                       /* the block's code, or NULL */
+{
+    uint8_t *was = NULL;
+    for (jtab *t = table; t; t = t->prev) {
+        tentry *e = jtab_find(t, pc);
+        if (e->pc != pc) continue;
+        void *code = __atomic_exchange_n(&e->code, stale_stub, __ATOMIC_ACQ_REL);
+        if (code != stale_stub) was = code;
+    }
+    st_gen_stale++;
+    return was;
+}
+/* jit_lock held: the instruction these blocks begin with is switched from "test eax, N" to "jmp N" (emit_block). One write mapping for those that lie close together. */
+enum { GEN_SHUT = 512, GEN_NEAR = 256 << 10 };
+static void gen_shut(uint8_t **code, unsigned n)
+{
+    for (unsigned gap = n / 2; gap; gap /= 2)
+        for (unsigned i = gap; i < n; i++)
+            for (unsigned j = i; j >= gap && code[j - gap] > code[j]; j -= gap) { uint8_t *x = code[j]; code[j] = code[j - gap]; code[j - gap] = x; }
+    for (unsigned i = 0, k; i < n; i = k) {
+        for (k = i + 1; k < n && code[k] - code[i] < GEN_NEAR && wx_together(code[i], code[k]); k++) { }
+        hao_wx_win win;
+        size_t len = (size_t)(code[k - 1] - code[i]) + 1;
+        uint8_t *w = hao_wx_begin(code[i], len, &win);
+        if (!w) return;                                         /* frozen: nothing translated runs any more */
+        for (unsigned j = i; j < k; j++) {
+            uint8_t *at = w + (code[j] - code[i]);
+            if (*at == 0xA9) __atomic_store_n(at, 0xE9, __ATOMIC_RELEASE);
+        }
+        hao_wx_end(&win, len);
+    }
+}
+"""),
+("""    bool all = pages > gen_mask;                            /* a large range: go through the pages that have code instead */
+""","""    bool all = pages > gen_mask;                            /* a large range: go through the pages that have code instead */
+    static uint8_t *shut[GEN_SHUT];                         /* jit_lock */
+    unsigned nshut = 0;
+"""),
+("""                g->start[w] &= ~(1ull << bit);
+                gen_drop(pc);
+            }
+    }
+    pthread_mutex_unlock(&jit_lock);
+""","""                g->start[w] &= ~(1ull << bit);
+                uint8_t *code = gen_drop(pc);
+                if (!(g->joined[w] >> bit & 1)) continue;
+                g->joined[w] &= ~(1ull << bit);
+                if (code) shut[nshut++] = code;
+                if (nshut == GEN_SHUT) { gen_shut(shut, nshut); nshut = 0; }
+            }
+    }
+    if (nshut) gen_shut(shut, nshut);
+    pthread_mutex_unlock(&jit_lock);
+"""),
+("static bool gen_note(uint64_t pc)\n","""/* jit_lock held: a branch is about to be joined to the block at pc */
+static bool gen_join(uint64_t pc)
+{
+    gen_page *g = gen_find(pc & ~4095ull, true);
+    if (!g) return false;
+    g->joined[(pc & 4095) >> 8] |= 1ull << ((pc >> 2) & 63);
+    return true;
+}
+static bool wx_together(const uint8_t *a, const uint8_t *b);
+static bool gen_note(uint64_t pc)
+"""),
+("/* Does [a, a+n) overlap hao's executable memory or the thunks' table","""/* do both lie in one region, so that one write mapping can cover them? */
+static bool wx_together(const uint8_t *a, const uint8_t *b)
+{
+    uint32_t k = __atomic_load_n(&wx_n, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < k; i++)
+        if ((uintptr_t)a >= wx_reg[i].x && (uintptr_t)a - wx_reg[i].x < wx_reg[i].size) return (uintptr_t)b >= wx_reg[i].x && (uintptr_t)b - wx_reg[i].x < wx_reg[i].size;
+    return false;
+}
+
+/* Does [a, a+n) overlap hao's executable memory or the thunks' table"""),
+("""    if (t->gen) {           /* nothing may be chained to code that can be written over */
+        if (t->links && !t->dry && t->nlinks < t->caplinks) {   /* only so that the burst knows where it leads: an odd site is never written to */
+            t->links[t->nlinks].site = 1;
+            t->links[t->nlinks++].target = target;
+        }
+        fl_materialize(t);
+        gaddr(t, RAX, target);
+""","""    if (t->gen) {           /* joined by translate() when the target is there already; else through the jump cache */
+        fl_materialize(t);
+        x_nopn(&t->b, (int)((3 - xb_len(&t->b)) & 3));
+        size_t j = x_jmp32(&t->b);
+        x_patch32(&t->b, j, xb_len(&t->b));
+        if (t->links && !t->dry && t->nlinks < t->caplinks) {
+            t->links[t->nlinks].site = (uint32_t)j;
+            t->links[t->nlinks++].target = target;
+        }
+        gaddr(t, RAX, target);
+"""),
+("""    t->nlits = 0;
+    int k;
+    for (k = 0; k < n; k++) {
+        t->idx = k;
+""","""    t->nlits = 0;
+    int k;
+    size_t shut = 0;
+    if (t->gen) {           /* "test eax, N"; "jmp N" once the code was written over (gen_shut) */
+        shut = x_jmp32(&t->b);
+        if (!t->b.count && !t->b.overflow) t->b.start[shut - 1] = 0xA9;
+    }
+    for (k = 0; k < n; k++) {
+        t->idx = k;
+"""),
+("""    if (t->nlits) closure_pool(t);
+    if (t->dry) return;
+""","""    if (t->nlits) closure_pool(t);
+    if (t->gen) {
+        x_patch32(&t->b, shut, xb_len(&t->b));
+        gaddr(t, RAX, pc);
+        x_mov_st(&t->b, 8, xm(RBX, CPU_OFF_PC), RAX);
+        x_mov_mi(&t->b, 8, xm(RBX, CPU_OFF_SCRATCH0), 0);
+        exit_with(t, HAO_EXIT_BRANCH);
+    }
+    if (t->dry) return;
+"""),
+("    for (unsigned k = 0; !gen && k < nexit && !hao_opt.no_chain; k++) {\n","    for (unsigned k = 0; k < nexit && !hao_opt.no_chain; k++) {\n"),
+("        if (!next || (site & 3) || hao_is_trap(exits[k].target) || !hao_image_for_code(exits[k].target) ||\n","        if (!next || (site & 3) || hao_is_trap(exits[k].target) || (gen ? hao_image_for_code(exits[k].target) || !hao_guest_gen(exits[k].target) : !hao_image_for_code(exits[k].target)) ||\n"),
+("        int32_t rel = (int32_t)((intptr_t)next - (intptr_t)(site + 4));\n        memcpy(w + (site - (uintptr_t)start), &rel, 4);\n","        if (gen && !gen_join(exits[k].target)) continue;\n        int32_t rel = (int32_t)((intptr_t)next - (intptr_t)(site + 4));\n        memcpy(w + (site - (uintptr_t)start), &rel, 4);\n"),
+# cpu.pc no longer names a joined block: a signal in such code finds its place as in a program's own code while the block is the valid one (it is computed from the code as it is now), otherwise the block's start
+("""    hao_image *im = hao_image_for_code_peek(pc);
+    if (!im) return false;
+    uint32_t insns[MAX_BLOCK_INSNS], off[MAX_BLOCK_INSNS + 1];
+""","""    hao_image *im = hao_image_for_code_peek(pc);
+    if (!im && !hao_guest_gen(pc)) return false;
+    if (!im && lookup(pc) != (void *)(uintptr_t)code) { *guest_pc = pc; return false; }
+    uint32_t insns[MAX_BLOCK_INSNS], off[MAX_BLOCK_INSNS + 1];
+"""),
+("""    t.rec_fl = fl;
+    t.base = im->base;
+    t.base_slot = im->jit_slot;
+""","""    t.rec_fl = fl;
+    t.base = im ? im->base : 0;
+    t.base_slot = im ? im->jit_slot : NULL;
+"""))
+# "Where is this thread's variable?" (a thread-local descriptor's thunk) was a trap: out of the translated code, through the dispatcher, back in. .NET asks 70 million times
+# while Rhino opens. Now it is a block like any other in the table, written by hand: the descriptor's key names the slot of the thread's block, as in libdyld's tlv_get_addr.
+# x0 is stored before pc: whoever stops the thread in between sees the thunk's address, never the caller's with the old x0. No block yet (first use in this thread): the trap makes it.
+edit('src/translate/jit.c',
+("static void *stale_stub; ","static void *tlv_stub;                /* tlv_get_addr for a thread that has its block (hao_jit_tlv) */\nstatic void *stale_stub; "),
+("""    size_t probe_end = xb_len(&b);
+    stale_stub = b.p;       /* as the end""","""    size_t probe_end = xb_len(&b);
+    tlv_stub = b.p;
+    x_mov_ld(&b, 8, RDI, xm(RBX, 0 * 8 + (int32_t)offsetof(hao_cpu, x)));
+    x_mov_ld(&b, 8, RCX, xm(RDI, 8));
+    static const uint8_t gs_rcx[] = {0x65, 0x48, 0x8B, 0x0C, 0xCD, 0, 0, 0, 0};   /* mov rcx, gs:[rcx * 8]: pthread_getspecific */
+    for (unsigned k = 0; k < sizeof gs_rcx; k++) xb_u8(&b, gs_rcx[k]);
+    x_test_rr(&b, 1, RCX, RCX);
+    size_t tlv_first = x_jcc8(&b, XCC_E);
+    x_alu_rm(&b, XADD, 1, RCX, xm(RDI, 16));
+    x_mov_ld(&b, 8, RAX, xm(RBX, 30 * 8 + (int32_t)offsetof(hao_cpu, x)));
+    x_mov_st(&b, 8, xm(RBX, 0 * 8 + (int32_t)offsetof(hao_cpu, x)), RCX);
+    x_mov_st(&b, 8, xm(RBX, CPU_OFF_PC), RAX);
+    jc_index(&b);
+    x_mov_ld(&b, 8, RCX, xmi(R12, RDX, 2, 0));
+    x_alu_rm(&b, XCMP, 1, RAX, xm(RCX, 0));
+    x_patch32(&b, x_jcc32(&b, XCC_NE), probe_at);
+    x_jmp_m(&b, xm(RCX, 8));
+    x_patch8(&b, tlv_first, xb_len(&b));
+    stale_stub = b.p;       /* as the end"""),
+("void hao_jit_alias(uint64_t entry, uint64_t guest)\n","""/* the trap of an image's thread-local variables gets a block (trap_tlv_get, at a thread's first use) */
+void hao_jit_tlv(uint64_t thunk)
+{
+    if (!hao_use_jit || !table || !tlv_stub || lookup(thunk)) return;
+    hao_crit_enter();
+    pthread_mutex_lock(&jit_lock);
+    if (!lookup(thunk)) insert(thunk, tlv_stub);
+    pthread_mutex_unlock(&jit_lock);
+    hao_crit_leave();
+}
+
+void hao_jit_alias(uint64_t entry, uint64_t guest)
+"""))
+edit('src/bridge/abi/interpose.c',
+("typedef struct { uint64_t thunk, key, offset; } tlv_desc;\n","typedef struct { uint64_t thunk, key, offset; } tlv_desc;\nvoid hao_jit_tlv(uint64_t thunk);\n"),
+("        pthread_setspecific(key, blk);\n        hao_crit_leave();\n    }\n    t->cpu.x[0]","        pthread_setspecific(key, blk);\n        hao_crit_leave();\n        hao_jit_tlv(d->thunk);\n    }\n    t->cpu.x[0]"))
+# .NET files that hold no ready code are compiled by .NET at every start. tools/dotnet_ahead.py does it once, into a folder of our own; a program that opens such a file for reading
+# gets that copy. The copy carries the time of the file it was made from: another time (an update), no copy. The app itself is not changed.
+edit('src/bridge/abi/interpose.c',
+("static void trap_intvar(hao_thread *t, uint64_t idx)\n","""#ifndef BLADE_DOTNET
+#define BLADE_DOTNET "/Library/Apple/usr/lib/hao/dotnet"
+#endif
+static bool dotnet_copy(const char *path, uint64_t flags, char *out, size_t n)
+{
+    size_t l = path ? strlen(path) : 0;
+    if (l < 5 || path[0] != '/' || (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) || (strcasecmp(path + l - 4, ".dll") && strcasecmp(path + l - 4, ".rhp") && strcasecmp(path + l - 4, ".gha"))) return false;
+    struct stat a, b;
+    if ((size_t)snprintf(out, n, "%s%s", BLADE_DOTNET, path) >= n) return false;
+    return !stat(out, &b) && S_ISREG(b.st_mode) && (b.st_uid == 0 || b.st_uid == geteuid()) && !(b.st_mode & (S_IWGRP | S_IWOTH)) &&
+           !stat(path, &a) && a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec;
+}
+static void trap_intvar(hao_thread *t, uint64_t idx)
+"""),
+("    typedef uint64_t (*fn9)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);\n    c->x[0]","""    char copy[1200];
+    if (strstr(m->name, "_open") && m->nfixed == 2 && m->nextra == 1 && strcmp(m->name, "_shm_open")) {
+        int e = errno;
+        if (dotnet_copy((const char *)(uintptr_t)a[0], a[1], copy, sizeof copy)) a[0] = (uint64_t)(uintptr_t)copy;
+        errno = e;
+    }
+    typedef uint64_t (*fn9)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+    c->x[0]"""))
+# Every Apple chip has these, and hao runs them (tests/arm_isa.c), but a program that asked was told "no such name". .NET then throws away every file of ready code (all are made for
+# the M1) and compiles everything again at each start: 37000 methods for Rhino 9. Only what tests/arm_isa.c runs is listed.
+edit('src/translate/hostcpu.c',
+("""    {"hw.optional.arm.FEAT_CRC32", 1, NULL, false},
+""","""    {"hw.optional.arm.FEAT_CRC32", 1, NULL, false},
+    {"hw.optional.armv8_1_atomics", 1, NULL, false},
+    {"hw.optional.arm.FEAT_LSE", 1, NULL, false},
+    {"hw.optional.arm.FEAT_RDM", 1, NULL, false},
+    {"hw.optional.arm.FEAT_DotProd", 1, NULL, false},
+    {"hw.optional.arm.FEAT_LRCPC", 1, NULL, false},
+    {"hw.optional.arm.FEAT_LRCPC2", 1, NULL, false},
+    {"hw.optional.arm.FEAT_AES", 1, NULL, false},
+    {"hw.optional.arm.FEAT_PMULL", 1, NULL, false},
+    {"hw.optional.arm.FEAT_SHA1", 1, NULL, false},
+    {"hw.optional.arm.FEAT_SHA256", 1, NULL, false},
+"""))
+
+# .NET first makes quick code that takes notes about itself and optimises later. Taking notes is slow here (a call out of the loop for each step): off, unless the user or the app says otherwise.
+edit('src/bridge/abi/interpose.c',
+("""void hao_tlv_setup(hao_image *img)
+{
+""","""void hao_tlv_setup(hao_image *img)
+{
+    const char *file = img->path ? strrchr(img->path, '/') : NULL;
+    if (file && !strcmp(file, "/libcoreclr.dylib")) {   /* before its first code runs */
+        setenv("DOTNET_TieredPGO", "0", 0);
+        setenv("DOTNET_TC_QuickJitForLoops", "0", 0);
+    }
+"""))
+# --- the ARM library cache is opened with less work (2026-12-27)
+# Whether a library is in it needs the names only. The table of address ranges reads the header of each of its 4141 libraries, all over 6.9 GB:
+# 14 ms for each program, and most of a second for launchd at the start, when nothing is in memory yet. Only loading one from it needs that.
+# The names lie together in the file: one read for all of them, not one for each.
+edit('src/loader/dsc.c',
+("""            for (uint32_t k = 0; k < ic; k++) {
+                char p[1024];
+                ssize_t pn = pread(fd, p, sizeof p - 1, u32(ii + 32 * k + 24));
+                if (pn <= 0) continue;
+                p[pn] = 0;
+                D.images[D.nimages].addr = u64(ii + 32 * k);
+                D.images[D.nimages].path = hao_alloc_check(strdup(p), "shared cache tables");
+""","""            uint32_t first = UINT32_MAX, last = 0;
+            for (uint32_t k = 0; k < ic; k++) {
+                uint32_t o = u32(ii + 32 * k + 24);
+                if (o < first) first = o;
+                if (o > last) last = o;
+            }
+            /* names stays: the paths point into it */
+            size_t span = ic && last - first < (8u << 20) ? (size_t)(last - first) + 1024 : 0;
+            char *names = span ? malloc(span + 1) : NULL;
+            ssize_t have = names ? pread(fd, names, span, first) : 0;
+            if (have > 0) names[have] = 0;
+            for (uint32_t k = 0; k < ic; k++) {
+                char p[1024];
+                uint32_t o = u32(ii + 32 * k + 24);
+                char *name;
+                if (have > 0 && (size_t)(o - first) < (size_t)have) {
+                    name = names + (o - first);
+                    if (strnlen(name, sizeof p) >= sizeof p) name[sizeof p - 1] = 0;
+                } else {
+                    ssize_t pn = pread(fd, p, sizeof p - 1, o);
+                    if (pn <= 0) continue;
+                    p[pn] = 0;
+                    name = hao_alloc_check(strdup(p), "shared cache tables");
+                }
+                D.images[D.nimages].addr = u64(ii + 32 * k);
+                D.images[D.nimages].path = name;
+"""),
+("static bool dsc_open(void)\n{\n    if (D.state) return D.state > 0;\n    D.state = -1;\n","""/* The files and the names of the libraries. D.state stays 0: whoever looks at that needs the ranges too. */
+static bool dsc_names(void)
+{
+    static int names;
+    if (names) return names > 0;
+    names = -1;
+"""),
+("""        build_ranges();
+        read_objc_opts();
+        sel_range();
+        D.state = 1;
+        if (hao_verbose)
+            fprintf(stderr, "hao: arm64e""","""        names = 1;
+        if (hao_verbose)
+            fprintf(stderr, "hao: arm64e"""),
+("static int find_image(const char *path)\n{\n","""static bool dsc_open(void)
+{
+    if (D.state) return D.state > 0;
+    D.state = -1;
+    if (!dsc_names()) return false;
+    build_ranges();
+    read_objc_opts();
+    sel_range();
+    D.state = 1;
+    return true;
+}
+
+static int find_image(const char *path)
+{
+"""),
+("    bool r = dsc_open() && find_image(path) >= 0;\n","    bool r = dsc_names() && find_image(path) >= 0;\n"))
+# The lists of Swift values that Intel and ARM code store in different bits: hao's are for macOS 27.2.1 and a row counts for one exact build of a library, so none counted on 27.3.1.
+# --- A program's own operator new and delete count for the C++ library too (the C++ standard's rule, and dyld's). The ARM C++ library was bound to macOS's,
+# so memory from one was freed by the other: harmless with malloc behind both, a crash in programs with an allocator of their own (tests/arm_new.cpp).
+edit('src/loader/runtime.c',('''/* A symbol of a native-backed cache library, for dsc.c's binder. */
+''','''/* What the program itself defines: the function's address, else 0. */
+static uint64_t own_function(const char *sym)
+{
+    size_t n;
+    uint64_t a = 0;
+    hao_image **ims = images_in_order(&n);      /* the program itself first */
+    for (size_t i = 0; i < n && !a; i++) {
+        int ord = 0;
+        const char *imp = NULL;
+        if (!strncmp(ims[i]->path, "/usr/lib/", 9) || !strncmp(ims[i]->path, "/System/", 8)) continue;
+        if (hao_image_export_info(ims[i], sym, &a, &ord, &imp) != HAO_EXPORT_ADDR) a = 0;
+    }
+    free(ims);
+    return a;
+}
+
+/* operator new(size, type, align) and delete(p, type, size, align) for a program that has them without the type or size: the alignment moves. */
+static void trap_new_delete_align(hao_thread *t, uint64_t arg)
+{
+    const uint64_t *w = (const uint64_t *)(uintptr_t)arg;
+    const uint64_t a[2] = {t->cpu.x[0], t->cpu.x[w[1]]};
+    const uint64_t r = hao_call_guest(t, w[0], a, 2);
+    t->cpu.x[0] = r;
+    t->cpu.pc = t->cpu.x[30];
+}
+
+static bool own_new_delete(const char *sym, uint64_t *addr)
+{
+    static const char TYPE[] = "St19__type_descriptor_t", ALIGN[] = "St11align_val_t", NOTHROW[] = "RKSt9nothrow_t";
+    const bool make = !strncmp(sym, "__Znwm", 6) || !strncmp(sym, "__Znam", 6), end = !strncmp(sym, "__ZdlPv", 7) || !strncmp(sym, "__ZdaPv", 7);
+    if (!make && !end) return false;
+    const char *r = sym + (make ? 6 : 7);
+    const bool typed = !strncmp(r, TYPE, sizeof TYPE - 1);
+    if (typed) r += sizeof TYPE - 1;
+    const bool sized = end && *r == 'm';
+    r += sized;
+    const bool align = !strncmp(r, ALIGN, sizeof ALIGN - 1);
+    if (align) r += sizeof ALIGN - 1;
+    const bool quiet = !strcmp(r, NOTHROW);
+    if (quiet) r += sizeof NOTHROW - 1;
+    if (*r) return false;
+    const uint64_t same = own_function(sym);
+    if (same) { *addr = same; return true; }
+    /* the C++ standard's defaults: without a type, without a size, never-throwing by the ordinary one, arrays by the single one */
+    const int from = 1 + typed + sized;
+    for (int array = sym[4] == 'a'; array >= 0; array--) {
+        for (int k = 0; k < 4; k++) {
+            const bool q = quiet && !(k & 1), z = sized && !(k & 2);
+            char name[96];
+            if ((k & 1 && !quiet) || (k & 2 && !sized)) continue;
+            snprintf(name, sizeof name, make ? "__Zn%sm%s%s%s" : "__Zd%sPv%s%s%s", array ? "a" : make ? "w" : "l", z ? "m" : "", align ? ALIGN : "", q ? NOTHROW : "");
+            const uint64_t a = own_function(name);
+            if (!a) continue;
+            if (!align || from == 1 + z) { *addr = a; return true; }
+            uint64_t *w = hao_alloc_check(malloc(2 * sizeof *w), "operator new");
+            w[0] = a;
+            w[1] = (uint64_t)from;
+            *addr = hao_trap_address(sym, trap_new_delete_align, (uint64_t)(uintptr_t)w);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A symbol of a native-backed cache library, for dsc.c's binder. */
+'''),
+('''    *ok = true;
+    if (interposed(sym, &a, true)) return a;
+    void *h = runtime_dlopen(lib,''','''    *ok = true;
+    /* The plain two stay macOS's: the ARM C++ library uses them only for the texts of errors, which the Intel libc++abi frees, and for one list of its own
+     * (all callers looked at, 26C91). Everything a program can get into its hands goes through the forms with a type or a size. */
+    if (strcmp(sym, "__Znwm") && strcmp(sym, "__ZdlPv") && own_new_delete(sym, &a)) return a;
+    if (interposed(sym, &a, true)) return a;
+    void *h = runtime_dlopen(lib,'''),
+("""        for (size_t k = 0; k < n && !hit; k++) hit = guest_lookup(ims[k], name, &a, 0);
+        free(ims);
+        if (hit) goto out;
+""","""        for (size_t k = 0; k < n && !hit; k++) hit = guest_lookup(ims[k], name, &a, 0);
+        free(ims);
+        if (hao_image_for_addr(a) == NULL && own_new_delete(name, &a)) goto out;     /* found, but macOS's own through the ARM C++ library */
+        if (hit) goto out;
+"""))
+
+# --- What an ARM program is told about the processor. Only apps on hao's list were told "arm64"; every other ARM program read x86_64 from uname and hw.machine and then fetched or loaded Intel parts into
+# itself (Python's add-ons, updaters, build tools). Now every program that is not macOS's own is told arm64. macOS's own keep the truth: kernelmanagerd picks the kernel's files by it. The model, the brand
+# string and the family stay this computer's for everybody. A line in native-cpu ("real") still decides for one program.
+edit('src/translate/hostcpu.c',
+("static bool real_cpu(void)\n{\n    if (native_cpu) return true;\n    if (arm_listed) return false;\n","""static bool apple_ident;  /* signed as com.apple.*: Apple's own tools outside the system too (Xcode) */
+static bool from_elsewhere(void)
+{
+    static int known;     /* 1: macOS's own, 2: from elsewhere */
+    int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
+    if (k) return k == 2;
+    if (!hao_main_image || !hao_main_image->path) return false;
+    char p[PATH_MAX];
+    const int e = errno;
+    k = 1;                /* not to be found: the truth */
+    if (!apple_ident && realpath(hao_main_image->path, p)) {
+        static const char *const own[] = {"/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/", "/private/preboot/"};
+        k = 2;
+        for (size_t i = 0; i < sizeof own / sizeof *own; i++)
+            if (!strncmp(p, own[i], strlen(own[i]))) k = 1;
+        if (!strncmp(p, "/usr/local/", 11) || !strncmp(p, "/System/Volumes/Data/", 21)) k = 2;
+    }
+    errno = e;
+    __atomic_store_n(&known, k, __ATOMIC_RELEASE);
+    return k == 2;
+}
+
+static bool real_cpu(void)
+{
+    if (native_cpu) return true;
+    if (arm_listed) return false;
+    if (from_elsewhere()) return false;
+"""),
+("    if (!s || !s->cd || !s->ident) return;\n","    if (!s || !s->cd || !s->ident) return;\n    apple_ident = !strncmp(s->ident, \"com.apple.\", 10);\n"),
+("#include <stdlib.h>\n#include <sys/stat.h>\n","#include <stdlib.h>\n#include <limits.h>\n#include <sys/stat.h>\n"),
+("""    {"hw.optional.arm.FEAT_SHA256", 1, NULL, false},
+""","""    {"hw.optional.arm.FEAT_SHA256", 1, NULL, false},
+    {"hw.optional.arm.AdvSIMD", 1, NULL, false},          /* and what the first Apple chip has besides, measured quick here (tests/arm_abilities.c); SHA512 and FlagM are slow and stay unsaid */
+    {"hw.optional.neon_fp16", 1, NULL, false},
+    {"hw.optional.neon_hpfp", 1, NULL, false},
+    {"hw.optional.arm.AdvSIMD_HPFPCvt", 1, NULL, false},
+    {"hw.optional.arm.FEAT_FP16", 1, NULL, false},
+    {"hw.optional.armv8_2_fhm", 1, NULL, false},
+    {"hw.optional.arm.FEAT_FHM", 1, NULL, false},
+    {"hw.optional.armv8_3_compnum", 1, NULL, false},
+    {"hw.optional.arm.FEAT_FCMA", 1, NULL, false},
+    {"hw.optional.arm.FEAT_JSCVT", 1, NULL, false},
+    {"hw.optional.arm.FEAT_FRINTTS", 1, NULL, false},
+    {"hw.optional.armv8_2_sha3", 1, NULL, false},
+    {"hw.optional.arm.FEAT_SHA3", 1, NULL, false},
+"""))
+
+# --- An unknown instruction goes to the program's own SIGILL handler, as a brk goes to its SIGTRAP handler: programs try an instruction to see whether it is there, or stop on "udf" on purpose
+# (wasm engines). hao ended them with a message. Without a handler that stays.
+edit('src/bridge/abi/bridge_x86_64.S',("""_hao_guest_brk:
+    int3
+    ret
+""","""_hao_guest_brk:
+    int3
+    ret
+.globl _hao_guest_udf
+.private_extern _hao_guest_udf
+_hao_guest_udf:
+    ud2
+    ret
+"""))
+edit('include/hao/runtime.h',("void hao_guest_brk(void);","void hao_guest_udf(void);  /* the same with UD2, for SIGILL */\nvoid hao_guest_brk(void);"))
+edit('src/loader/runtime.c',("    if (st == HAO_EXIT_BRK && !hao_verbose) {\n","""    if (st == HAO_EXIT_UNDEF || st == HAO_EXIT_UDF) {
+        struct sigaction action;
+        sigset_t mask;
+        if (!hao_sys_sigaction(SIGILL, NULL, &action) && action.sa_handler != SIG_DFL && action.sa_handler != SIG_IGN && action.sa_sigaction != hao_abort_entry &&
+            !pthread_sigmask(SIG_SETMASK, NULL, &mask) && !sigismember(&mask, SIGILL)) {
+            hao_guest_udf();
+            return;
+        }
+    }
+    if (st == HAO_EXIT_BRK && !hao_verbose) {
+"""))
+edit('src/loader/signals.c',
+("    uint64_t pc = c->pc;\n    int8_t xhost[32];\n    bool located = false, at_start = false;","""    const uintptr_t udf_addr = (uintptr_t)hao_guest_udf;
+    const bool guest_udf = sig == SIGILL && t->seg && nuc->uc_mcontext->__es.__trapno == 6 && hs->__rip == udf_addr;
+    guest_brk = guest_brk || guest_udf;
+    uint64_t pc = c->pc;
+    int8_t xhost[32];
+    bool located = false, at_start = false;"""),
+("        fr->si.si_code = 0;  /* Darwin","        fr->si.si_code = guest_udf ? ILL_ILLOPC : 0;  /* Darwin"),
+("        hs->__rip = ((uintptr_t)hao_guest_brk + 1);","        hs->__rip = guest_udf ? udf_addr + 2 : ((uintptr_t)hao_guest_brk + 1);"))
+
+# --- Callbacks that get a structure by value (CMTime, 24 bytes: by reference on ARM, on the stack on Intel), handed over inside a structure or plainly.
+# Without their own signature the program took a stray register for the address of the time and crashed: every program that has macOS decode video
+# (VTDecompressionSessionCreate), media queues, MIDI. Found by reading every callback type of the SDK (27 Dec 2026, tests/arm_callbacks.m).
+edit('src/bridge/abi/callbacks.c',
+('    uint32_t (*select)(const uint8_t *s, uint32_t *size);\n} cb_layout;','    uint32_t (*select)(const uint8_t *s, uint32_t *size);\n    const char *sig;        /* the signature of the callbacks in sig_slots */\n    uint32_t sig_slots;\n    uint8_t shift;          /* the slots begin here: a structure packed to 4 bytes */\n} cb_layout;'),
+('    L_LZMAALLOC  = FIXED(','    /* CoreMedia/CMBufferQueue.h, #pragma pack(4): version, refcon +4, three times, isDataReady, compare */\n    L_CMBUFQ     = {"CMBufferCallbacks", 48, -1, 0, 0, 0x3E, NULL, "{?=qiIq}^v^v", 0xE, 4},\n    L_VTDECOMP   = {"VTDecompressionOutputCallbackRecord", 16, -1, 0, 0, 0x1, NULL, "v^v^viI^v{?=qiIq}{?=qiIq}", 0x1, 0},\n    L_LZMAALLOC  = FIXED('),
+('    /* compression streams (the allocator fields are read on every allocation) */','    {"_NSCreateHashTableWithZone", {ARG(0, L_NSHASH)}, true},\n    /* CoreMedia, VideoToolbox, CoreMIDI: callbacks that get or give a CMTime or a MIDI message by value */\n    {"_CMBufferQueueCreate", {ARG(2, L_CMBUFQ)}},\n    {"_VTDecompressionSessionCreate", {ARG(4, L_VTDECOMP)}},\n    {"_VTDecompressionSessionSetMultiImageCallback", {}, .callback_sig = "v^v^viI^v{?=qiIq}{?=qiIq}", .callback_arg = 1},\n    {"_MIDIEventListForEachEvent", {}, .callback_sig = "v^vQ{?=IC[3C][4I]}", .callback_arg = 1},\n    /* compression streams (the allocator fields are read on every allocation) */'),
+('''    uint64_t *s = (uint64_t *)(uintptr_t)a;
+    if (l->ver >= 0) {''','''    uint64_t *s = (uint64_t *)(uintptr_t)(a + l->shift);
+    if (l->ver >= 0) {'''),
+('        if (!hao_is_guest_function(g)) continue;\n        uint64_t e = hao_thunk_for(g);','        if (l->sig && (l->sig_slots >> k & 1)) { const uint64_t was = hao_thunk_target(g); const uint64_t code = was ? was : g;\n            if (!hao_is_guest_function(code)) continue;\n            const uint64_t typed = hao_guest_entry_for_sig(code, l->sig);\n            if (typed != g && __atomic_compare_exchange_n(&s[k], &g, typed, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) __atomic_fetch_add(&st_patched, 1, __ATOMIC_RELAXED);\n            continue; }\n        if (!hao_is_guest_function(g)) continue;\n        uint64_t e = hao_thunk_for(g);'),
+('''        if (g) t->cpu.x[x] = api->callback_sig[0] == 'v' ?''','''        if (g) t->cpu.x[x] = api->callback_sig[0] == 'v' && !strchr(api->callback_sig, '{') ?'''))
+
+# hao/tables holds the same lists with the rows of 27.3.1 added (tools/swift_tables.py).
+for table in sorted((Path(__file__).resolve().parent/'tables').glob('*_gen.inc')):
+    text=table.read_text();at=out/'src/gen'/table.name
+    if not at.exists():raise SystemExit(f'{table.name}: hao has no such list any more')
+    if at.read_text()!=text:at.write_text(text)
+# ARM Macs ignore the top byte of a data address; an Intel processor raises a general protection fault (13). Translated code takes the address as it is, for speed: when
+# such a fault comes, the one instruction is done by the interpreter, which strips the byte, and the program goes on behind it. A truly bad address faults there too
+# and is reported as before. (tests/arm_tagged.c)
+edit('include/hao/runtime.h',('    int sig_nest;              /* signal handlers','    void *tag_jb;              /* signals.c hao_tagged_fault: where a fault inside it goes */\n    int sig_nest;              /* signal handlers'))
+edit('src/loader/signals.c',('''/* hao_probe_safe: the mask the thread returns to from a handler is its ucontext's */
+''','''/* A load or store of translated code through an address with a marked top byte: done here, then on to the
+ * next instruction (never returns), or false: not one, or the address is bad without the mark too. */
+bool hao_tagged_fault(ucontext_t *uc, int err)
+{
+    _STRUCT_X86_THREAD_STATE64 *hs = &uc->uc_mcontext->__ss;
+    hao_thread *t = hao_current_peek();
+    if (!t || !t->seg || uc->uc_mcontext->__es.__trapno != 13 || t->tag_jb) return false;
+    hao_cpu *c = &t->cpu;
+    if (!c->host_scratch[HAO_SCRATCH_IN_GUEST]) return false;
+    uint64_t pc;
+    bool in_host, start;
+    int8_t xhost[32];
+    if (!hao_jit_locate_regs(hs->__rip, &pc, &in_host, xhost, &start)) return false;
+    uint32_t i = hao_code_read32(pc);
+    if ((i & 0x0A000000) != 0x08000000) return false;           /* loads and stores */
+    hao_cpu was = *c;
+    jmp_buf jb;
+    if (_setjmp(jb)) {
+        t->tag_jb = NULL;
+        *c = was;
+        return false;
+    }
+    t->tag_jb = jb;
+    if (in_host) c->flags = rflags_to_image(hs->__rflags);
+    int st = a64_exec(c, i, pc);
+    t->tag_jb = NULL;
+    if (st != HAO_EXIT_NONE) {
+        *c = was;
+        return false;
+    }
+    c->pc = pc + 4;
+    c->host_scratch[0] = 0;
+    c->host_scratch[HAO_SCRATCH_IN_GUEST] = c->host_scratch[HAO_SCRATCH_HELPER] = 0;
+    pthread_sigmask(SIG_SETMASK, &uc->uc_sigmask, NULL);
+    errno = err;
+    _longjmp(t->seg->jb, 1);
+}
+
+/* hao_probe_safe: the mask the thread returns to from a handler is its ucontext's */
+'''))
+edit('src/loader/runtime.c',('''    /* a read of the arm64 commpage that is not mapped (commpage.c) */
+''','''    /* a marked address (signals.c) */
+    if (sig == SIGSEGV || sig == SIGBUS) {
+        extern bool hao_tagged_fault(ucontext_t *, int);
+        hao_thread *t = hao_current_peek();
+        if (t && t->tag_jb) _longjmp(t->tag_jb, 1);            /* the access inside it: bad without the mark too */
+        if (!hao_crit_depth() && hao_tagged_fault(uc, fe)) return;
+    }
+    /* a read of the arm64 commpage that is not mapped (commpage.c) */
+'''))
+# A program file written through a memory mapping (our linker, Go's) counts as "signature not valid" while those pages are in memory, and the kernel then tells no entitlements.
+# hao took that for "has the one that forbids our code memory" and interpreted the whole program: 37.5 s instead of 0.5. Only Apple's own programs have it; they are never written so.
+edit('src/translate/jit.c',('''            if (der && (errno == EINVAL || errno == ENOTSUP)) return false;
+''','''            if (der && (errno == EINVAL || errno == ENOTSUP)) return false;
+            uint32_t state = 1;
+            if (errno == EINVAL && csops(getpid(), 0 /* CS_OPS_STATUS */, &state, sizeof state) == 0 && !(state & 1 /* CS_VALID */)) return false;
+'''))
+# C++ types that several files carry a copy of (templates, classes in header files): on ARM the name of such a type has bit 63 set and is compared as text; Intel's
+# libc++abi (dynamic_cast, catch) compares only the pointers, found no match, and crashed on the marked pointer when it wanted to print the name. Now all names with the same
+# text get the pointer of the first one, still marked: Intel's library finds the match, ARM code sees what it expects. (tests/arm_types.cpp; found with Affinity)
+edit('src/loader/macho.c',('#include <errno.h>\n','#include <dlfcn.h>\n#include "hao/runtime.h"\n#include <errno.h>\n'),
+('    bool finished, failed, map_only, writes_applied;\n','    bool finished, failed, map_only, writes_applied;\n    uint64_t *names;            /* places of pointers with bit 63: names of C++ types, perhaps */\n    size_t name_count, name_capacity;\n'),
+('/* Library ordinal from an import entry: 1..n dependencies, 0 self, and the\n','''static inline void type_name_seen(fixup_plan *plan, uint64_t loc, uint64_t value)
+{
+    if (value >> 56 != 0x80) return;
+    if (reserve_fixups((void **)&plan->names, &plan->name_capacity, plan->name_count + 1, sizeof *plan->names)) plan->names[plan->name_count++] = loc;
+}
+
+/* One pointer for equal names of C++ types in all guest images (images are never unloaded). A name counts when the
+ * word before it is a type_info's vtable pointer in libc++abi. */
+static void type_names_join(hao_image *img, fixup_plan *plan)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static uint64_t vt[9];
+    static struct { uint32_t hash; uint64_t name; } *tab;
+    static size_t cap, used;
+    if (!plan->name_count) return;
+    hao_crit_enter();
+    pthread_mutex_lock(&lock);
+    if (!vt[0]) {
+        static const char *const n[9] = {"17__class", "20__si_class", "21__vmi_class", "19__pointer", "29__pointer_to_member", "20__function", "17__array", "16__enum", "23__fundamental"};
+        for (int i = 0; i < 9; i++) {
+            char s[80];
+            snprintf(s, sizeof s, "_ZTVN10__cxxabiv1%s_type_infoE", n[i]);
+            void *p = dlsym(RTLD_DEFAULT, s);
+            vt[i] = p ? (uint64_t)(uintptr_t)p + 16 : 0;
+            if (!p) { vt[0] = 0; break; }      /* not loaded yet */
+        }
+    }
+    for (size_t k = 0; k < plan->name_count; k++) {
+        uint64_t loc = plan->names[k], v, t;
+        memcpy(&v, (void *)(uintptr_t)loc, 8);
+        memcpy(&t, (void *)(uintptr_t)(loc - 8), 8);
+        bool ours = false;
+        for (int i = 0; i < 9; i++) ours |= t && t == vt[i];
+        uint64_t a = v & ((1ull << 56) - 1);
+        if (!ours || v >> 56 != 0x80 || a < img->base || a >= img->base + img->vmsize) continue;
+        const char *s = (const char *)(uintptr_t)a;
+        uint32_t h = 2166136261u;
+        for (const char *c = s; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+        if (used * 2 >= cap) {
+            size_t n = cap ? cap * 2 : 1024;
+            __typeof__(tab) m = calloc(n, sizeof *m);
+            if (!m) break;
+            for (size_t i = 0; i < cap; i++)
+                if (tab[i].name) {
+                    size_t j = tab[i].hash & (n - 1);
+                    while (m[j].name) j = (j + 1) & (n - 1);
+                    m[j] = tab[i];
+                }
+            free(tab);
+            tab = m;
+            cap = n;
+        }
+        size_t j = h & (cap - 1);
+        while (tab[j].name && (tab[j].hash != h || strcmp((const char *)(uintptr_t)tab[j].name, s))) j = (j + 1) & (cap - 1);
+        if (!tab[j].name) {
+            tab[j].hash = h;
+            tab[j].name = a;
+            used++;
+        } else if (tab[j].name != a) {
+            v = tab[j].name | 1ull << 63;
+            memcpy((void *)(uintptr_t)loc, &v, 8);
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    hao_crit_leave();
+    plan->name_count = 0;
+}
+
+/* Library ordinal from an import entry: 1..n dependencies, 0 self, and the
+'''),
+('                    fnslot_seen(img, loc, val);\n','                    fnslot_seen(img, loc, val);\n                    type_name_seen(plan, loc, val);\n'),
+('''        memcpy((void *)(uintptr_t)write->location, &value, sizeof value);
+''','''        memcpy((void *)(uintptr_t)write->location, &value, sizeof value);
+        if (write->import_index == SIZE_MAX) type_name_seen(plan, write->location, value);
+'''),
+('    plan->writes_applied = true;\n','    type_names_join(img, plan);\n    plan->writes_applied = true;\n'))
+t=done['src/loader/macho.c'];t=t.replace('    free(plan.writes);\n','    free(plan.writes);\n    free(plan.names);\n')      # both ways out
+done['src/loader/macho.c']=t;(out/'src/loader/macho.c').write_text(t)
+# Functions no list describes share one general plan, which has no room for our marks (leaf_name, object_mask): a marked one gets its own.
+edit('src/bridge/abi/bridge.c',("                 !tmp->why && !tmp->redirect && !tmp->swift_enum && !tmp->swiftcall &&\n","                 !tmp->why && !tmp->redirect && !tmp->swift_enum && !tmp->swiftcall && !tmp->leaf && !tmp->objraw && !(tmp->flags & HAO_PLAN_MASKED) &&\n"))
+
+# Which register a floating-point or vector instruction means. Every one that wrote to or read v8 (mov v8, v0) and even a comparison with zero
+# passed for one of x8, and the search for "takes the address of its result in x8" gave up. A SwiftUI closure that gets a number and keeps it
+# in v8 then wrote its view into a scratch area: Cmd-Shift-5 ended each time (tests/test_new_translator.py test_result_address_after_vectors).
+edit('src/translate/a64_regs.c',
+('static int effect(uint32_t i, int64_t *off)',
+"""/* Floating point and vectors: only the moves and conversions to and from general registers name one. */
+static int simd(uint32_t i)
+{
+    unsigned opcode = (i >> 16) & 7, rmode = (i >> 19) & 3, type = (i >> 22) & 3;
+    bool general = opcode < 2 || !rmode || (opcode > 5 && rmode == 1 && type == 2) || (opcode == 6 && rmode == 3 && type == 1);   /* others: number to number */
+    if (!general && (i & 0x7F20FC00) == 0x1E200000) return 0;
+    if ((i & 0x7F20FC00) == 0x1E200000 || (i & 0x7F200000) == 0x1E000000)   /* FCVT*, SCVTF, UCVTF, FMOV, FJCVTZS; with fixed point */
+        return opcode == 2 || opcode == 3 || opcode == 7 ? (f(i, 5) == 8 ? R : 0) : (f(i, 0) == 8 ? W : 0);
+    if ((i & 0xBFE08400) == 0x0E000400)                                      /* DUP, INS from a general register; SMOV, UMOV to one */
+        switch ((i >> 11) & 15) {
+        case 1: case 3: return f(i, 5) == 8 ? R : 0;
+        case 5: case 7: return f(i, 0) == 8 ? W : 0;
+        }
+    return 0;
+}
+
+static int effect(uint32_t i, int64_t *off)"""),
+('    case 0x7: case 0xF: return f(i, 0) == 8 || f(i, 5) == 8 ? STOP : 0;   /* SIMD and FP: GPRs only as Rd or Rn */','    case 0x7: case 0xF: return simd(i);'))
+# Beginnings of functions that the compiler shares ("outlined": save the registers, return) are called before x8 is read. When such a piece
+# comes back without having written x8, the caller still has it, so the search goes on there. No ordinary call leaves x8 to be read.
+edit('src/translate/a64_regs.c',
+('static bool walk(a64_fetch_fn fetch, void *ctx, uint64_t pc, int depth, int *budget)\n','enum { NO, YES, BACK };   /* BACK: returned, x8 as it was */\nstatic int walk(a64_fetch_fn fetch, void *ctx, uint64_t pc, int depth, int *budget)\n'),
+('if (--*budget < 0 || !fetch(ctx, pc, &i)) return false;\n','if (--*budget < 0 || !fetch(ctx, pc, &i)) return NO;\n        if (i == 0xD65F03C0 || i == 0xD65F0BFF || i == 0xD65F0FFF) return BACK;   /* RET, RETAA, RETAB */\n'),
+('        if (e & R) return true;\n        if (e & (W | STOP)) return false;\n','        if (e & R) return YES;\n        if (e & (W | STOP)) return NO;\n'),
+('''         * reads it first. After the call x8 is the callee's (caller-saved), so the walk ends here. */
+        if (e & CALL) return depth < 4 && walk(fetch, ctx, pc + (uint64_t)off, depth + 1, budget);
+        if ((e & BOTH) && depth < 4 && walk(fetch, ctx, pc + (uint64_t)off, depth + 1, budget)) return true;
+''','''         * reads it first. After the call x8 is the callee's (caller-saved), so the walk ends here, unless
+         * the callee is a shared beginning that comes back with x8 untouched. */
+        if (e & CALL) {
+            int r = depth < 4 ? walk(fetch, ctx, pc + (uint64_t)off, depth + 1, budget) : NO;
+            if (r != BACK) return r;
+        }
+        if ((e & BOTH) && depth < 4 && walk(fetch, ctx, pc + (uint64_t)off, depth + 1, budget) == YES) return YES;
+'''),
+('    return walk(fetch, ctx, entry, 0, &budget);','    return walk(fetch, ctx, entry, 0, &budget) == YES;'))

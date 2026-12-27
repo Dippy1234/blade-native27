@@ -9,7 +9,7 @@
 static uint32_t blade_supply_dry, blade_supply_seen;
 static bool blade_supply_on;
 static volatile bool blade_supply_deep;         // the deeper levels are in
-static uint32_t blade_supply_was[2 * SUPPLY_LEVELS + 2], blade_supply_dry_then, blade_supply_times[SUPPLY_LEVELS], blade_supply_got;
+static uint32_t blade_supply_was[2 * SUPPLY_LEVELS + 2], blade_supply_khz, blade_supply_dry_then, blade_supply_times[SUPPLY_LEVELS], blade_supply_got;
 static bool blade_supply_failed;
 static void blade_supply_back(const char *why);
 
@@ -101,11 +101,13 @@ blade_supply_back(const char *why)
 		g.write(0x70240 + i * 4, blade_supply_was[i]);
 		g.write(0x70140 + i * 4, blade_supply_was[SUPPLY_LEVELS + i]);
 	}
-	// The buffer's division stays: both parts are larger than before.
+	// The buffer as before too. Whichever of the two changes first, the parts never overlap.
+	g.write(0x7027c, blade_supply_was[2 * SUPPLY_LEVELS]);
+	g.write(0x7017c, blade_supply_was[2 * SUPPLY_LEVELS + 1]);
 	blade_say("blade-supply: deeper levels off (%s), dry %u of %u\n", why, blade_supply_dry, blade_supply_seen);
 }
 
-// From the setting's own thread: may take a quarter of a second.
+// From the setting's own thread, or when the screen goes dark: a quarter of a second the first time.
 static bool
 blade_supply_deeper(void)
 {
@@ -123,9 +125,9 @@ blade_supply_deeper(void)
 		return false;
 	}
 	// How fast the dots go: 24 pictures, from edge to edge.
-	const uint32_t first = g.read(0x70040);
+	const uint32_t first = blade_supply_khz ? 0 : g.read(0x70040);
 	uint64_t start = 0, end = 0;
-	for (uint32_t i = 0; i < 4000 && !end; i++) {
+	for (uint32_t i = 0; i < 4000 && !end && !blade_supply_khz; i++) {
 		const uint32_t n = g.read(0x70040) - first;
 		if (!start && n >= 1) {
 			start = gpu_now();
@@ -138,7 +140,7 @@ blade_supply_deeper(void)
 		}
 	}
 	const uint32_t dots = (wide >> 16 & 0x1fff) + 1, lines = (high_lines >> 16 & 0x1fff) + 1, shown = (high_lines & 0x1fff) + 1;
-	const uint32_t khz = end > start ? (uint32_t)(24ULL * dots * lines * 1000000ULL / (end - start)) : 0;
+	const uint32_t khz = blade_supply_khz ? blade_supply_khz : end > start ? (uint32_t)(24ULL * dots * lines * 1000000ULL / (end - start)) : 0;
 	const supply_screen screen = { khz + khz / 25, dots, lines > shown ? lines - shown : 0 };       // four in a hundred more, to be safe
 	supply_times(low, high, blade_supply_times);
 	blade_supply_got = 0;
@@ -160,6 +162,9 @@ blade_supply_deeper(void)
 	if (khz < 50000 || khz > 1500000 || !blade_supply_got) {
 		return false;
 	}
+	blade_supply_khz = khz;
+	blade_supply_was[2 * SUPPLY_LEVELS] = buffer;
+	blade_supply_was[2 * SUPPLY_LEVELS + 1] = g.read(0x7017c);
 	blade_supply_dry_then = blade_supply_dry;
 	g.write(0x7027c, (SUPPLY_PICTURE - 1) << 16);
 	g.write(0x7017c, (SUPPLY_ALL - 1) << 16 | SUPPLY_PICTURE);

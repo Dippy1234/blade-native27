@@ -1,0 +1,63 @@
+--- a/include/hao/bridge.h
++++ b/include/hao/bridge.h
+@@ -510,6 +510,7 @@
+ /* Validate a whole unit held in memory (4-byte aligned). uuid: the library
+  * it must describe (NULL: any). 0 = valid, v filled in; -1 = rejected with
+  * the reason in why. Never reads outside buf[0..size). */
++int hao_ifunit_check_ex(const void *buf, uint64_t size, const uint8_t *uuid, bool sealed, hao_if_view *v, char *why, size_t n);
+ int hao_ifunit_check(const void *buf, uint64_t size, const uint8_t *uuid, hao_if_view *v, char *why, size_t n);
+ /* Record kind 'K' (generated outside this repository): a Swift function whose Apple arm64 stack arguments
+  * are packed at natural size. enc "OFF.W,OFF.W,..." names, for SysV slots 2, 3, ... (x6 and x7
+--- a/src/bridge/abi/ifunit.c
++++ b/src/bridge/abi/ifunit.c
+@@ -34,7 +34,7 @@
+     }
+ }
+ 
+-int hao_ifunit_check(const void *buf, uint64_t size, const uint8_t *uuid, hao_if_view *v, char *why, size_t n)
++int hao_ifunit_check_ex(const void *buf, uint64_t size, const uint8_t *uuid, bool sealed, hao_if_view *v, char *why, size_t n)
+ {
+     const uint8_t *b = buf;
+     hao_if_hdr h;
+@@ -53,13 +53,13 @@
+     if (h.strtab_off != recs_end) REJ("string table at %#x, records end at %#llx", h.strtab_off, (unsigned long long)recs_end);
+     if (h.strtab_size < 1 || (uint64_t)h.strtab_off + h.strtab_size != size)
+         REJ("string table of %u bytes at %#x in a %llu-byte file", h.strtab_size, h.strtab_off, (unsigned long long)size);
+-    if (hao_aot_hash64(b + sizeof h, (size_t)(size - sizeof h), 0) != h.payload_hash) REJ("payload hash mismatch");
++    if (!sealed && hao_aot_hash64(b + sizeof h, (size_t)(size - sizeof h), 0) != h.payload_hash) REJ("payload hash mismatch");
+     const hao_if_rec *recs = (const hao_if_rec *)(const void *)(b + sizeof h);
+     const char *str = (const char *)b + h.strtab_off;
+     uint32_t ss = h.strtab_size;
+     if (str[0] || str[ss - 1]) REJ("string table not NUL-delimited");
+     const char *prev = NULL;
+-    for (uint32_t k = 0; k < h.nrecs; k++) {
++    for (uint32_t k = 0; k < h.nrecs && !sealed; k++) {
+         hao_if_rec r;
+         memcpy(&r, &recs[k], sizeof r);
+         if (!r.name || r.name >= ss || !str[r.name]) REJ("record %u: no name", k);
+@@ -132,6 +132,11 @@
+     return 0;
+ }
+ 
++int hao_ifunit_check(const void *buf, uint64_t size, const uint8_t *uuid, hao_if_view *v, char *why, size_t n)
++{
++    return hao_ifunit_check_ex(buf, size, uuid, false, v, why, n);
++}
++
+ const hao_if_rec *hao_ifunit_find(const hao_if_view *v, const char *name)
+ {
+     uint32_t lo = 0, hi = v->nrecs;
+--- a/src/bridge/abi/bridge.c
++++ b/src/bridge/abi/bridge.c
+@@ -608,9 +608,10 @@
+      * user's own for an open-tier process), so whoever could change it
+      * after the check below could have planted it in the first place. */
+     void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
++    bool sealed = if_dir.kind == HAO_AOT_SYS_RO && st.st_uid == 0;
+     close(fd);
+     if (m == MAP_FAILED) { unit_reject(name, "cannot map it"); return; }
+-    if (hao_ifunit_check(m, (uint64_t)st.st_size, l->uuid, &l->v, why, sizeof why) != 0) {
++    if (hao_ifunit_check_ex(m, (uint64_t)st.st_size, l->uuid, sealed, &l->v, why, sizeof why) != 0) {
+         munmap(m, (size_t)st.st_size);
+         unit_reject(name, why);
+         return;

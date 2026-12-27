@@ -44,7 +44,7 @@ class BladeFan : public IOService {
 	SurfaceSerialHubDriver *fHub = nullptr;
 	IOWorkLoop *fLoop = nullptr;
 	IOTimerEventSource *fTimer = nullptr;
-	FanPolicy fPolicy = { kFanNormal, 0, 0 };
+	FanPolicy fPolicy = { kFanNormal, 0, 0, 0, 0 };
 	uint32_t fSent = 0, fRound = 0, fFailed = 0, fSpeedMissed = 0;
 	bool fListed = false;
 	void tick(IOTimerEventSource *);

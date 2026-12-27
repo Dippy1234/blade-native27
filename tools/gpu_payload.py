@@ -131,7 +131,7 @@ def build(folder,surface=False):
     print(clear_missing(driver))
     subprocess.run([CLANG,'-O2','-Wall','-Wextra','-Werror','-Ibuild/mesa/src/include','-framework','IOKit','-o',check,'gpucheck/gpu_check.c'],check=True)
     require(all([p.wait()==0 for p in started]))
-    signed(driver,check,folder/'BladeMetal',folder/'metal-check',*(Path('private/metal')/n for n in metal_bundle.LIBRARIES))
+    signed(driver,check,folder/'BladeMetal',folder/'metal-check',*(Path('private/metal')/n for n in metal_bundle.LIBRARIES),Path(metal_bundle.OURS[0]))
     bundle=metal_bundle.BUNDLE
     files=[(DRIVER,0o755,driver.read_bytes()),
            *((f'{bundle}/Frameworks/{n}',0o755,metal_bundle.library(n)) for n in metal_bundle.LIBRARIES),

@@ -13,6 +13,9 @@ CXX=Path.home()/'xnu86-kit/gpu-build/bin/mac-clang++'
 SDK=Path.home()/'w/dvm/toolchains/sdks/MacOSX26.1.sdk'
 BUNDLE='/Library/GPUBundles/BladeMetal.bundle/Contents'
 LIBRARIES={'libxnu_m2v.dylib':'d5504781b28c8d7a','libvulkan.1.dylib':'244e2bc9878df655'}
+# What goes into the kernel's pack instead of the first: our own faster build (tools/m2v_build.sh, small blocks in its source). A kernel lays its pack
+# out whenever another version started before it, so anything newer that only an installer put in place is lost then (27 Dec 2026, after the stick).
+OURS=('private/metal/ours/libxnu_m2v.dylib','015fc9761a5f3756')
 PLUGIN=(('/Frameworks/libvulkan_virtio.dylib','/Frameworks/libvulkan_intel.dylib',1),
         ('IOServiceMatching("XnuDrm")','IOServiceMatching("BladeGPU")',1),
         ('IOServiceMatching("XnuCpuMetalAccelerator")','IOServiceMatching("BladeMetalAccelerator")',3))
@@ -1311,7 +1314,7 @@ PANEL+=(('		fDisplay->setProperty(fParams, d);\n',"""		if (const OSSymbol *usabl
 # Only the copy given to the library changes; the program's own data stays as it is.
 PLUGIN+=(("""    Xm2vLibrary *lib = xm2v_library_new_with_data(xd, nsdata.bytes, nsdata.length);
     if (!lib) {
-""","""    if (memmem(nsdata.bytes, nsdata.length, "llvm.mem", 8)) {
+""","""    if (blade_old_copy::possible((const uint8_t *)nsdata.bytes, nsdata.length) && memmem(nsdata.bytes, nsdata.length, "llvm.mem", 8)) {
         NSMutableData *newer = [nsdata mutableCopy];
         if (newer && blade_old_copy::fix((uint8_t *)newer.mutableBytes, newer.length)) nsdata = newer;
     }
@@ -1468,7 +1471,10 @@ def small_blocks(data):
 def library(name):
     data=(Path('private/metal')/name).read_bytes()
     require(hashlib.sha256(data).hexdigest().startswith(LIBRARIES[name]))
-    return small_blocks(data) if name=='libxnu_m2v.dylib' else data
+    if name!='libxnu_m2v.dylib':return data
+    ours=Path(OURS[0]).read_bytes()
+    require(hashlib.sha256(ours).hexdigest().startswith(OURS[1]))
+    return ours
 
 def start_plugin(folder):
     """Starts the compiler; returns its process."""

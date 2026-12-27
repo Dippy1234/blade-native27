@@ -642,6 +642,28 @@ blade_gpu_holders(void)
 	}
 }
 
+// A program was refused memory: say which, and who holds it all. At most once a second.
+static void
+blade_gpu_refusals(uint64_t now)
+{
+	static uint32_t told;
+	static uint64_t when;
+	char name[33] = {};
+
+	gpu_lock();
+	const auto r = gpu_refused;
+	gpu_unlock();
+	if (r.count == told || now - when < 1000000000ull) {
+		return;
+	}
+	proc_name(r.pid, name, sizeof(name));
+	blade_say("blade-gpu-refused: %u times, last %s (%d) asked %llu MB with %llu MB held; the desktop holds %llu MB\n", r.count - told, name, r.pid,
+	    r.size >> 20, r.held >> 20, gpu_screen_total >> 20);
+	told = r.count;
+	when = now;
+	blade_gpu_holders();
+}
+
 static uint64_t blade_gpu_worked;               // ns with work on the chip since the start, for debug.blade_gpu_use
 
 static void
@@ -701,6 +723,7 @@ blade_gpu_worker(void *, wait_result_t)
 		__atomic_fetch_add(&blade_gpu_worked, took, __ATOMIC_RELAXED);
 		longest = took > longest ? took : longest;
 		lists++;
+		blade_gpu_refusals(end);
 		if (end - since > 10000000000ull) {
 			blade_say("blade-gpu: %u lists in %llu ms, busy %llu ms, longest %llu us, now at %u MHz\n", lists,
 			    since ? (end - since) / 1000000 : 0, busy / 1000000, longest / 1000, blade_gpu_mhz());

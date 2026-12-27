@@ -125,6 +125,105 @@ blade_hwp_calm(void)
 	}
 }
 
+/* debug.blade_speed (idle_sysctl.c): highest speed in 100 MHz * 1000 + how much to save (0 fastest, 255 thriftiest). 0: speed is not ours to set. */
+int blade_speed_now(void);
+int blade_speed_set(int value);
+int
+blade_speed_now(void)
+{
+	uint64_t on = 0, req = 0;
+
+	if (rdmsr64_carefully(0x770, &on) != 0 || !(on & 1) || rdmsr64_carefully(0x774, &req) != 0) {
+		return 0;
+	}
+	return (int)((req >> 8) & 0xff) * 1000 + (int)((req >> 24) & 0xff);
+}
+
+int
+blade_speed_set(int value)
+{
+	uint64_t cap = 0, req = 0;
+	const int most = value / 1000, save = value % 1000;
+
+	if (blade_speed_now() == 0 || rdmsr64_carefully(0x771, &cap) != 0 || rdmsr64_carefully(0x774, &req) != 0) {
+		return 45;                              /* ENOTSUP */
+	}
+	if (value < 0 || save > 255 || most < 12 || most > (int)(cap & 0xff)) {
+		return 22;                              /* EINVAL: never under 1.2 GHz, never over what the chip offers */
+	}
+	req = (req & 0xff) | ((uint64_t)most << 8) | ((uint64_t)save << 24);
+	blade_hwp_everyday = 0;                         /* asked for by hand: the end of the start does not change it again */
+	mp_rendezvous_no_intrs(blade_hwp_req_cpu, &req);
+	return 0;
+}
+
+/* debug.blade_speed_auto 1 (boot-arg blade-speed-auto=1, never in Diagnose Mode): speed_auto.h decides. Setting debug.blade_speed by hand ends it. */
+#include "speed_auto.h"
+extern unsigned int blade_busy_processors(void);        /* threads.c */
+unsigned int blade_speed_auto;
+extern bool blade_charger_in(void);             /* probe.inc */
+
+static void
+blade_speed_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	static int wake;
+	static struct blade_speed_auto state;
+	uint32_t turn = 0, eax = 6, ebx = 0, ecx = 0, edx = 0;
+	bool charger = false;
+	int last = 0;
+
+	__asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+	const bool sensor = (eax & (1u << 6)) != 0;
+
+	for (int i = 0; i < 40; i++) {                  /* the start keeps its own speed */
+		(void)tsleep(&wake, PWAIT, "bladespeed", hz);
+	}
+	for (;; turn++) {
+		if (!blade_speed_auto) {
+			last = 0;
+			bzero(&state, sizeof(state));
+			(void)tsleep(&wake, PWAIT, "bladespeed", 2 * hz);
+			continue;
+		}
+		if (turn % 20 == 0) {
+			charger = blade_charger_in();
+		}
+		const unsigned busy = blade_busy_processors();
+		uint64_t status = 0, target = 0;
+		unsigned degrees = 0;
+		if (sensor && rdmsr64_carefully(0x1b1, &status) == 0 && rdmsr64_carefully(0x1a2, &target) == 0) {
+			const unsigned limit = (unsigned)(target >> 16) & 0xff, below = (unsigned)(status >> 16) & 0x7f;
+			degrees = limit < 80 || limit > 115 || below + 10 > limit ? 0 : limit - below;
+		}
+		const int wanted = blade_speed_step(&state, busy, degrees, charger);
+		if (wanted != last && blade_speed_auto) {
+			if (blade_speed_set(wanted) != 0) {
+				blade_say("blade-speed: the chip refuses %d, the automatic is off\n", wanted);
+				blade_speed_auto = 0;
+				continue;
+			}
+			blade_say("blade-speed: %d (%u busy, %u degrees, charger %d)\n", wanted, busy, degrees, charger);
+			last = wanted;
+		}
+		(void)tsleep(&wake, PWAIT, "bladespeed", hz / 4);
+	}
+}
+
+static void
+blade_speed_start(void)
+{
+	char word[8];
+	thread_t thread;
+
+	(void)PE_parse_boot_argn("blade-speed-auto", &blade_speed_auto, sizeof(blade_speed_auto));
+	if (PE_parse_boot_argn("-v", word, sizeof(word))) {
+		blade_speed_auto = 0;
+	}
+	if (kernel_thread_start(blade_speed_thread, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	}
+}
+
 extern unsigned int vm_page_free_count, vm_page_wire_count;
 static volatile bool blade_log_stop, blade_log_open;
 
@@ -296,6 +395,7 @@ blade_login_ready(void)
 		blade_log_open = false;
 		blade_hwp_calm();
 	}
+	blade_speed_start();
 	extern void blade_watch_start(void);
 	blade_watch_start();
 	extern void blade_gpu_test(void);

@@ -1,18 +1,20 @@
-"""Builds our own copy of the translator (build/hao-jit, hao, MIT) without make: hao_build.py OUT. Only changed files are compiled again."""
-import re,subprocess,sys
+"""Builds our own copy of the translator (build/hao-jit, hao, MIT) without make: hao_build.py OUT. Only changed files are compiled again.
+HAO_SRC: another source folder (hao's runtime, after hao/generated_code.py). HAO_CC: another compiler; without ours, the clang of Apple's command line tools."""
+import os,re,shlex,subprocess,sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-R=Path('build/hao-jit/runtime').resolve();out=Path(sys.argv[1]).resolve();out.mkdir(parents=True,exist_ok=True)
+R=Path(os.environ.get('HAO_SRC','build/hao-jit/runtime')).resolve();out=Path(sys.argv[1]).resolve();out.mkdir(parents=True,exist_ok=True)
 text=(R/'Makefile').read_text().replace('\\\n',' ')
 def words(name):
     w=[]
     for perf,line in re.findall(r'(ifdef PERF\n)?^'+name+r' \+?:?= (.*)$',text,re.M):
         if not perf:w+=[x for x in line.split() if x.endswith('.c')]
     return w
-CC=str(Path.home()/'xnu86-kit/gpu-build/bin/mac-clang')
+own=Path.home()/'xnu86-kit/gpu-build/bin/mac-clang';CC=os.environ.get('HAO_CC') or (str(own) if own.exists() else '/usr/bin/clang')
 base=['-arch','x86_64','-mmacosx-version-min=27.0','-march=x86-64-v2']
 flags=base+['-std=gnu11','-O2','-g','-ffp-contract=off','-w','-Iinclude','-I../cryptex/swift','-Isrc','-Isrc/gen','-Isrc/translate','-Isrc/aot','-Isrc/bridge/abi','-Isrc/bridge/swift','-Isrc/loader','-mcx16',f'-ffile-prefix-map={R}=.']
-src=words('CORE')+words('RT')+['../cryptex/swift/hao/swmd_provider.c','src/bridge/abi/bridge_x86_64.S']
+flags+=shlex.split(os.environ.get('HAO_EXTRA',''))   # test builds, in a folder of their own
+src=words('CORE')+words('RT')+(['src/aot/perf.c'] if 'HAO_PERF_BUILD' in os.environ.get('HAO_EXTRA','') else [])+['../cryptex/swift/hao/swmd_provider.c','src/bridge/abi/bridge_x86_64.S']
 newest=max(p.stat().st_mtime for d in ('include/hao','src','../cryptex/swift/hao') for p in (R/d).rglob('*') if p.suffix in ('.h','.inc'))
 def one(s):
     o=out/(s.replace('../','').replace('/','_')+'.o')

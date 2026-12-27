@@ -352,6 +352,9 @@ def signature_object(folder,build,objects):
 ''')
     text = replace_once(text,'\tkr = mach_vm_protect(kernel_map, storage, allocation, TRUE, VM_PROT_READ);\n',
                         'ready:\n\tkr = mach_vm_protect(kernel_map, storage, allocation, TRUE, VM_PROT_READ);\n')
+    # The page checks by the processor's SHA instructions (rootprobe/sha).
+    text = replace_once(text,'/* The digest of one run of bytes */\n','#include <i386/cpuid.h>\n#include <kern/cpu_data.h>\n#include "sha/sha.h"\n/* The digest of one run of bytes */\n')
+    text = replace_once(text,'\tunion cs_hash_union ctx;\n\n\tmd->cs_init(&ctx);\n','\tunion cs_hash_union ctx;\n\n\tif (blade_sha_page(md->cs_type, data, size, digest)) {\n\t\treturn;\n\t}\n\tmd->cs_init(&ctx);\n')
     local.write_text(text)
     obj = folder/'ubc_subr.o'
     original = Path('src/xnu/bsd/kern/ubc_subr.c').resolve()
@@ -368,6 +371,10 @@ DARWIN27_UNITS = {
          '''\t{
 \t\textern void blade_bt_pagein(vnode_t, memory_object_offset_t, memory_object_offset_t);
 \t\tblade_bt_pagein(vp, f_offset, size);
+#ifdef BLADE_DESKTOP_REPORT
+\t\textern void blade_ahead_pagein(vnode_t, memory_object_offset_t, memory_object_offset_t);
+\t\tblade_ahead_pagein(vp, f_offset, size);
+#endif
 \t}
 \tif (UBCINFOEXISTS(vp) == 0) {
 \t\tresult = PAGER_ERROR;
@@ -498,8 +505,11 @@ DARWIN27_UNITS = {
 		error = EPERM;
 		goto bad;
 	}
-	if (blade_spot_wanted(imgp->ip_strings) && imgp->ip_argspace > 256 && blade_spot_file()) {
-		error = exec_add_user_string(imgp, CAST_USER_ADDR_T(BLADE_SPOT_ENV), UIO_SYSSPACE, TRUE);
+	const char *blade_add = blade_spot_wanted(imgp->ip_strings) && blade_spot_file(BLADE_SPOT_FILE) ? BLADE_SPOT_ENV :
+	    blade_audio_wanted(imgp->ip_strings) && blade_spot_file(BLADE_AUDIO_FILE) ? BLADE_AUDIO_ENV :
+	    blade_safari_wanted(imgp->ip_strings) && blade_spot_file(BLADE_SAFARI_FILE) ? BLADE_SAFARI_ENV : NULL;
+	if (blade_add != NULL && imgp->ip_argspace > 256) {
+		error = exec_add_user_string(imgp, CAST_USER_ADDR_T(blade_add), UIO_SYSSPACE, TRUE);
 		if (error) {
 			goto bad;
 		}
@@ -515,6 +525,22 @@ DARWIN27_UNITS = {
 		imgp->ip_envc++;
 	}
 '''),
+        # With the signature check switched off (our boot setting) AMFI marks every program as one of Apple's, and Apple's own get the strictest level: a program from elsewhere was
+        # ended for mapping at an address it had just freed, for freeing memory twice, or for a wrong port number (tests/other_programs.c), all of which a Mac allows it. Apple's
+        # programs carry a platform number in their signature, others never do. Everything else about the mark stays as it was.
+        ("""	if (load_result->platform_binary) {
+		task_set_platform_restrictions_version(task, 3);
+		return KERN_SUCCESS;
+	}
+""","""	if (load_result->platform_binary) {
+		struct cs_blob *blade_blob = csvnode_get_blob(imgp->ip_vp, imgp->ip_arch_offset);
+		if (blade_blob == NULL || blade_blob->csb_cd == NULL || blade_blob->csb_cd->platform != 0) {
+			task_set_platform_restrictions_version(task, 3);
+			return KERN_SUCCESS;
+		}
+		task_set_platform_restrictions_version(task, 0);
+	}
+"""),
         ('int\nposix_spawn(proc_t ap,','#include "darwin27/spawn_attributes.inc"\nint\nposix_spawn(proc_t ap,'),
         # single-jit (Safari's page processes) allows one area for code made at run time. In a translated program the translator has it, so
         # Safari's JavaScript ran 17 times slower. Only programs started from the translator's slice (1 GiB into the file) are let off.
@@ -538,7 +564,7 @@ DARWIN27_UNITS = {
 \t/*
 \t * ERROR RECOVERY
 '''),
-        ('void\nload_init_program(proc_t p)\n{\n','extern void blade_translator_start(void);\nvoid\nload_init_program(proc_t p)\n{\n\tblade_translator_start();\n'),
+        ('void\nload_init_program(proc_t p)\n{\n','extern void blade_translator_start(void);\nextern void blade_ahead_start(void);\nvoid\nload_init_program(proc_t p)\n{\n\tblade_translator_start();\n#ifdef BLADE_DESKTOP_REPORT\n\tblade_ahead_start();\n#endif\n'),
         ('\t\t\timgp->ip_px_sa = &px_sa;\n','''\t\t\tif (px_args.attr_size == BLADE_SPAWNATTR_27_SIZE &&
 \t\t\t    (error = blade_spawnattr_27(px_args.attrp, &px_sa)) != 0) {
 \t\t\t\tgoto bad;
@@ -554,6 +580,11 @@ DARWIN27_UNITS = {
         ('nosys(__unused struct proc *p, __unused struct nosys_args *args, __unused int32_t *retval)\n{\n',
          'nosys(struct proc *p, __unused struct nosys_args *args, int32_t *retval)\n{\n\tint blade_error = 0;\n\tif (blade_new_call(p, retval, &blade_error)) {\n\t\treturn blade_error;\n\t}\n'),
         ('#include <kern/debug.h>\n','#include <kern/debug.h>\n#include "darwin27/new_calls.inc"\n')],
+    # The kernel holds the device tree "busy" until kernelmanagerd has looked through macOS's add-on drivers: probe.inc may have let go before.
+    'kernel-cpp/IOService.o': [
+        ('\tstartDeferredMatches();\n\tgetServiceRoot()->adjustBusy(-1);\n',
+         '\tstartDeferredMatches();\n\tif (OSCompareAndSwap(0, 1, &blade_tree_free)) {\n\t\tgetServiceRoot()->adjustBusy(-1);\n\t}\n'),
+        ('void\nIOService::iokitDaemonLaunched(void)\n','extern "C" UInt32 blade_tree_free;\nvoid\nIOService::iokitDaemonLaunched(void)\n')],
     # Decimal numbers from programs (rootprobe/whole_number.h).
     'platform/libkern__c++__OSSerializeBinary.cpp.o': [
         ('\t\t\t\to = OSNumber::withDouble(value.fpValue);\n','\t\t\t\to = OSNumber::withNumber((unsigned long long) blade_whole_number(value.value), 64);\n'),
@@ -663,8 +694,9 @@ static bool blade_input_seen, blade_lid_closed;
 IOReturn
 IOPMrootDomain::displayWranglerNotification(''')],
     'remaining/security__mac_file.c.o': [
-        ('int\nmac_file_check_mmap(struct ucred *cred, struct fileglob *fg, int prot,','#include "darwin27/safari_gpu.inc"\nint\nmac_file_check_mmap(struct ucred *cred, struct fileglob *fg, int prot,'),
+        ('int\nmac_file_check_mmap(struct ucred *cred, struct fileglob *fg, int prot,','#include "darwin27/safari_gpu.inc"\n#include "darwin27/ready_map.inc"\nint\nmac_file_check_mmap(struct ucred *cred, struct fileglob *fg, int prot,'),
         ('\tMAC_CHECK(file_check_mmap, cred, fg, NULL, prot, flags, offset, &maxp);\n',
+         '\tif (blade_ready_refused(cred, fg, prot)) {\n\t\treturn EACCES;\n\t}\n'
          '\tMAC_CHECK(file_check_mmap, cred, fg, NULL, prot, flags, offset, &maxp);\n\terror = blade_driver_map(fg, prot, error);\n')],
     'remaining/security__mac_iokit.c.o': [
         ('int\nmac_iokit_check_open_service(','#include "darwin27/iokit_deny.inc"\nextern int blade_driver_open(void *service, int error);     /* safari_gpu.inc */\nint\nmac_iokit_check_open_service('),
@@ -1007,6 +1039,10 @@ def main():
         args,source = recipe(build,build/'retry/bsd__vfs__kpi_vfs.c.o')
         members += [folder/'translator.o',translator_files.build(folder)]
         subprocess.run([*args,'-I'+str(Path(source).resolve().parent),'-Irootprobe',*APPLE,*NO_SSE,'-c','rootprobe/translator.c','-o',folder/'translator.o'],check=True)
+        for name in ('sha_ni.c','sha_save.S'):
+            subprocess.run(['clang','-target','x86_64-apple-macos26','-mkernel','-mno-red-zone','-ffreestanding','-fno-builtin','-O2','-Wall','-Werror',
+                            '-msha','-msse4.1','-mno-avx','-c','rootprobe/sha/'+name,'-o',folder/(name+'.o')],check=True)
+            members.append(folder/(name+'.o'))
         members.append(folder/'sse.o')
         (folder/'sse.S').write_text(sse_thunks.assembly(True))
         subprocess.run(['clang','--target=x86_64-apple-macos26','-c',folder/'sse.S','-o',members[-1]],check=True)

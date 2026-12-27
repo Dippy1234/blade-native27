@@ -249,6 +249,11 @@ __attribute__((visibility("default"))) OSStatus BladeVideo_Register(void)
 	CFDictionaryRef info = CFDictionaryCreate(NULL, k, v, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	const OSStatus r = VTRegisterVideoDecoderWithInfo(kCMVideoCodecType_H264, info, (void *)BladeVideo_CreateInstance);
 	const OSStatus r9 = getenv("BLADE_NO_VP9") ? 1 : VTRegisterVideoDecoderWithInfo(kCMVideoCodecType_VP9, info, (void *)BladeVideo_CreateInstance);
+	/* Safari allows VP9 (YouTube above 1080p) on a laptop with a battery only when macOS says that the chip decodes it. macOS says so once this program has
+	 * asked for its further decoders; WebKit's own function asks, and forgets an answer it got too early. Only where WebKit is loaded. */
+	void (*again)(void) = r9 ? NULL : (void (*)(void))dlsym(RTLD_DEFAULT, "_ZN7WebCore30registerSupplementalVP9DecoderEv");
+	if (again) again();
+	SAY("VP9 in hardware, says macOS: %d", (int)VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9));
 	os_log(log_(), "H.264 and VP9 on the chip offered to %{public}s (%d, %d)", getprogname(), (int)r, (int)r9);
 	SAY("offered: %d, VP9 %d", (int)r, (int)r9);
 	CFRelease(info); CFRelease(rating);

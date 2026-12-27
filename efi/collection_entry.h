@@ -169,6 +169,7 @@ static void start_collection(System *st,void *image){
     puts16(L"  leaving firmware: a green bar across the top means the kernel is being started\r\n");
 #endif
 #ifdef BLADE_QUIET
+    if(diagnose)with_checks(((boot_args*)stack)->CommandLine);
     if(!diagnose){                      // the kernel hides its lines too (GRAPHICS_MODE), and leaves the logo where it is
         boot_args *quiet=(boot_args*)stack;
         if(quiet->CommandLine[0]=='-'&&quiet->CommandLine[1]=='v')quiet->CommandLine[0]=quiet->CommandLine[1]=' ';

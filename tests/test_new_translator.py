@@ -36,6 +36,39 @@ int main(void){int r=many(1),bad=0;for(int i=0;i<20;i++){pid_t c=fork();if(!c)_e
         (at/'m.c').write_text(f'#include <dlfcn.h>\n#include <stdio.h>\nint main(void){{void*h=dlopen("{at}/out.dylib",RTLD_NOW|RTLD_LOCAL);if(!h)return 3;int(*a)(void)=dlsym(h,"inner"),(*b)(void)=dlsym(h,"outer");printf("%d %d %d\\n",a?a():-1,b?b():-1,dlsym(h,"no_such")==0);}}')
         cc('arm64','-dynamiclib','-install_name',at/'in.dylib',at/'in.c','-o',at/'in.dylib');cc('arm64','-dynamiclib','-install_name',at/'out.dylib',at/'out.c',at/'in.dylib','-o',at/'out.dylib')
         cc('arm64',at/'m.c','-o',at/'m');r=run(at/'m');self.assertEqual(r.stdout,'41 42 1\n',r.stderr)
+    def test_types_in_several_files(self):                      # Affinity: dynamic_cast, catch and == between a program's own C++ libraries
+        at=self.at;f=['-std=c++20','-lc++',ROOT/'tests/arm_types.cpp']
+        for k in '12':cc('arm64',f'-DLIB={k}','-dynamiclib','-install_name',at/f'lib{k}.dylib',*f,'-o',at/f'lib{k}.dylib')
+        cc('arm64',*f,at/'lib1.dylib',at/'lib2.dylib','-o',at/'types');r=run(at/'types');self.assertEqual((r.returncode,r.stdout.split('\n')[-2:]),(0,['all right','']),r.stdout+r.stderr[:600])
+    def same(self,name,*libs):                                  # one source for Intel and ARM: the same answers
+        q=[];fw=[x for f in('Foundation','AppKit','CoreText','CoreGraphics','CoreMedia','SceneKit','GLKit','Vision','Accelerate','OpenGL','VideoToolbox','CoreVideo','CoreMIDI') for x in('-framework',f)]
+        for a in('x86_64','arm64'):
+            p=self.at/f'{name}-{a}';cc(a,'-fobjc-arc','-fblocks',*fw,*libs,ROOT/f'tests/{name}.m','-o',p);q.append(run(p))
+        self.assertEqual((q[0].returncode,q[0].stdout[-4:]),(0,'end\n'));self.assertEqual(q[1].stdout.split('\n'),q[0].stdout.split('\n'),q[1].stderr[:900])
+    def test_public_functions_apple_does_not_use(self):self.same('arm_shapes')        # structures by value, packed stack arguments: games, video, PDF
+    def test_callbacks_with_structures(self):self.same('arm_callbacks','-lz','-lcurl')  # video decoding, media queues, MIDI; changing arguments
+    def test_what_programs_are_told(self):                      # arm64 for every program from elsewhere, the truth for Apple's own (kernelmanagerd ends in a panic otherwise); abilities calculated twice
+        p=self.at/'abilities';cc('arm64','-march=armv8.5-a+fp16+fp16fml+sha3','-ffp-contract=off','-O1',ROOT/'tests/arm_abilities.c','-o',p)
+        r=run(p);self.assertIn('told: arm64 arm64 100000c 1 1 100000c translated 0\nall right',r.stdout,r.stderr[:300])
+        subprocess.run(['/usr/bin/codesign','-f','-s','-','-i','com.apple.blade-test',str(p)],check=True,capture_output=True)
+        self.assertIn('told: x86_64 x86_64 7 0 -1 7 translated 0',run(p).stdout)
+    def test_result_address(self):
+        r=subprocess.run([sys.executable,'tests/x8_rule.py'],capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stdout+r.stderr[-500:])
+
+    def test_code_written_while_running(self):                  # browsers, Java, .NET, emulators: all ways to write code, and to catch and repair one's own faults
+        p=self.at/'jit';cc('arm64',ROOT/'tests/arm_jit.c','-o',p);r=run(p);self.assertIn('all right',r.stdout,r.stdout[-300:]+r.stderr[:300])
+    def test_own_memory_functions(self):                        # games and browsers bring their own operator new; the ARM C++ library has to use it
+        q=[]
+        for a in('x86_64','arm64'):
+            p=self.at/f'new-{a}';cc(a,'-std=c++17',ROOT/'tests/arm_new.cpp','-lc++','-o',p);q.append(run(p))
+        self.assertEqual((q[0].returncode,q[0].stdout[-4:]),(0,'end\n'));self.assertEqual(q[1].stdout,q[0].stdout,q[1].stderr[:600])
+    def test_marked_addresses(self):                            # the top byte of a data address does not count on ARM
+        p=self.at/'tagged';cc('arm64',ROOT/'tests/arm_tagged.c','-o',p);r=run(p);self.assertIn('all right',r.stdout,r.stderr[:600])
+    def test_a_program_fresh_from_the_linker(self):             # its signature does not count yet: must be translated all the same, not interpreted
+        (self.at/'q.c').write_text('#include <stdio.h>\n#include <stdint.h>\n#include <unistd.h>\nint csops(int,unsigned,void*,size_t);int main(void){uint32_t f=1;csops(getpid(),0,&f,4);printf("%d\\n",f&1);}')
+        p=self.at/'q';subprocess.run([TOOLS/'clang','-target','arm64-apple-macos26.0','-isysroot',SDK,f'-B{TOOLS}','-w',self.at/'q.c','-o',p],check=True);r=run(p)
+        if r.stdout=='1\n':self.skipTest('the kernel holds this fresh file for valid: nothing to see')
+        self.assertEqual((r.stdout,r.stderr),('0\n',''))
     def test_disk_service_uses_the_kernels_drivers(self):       # FAT and exFAT: two feature flags of macOS read as off, every other one as it is
         at=self.at;(at/'f.c').write_text('''#include <stdbool.h>
 #include <stdio.h>
@@ -89,5 +122,6 @@ CFStringGetCString(CFDictionaryGetValue(d,kSecCodeInfoIdentifier),n,99,kCFString
         r=run(at/'m');self.assertEqual(r.stdout,'7 8 9 1\n',r.stderr)
     def test_features_but_not_the_architecture(self):           # Qt asks for neon and crc32; macOS's helpers must still see an Intel machine
         at=self.at;(at/'f.c').write_text('#include <stdio.h>\n#include <sys/sysctl.h>\nint main(void){const char*n[]={"hw.optional.neon","hw.optional.armv8_crc32","hw.optional.arm64"};for(int i=0;i<3;i++){int v=-1;size_t l=sizeof v;sysctlbyname(n[i],&v,&l,0,0);printf("%d ",v);}}')
-        cc('arm64',at/'f.c','-o',at/'f');r=run(at/'f');self.assertEqual(r.stdout,'1 1 -1 ',r.stderr)
+        cc('arm64',at/'f.c','-o',at/'f');self.assertEqual(run(at/'f').stdout,'1 1 1 ')       # from elsewhere: arm64 as well
+        subprocess.run(['/usr/bin/codesign','-f','-s','-','-i','com.apple.helper',str(at/'f')],check=True,capture_output=True);r=run(at/'f');self.assertEqual(r.stdout,'1 1 -1 ',r.stderr)
 if __name__=='__main__':unittest.main()

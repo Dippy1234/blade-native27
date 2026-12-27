@@ -67,6 +67,7 @@ extern mach_msg_return_t mach_msg_send_from_kernel_proper(mach_msg_header_t *msg
 #endif
 #ifdef BLADE_DESKTOP_REPORT
 #include "boot_log.inc"
+#include "ahead.inc"
 #ifndef BLADE_VM_DISK
 #include "gpu_files.inc"
 #endif

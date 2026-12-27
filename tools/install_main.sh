@@ -4,7 +4,8 @@ export DYLD_SHARED_CACHE_DIR=/System/Volumes/Preboot/Cryptexes/OS/System/Library
 #   sudo bash tools/install_main.sh --check  looks only
 #   sudo bash tools/install_main.sh          sudo bash tools/install_main.sh --undo    the kernel that was there before
 # Writes MAC.EFI, FLAT.BIN and last the start-up menu (BOOTX64.EFI) on the laptop's start-up partition (disk0s1), which has room for one kernel only: 27.2.1 then starts
-# from the stick. So the stick is read and checked first. On the Preboot volume it writes one file, blade-cs4k. The macOS volumes and the firmware settings are not touched.
+# from the stick. So the stick is read and checked first. On the Preboot volume it writes one file, blade-cs4k, and it renews
+# the script of the job that prepares ARM apps, if that is installed. The rest of the macOS volumes and the firmware settings are not touched.
 set -euo pipefail
 stop() { echo; echo "STOPPED: $1"; exit 1; }
 root="$(cd "$(dirname "$0")/.." && pwd)"; mode="${1:-}"; case "$mode" in ""|--undo|--check) ;; *) stop "unknown option $mode";; esac
@@ -75,6 +76,34 @@ cs4k="${test:+$test/preboot/blade-cs4k}"; cs4k="${cs4k:-/System/Volumes/Preboot/
 if [ -n "${cs4k_sum:-}" ] && ! same "$cs4k" "$cs4k_sum"; then
   if cp "$new/blade-cs4k" "$cs4k.new" && chmod 644 "$cs4k.new" && sync && same "$cs4k.new" "$cs4k_sum" && mv -f "$cs4k.new" "$cs4k"; then echo "   The checksums for a quick start are in place."
   else rm -f "$cs4k.new" 2>/dev/null || true; echo "   NOTE: the checksums file could not be written: the laptop starts, but not faster. Tell Claude."; fi
+fi
+# The job that prepares ARM apps (tools/ready_apps.sh put it there): its newer script, which does not read everything again at each start.
+net="${test:+$test/dotnet}"; net="${net:-/Library/Application Support/Blade/dotnet}"                 # Microsoft's compiler for apps with .NET (Rhino), used by that job
+if [ "$mode" = "" ] && [ -d "$build/dotnet" ] && [ -f "${net%/*}/translate_ahead.sh" ] && [ ! -L "$net" ] && ! diff -rq "$build/dotnet" "$net" >/dev/null 2>&1; then
+  if rm -rf "$net.new" && cp -R "$build/dotnet" "$net.new" && { [ -n "$test" ] || chown -R root:wheel "$net.new"; } && rm -rf "$net" && mv "$net.new" "$net"; then echo "   The .NET part of that job is up to date."
+  else echo "   NOTE: the .NET part of the job that prepares ARM apps could not be renewed; apps like Rhino then open slowly."; fi
+fi
+job="${test:+$test/translate_ahead.sh}"; job="${job:-/Library/Application Support/Blade/translate_ahead.sh}"
+if [ "$mode" = "" ] && [ -f "$job" ] && [ ! -L "$job" ] && ! same "$job" "$(sum "$root/tools/translate_ahead.sh")"; then
+  if cp "$root/tools/translate_ahead.sh" "$job.new" && chmod 755 "$job.new" && { [ -n "$test" ] || chown root:wheel "$job.new"; } && mv -f "$job.new" "$job"; then echo "   The job that prepares ARM apps is up to date."
+  else rm -f "$job.new" 2>/dev/null || true; echo "   NOTE: the job that prepares ARM apps stays as it was."; fi
+fi
+# ARM programs prepared for this kernel's translator (tools/prepare_next.sh): the job above takes them at the next start instead of making them. A copy that shares the space.
+ready="${test:+$test/hao}"; ready="${ready:-/Library/Apple/usr/lib/hao}"
+if [ "$mode" = "" ] && [ -d "$ready" ] && [ ! -L "$ready" ]; then
+  for s in "$build"/ready-set/aot.*; do
+    n="${s##*/}"; case "${n#aot.}" in *[!0-9a-f]*|"") continue;; esac
+    [ ${#n} = 20 ] && [ -f "$s/.whole" ] && [ ! -L "$s" ] && [ ! -e "$ready/$n" ] || continue
+    if rm -rf "$ready/.$n.new" && cp -cRp "$s" "$ready/.$n.new" && { [ -n "$test" ] || chown -R root:wheel "$ready/.$n.new"; } && mv "$ready/.$n.new" "$ready/$n"; then echo "   ARM programs prepared ahead: in place."
+    else rm -rf "$ready/.$n.new"; echo "   NOTE: the prepared ARM programs could not be copied; the laptop makes them itself after the start."; fi
+  done
+fi
+# "arch -arm64 PROGRAM" (tools/arch/arch.c): macOS's own arch refuses it here. A file of ours in /usr/local/bin, which is looked in first; one that somebody else put there stays. Away again: sudo rm /usr/local/bin/arch
+local="${test:+$test/local}"; local="${local:-/usr/local}"
+if [ "$mode" = "" ] && [ -f "$build/new-arch" ] && [ -d "$local" ] && [ ! -L "$local" ] && [ ! -L "$local/bin" ] && [ ! -L "$local/bin/arch" ] && ! same "$local/bin/arch" "$(sum "$build/new-arch")"; then
+  if [ -e "$local/bin/arch" ] && ! LC_ALL=C grep -aq blade-arch "$local/bin/arch"; then echo "   NOTE: there is another arch in $local/bin already; it stays."
+  elif { [ -d "$local/bin" ] || install -d -m 755 "$local/bin"; } && cp "$build/new-arch" "$local/bin/arch.new" && chmod 755 "$local/bin/arch.new" && { [ -n "$test" ] || chown root:wheel "$local/bin/arch.new"; } && mv -f "$local/bin/arch.new" "$local/bin/arch"; then echo "   The command arch -arm64 works now."
+  else rm -f "$local/bin/arch.new" 2>/dev/null || true; echo "   NOTE: the arch command could not be put in place; everything else goes on."; fi
 fi
 if same "$to/MAC.EFI" "$efi_sum" && same "$to/FLAT.BIN" "$flat_sum" && menu_right; then let_go; echo "DONE: it is there already."; exit 0; fi
 back=""

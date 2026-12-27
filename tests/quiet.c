@@ -27,5 +27,11 @@ int main(int n,char **v){
     for(int y=0;y<HIGH;y++)for(int x=0;x<WIDE;x++)if(screen[y*WIDE+x]>0x101010){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
     assert(x0>=1200-LOGO_W/2&&x1<1200+LOGO_W/2&&y0>=800-LOGO_H/2&&y1<800+LOGO_H/2&&x1-x0>LOGO_W/2&&y1-y0>LOGO_H/2&&!screen[0]);
     if(n>1){FILE *f=fopen(v[1],"wb");fprintf(f,"P6 %d %d 255\n",WIDE,HIGH);for(int k=0;k<WIDE*HIGH;k++){fputc(screen[k]>>16,f);fputc(screen[k]>>8,f);fputc(screen[k],f);}fclose(f);}
+    const char *in[]={"-v a=1 validation_disables=0x279a0 b=2","-v a=1 validation_disables=0x279a0","-v a=1 xvalidation_disables=1 b","","-v validation_disables= c"};
+    for(int k=0;k<5;k++){                                   /* Diagnose Mode: that one option gone, the others untouched, the length the same */
+        char b[99],want[99];strcpy(b,in[k]);strcpy(want,in[k]);char *w=strstr(want," validation_disables=");
+        if(w)for(w++;*w&&*w!=' ';w++)*w=' ';
+        with_checks(b);assert(!strcmp(b,want)&&strlen(b)==strlen(in[k]));
+    }
     puts("ok");
 }

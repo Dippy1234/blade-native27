@@ -350,3 +350,33 @@ STARTUP(THREAD_CALL, STARTUP_RANK_LAST, blade_threads_init);
 #ifndef BLADE_VM_DISK
 #include "watch.inc"
 #endif
+
+/* For speed_auto.h: how many other processors work for a program just now that is neither background nor utility work. A glance
+ * without a lock. By the class, which follows the base priority: current_pri falls from 31 to 5 when all processors are busy (measured 27 Dec). */
+#include <kern/processor.h>
+unsigned int blade_busy_processors(void);
+unsigned int
+blade_busy_processors(void)
+{
+	unsigned int busy = 0;
+	const int here = cpu_number();
+
+	for (int i = 0; i < MAX_CPUS; i++) {
+		const processor_t p = processor_array[i];
+		if (p == PROCESSOR_NULL || i == here || p->state != PROCESSOR_RUNNING) {
+			continue;
+		}
+		switch (p->current_perfctl_class) {
+		case PERFCONTROL_CLASS_REALTIME:
+		case PERFCONTROL_CLASS_NONUI:
+		case PERFCONTROL_CLASS_USER_INITIATED:
+		case PERFCONTROL_CLASS_UI:
+		case PERFCONTROL_CLASS_ABOVEUI:
+			busy++;
+			break;
+		default:
+			break;
+		}
+	}
+	return busy;
+}

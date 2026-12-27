@@ -161,6 +161,9 @@ def symbol(kernel,name):
     value,=[int(r[0],16) for r in rows if len(r)==3 and r[2]==name]
     return value
 
+# WindowServer's wait for every graphics chip at the start: rootprobe/gpu_wait.inc leaves out an NVIDIA chip that is off.
+GPU_WAIT={'_IORecursiveLockSleepDeadline':'_blade_wrangler_wait'}
+
 # Disks through FSKit: lifs' questions go through rootprobe/darwin27/lifs.inc, which makes them as long as 27.3.1 wants them.
 LIFS_SEND={'_mach_msg_send_from_kernel_proper':'_blade_lifs_send'}
 # The answers lifs takes, by number: their sizes in 25G342. 27.3.1's lifs (read in Apple's own kernel) has three of these longer: new fields at the
@@ -222,6 +225,7 @@ def adapt(detours=False):
         return text.replace(old,f"            if im.ident in {('com.zxystd.AirportItlwm','com.zxystd.IntelBluetoothFirmware',*thunder_kext.LOGS)!r} and name in ('_kprintf','_printf','_IOLog'):\n"
                                 "                name = '_blade_say'\n"
                                 f"            if im.ident == 'com.apple.iokit.IO80211Family': name = {WIFI_LOG!r}.get(name, name)\n"
+                                f"            if im.ident == 'com.apple.AppleGPUWrangler': name = {GPU_WAIT if macos_build()=='26C91' else {}!r}.get(name, name)\n"
                                 f"            if im.ident == 'com.apple.filesystems.lifs': name = {LIFS_SEND if macos_build()=='26C91' else {}!r}.get(name, name)\n"+old)
     def in_kext_parents(text):
         # A class whose parent is in the same kext points at it with a local relocation, which the reviewed code does

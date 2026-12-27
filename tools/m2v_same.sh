@@ -2,7 +2,7 @@
 # Do two builds of our translator draw the same pictures? 10 pictures of the test program, every dot. No window, installs nothing.   bash tools/m2v_same.sh out-base out-async
 cd "$(dirname "$0")/.." || exit 1
 t=build/atcall; build/atcall/dev 2>/dev/null | grep -q 'queue yes' || { echo "STOPPED: no graphics chip in this start. Restart once from the Apple menu."; exit 1; }
-save() { rm -f "$t/$2.raw"; DYLD_LIBRARY_PATH=$PWD/build/m2v/$1 perl -e 'alarm 40; exec @ARGV' $t/ca-cost 100 "$t/$2.raw" 2>"$t/$2.err" | grep -v 'processor time'; }
+save() { rm -f "$t/$2.raw"; DYLD_LIBRARY_PATH=$PWD/build/m2v/$1 perl -e 'alarm 40; exec @ARGV' $t/${APP:-ca-cost} 100 "$t/$2.raw" 2>"$t/$2.err" | grep -v 'processor time'; }
 save "$1" a; save "$1" a2; save "$2" b
 ~/.local/share/uv/python/cpython-3.12.16-macos-x86_64-none/bin/python3.12 -I - "$1" "$2" <<'P'
 import sys

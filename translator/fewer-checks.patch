@@ -1,0 +1,186 @@
+--- a/crates/metal2vulkan-runtime/src/render/call_checks.rs
++++ b/crates/metal2vulkan-runtime/src/render/call_checks.rs
+@@ -55,6 +55,12 @@
+     /// Lower it inside the call, the calls logged before it first; and, `sticky`, every later call
+     /// of the encoder at its call.
+     Now { sticky: bool },
++    /// Log it, and every later call of the encoder as a call whose refusal, found as it is
++    /// lowered, skips that call alone and is printed, as a program that ignores a call's refusal
++    /// has it: a pipeline state whose draws change the pass's attachments as the lowering decides
++    /// (`CallChecks::loose`). Lowering those at their calls had the program's thread lower most
++    /// of a desktop's passes, whose layers read the picture they are drawn over.
++    Loose,
+ }
+ 
+ /// A call lowered at the call alone, and one from which the encoder lowers every call there.
+@@ -77,6 +83,9 @@
+     /// A call set a store action, its options or a resolve target, which these checks do not
+     /// hold: the encoder's end checks them, so it ends at its call ([`Self::ends_at_call`]).
+     stores_set: bool,
++    /// A pipeline state set changes the pass as the lowering decides ([`Checked::Loose`]): these
++    /// checks hold the pass no longer, and check no pipeline state nor draw against it.
++    loose: bool,
+ }
+ 
+ impl CallChecks {
+@@ -91,6 +100,7 @@
+             rate_map: lowering.rate_map.clone(),
+             settled: None,
+             stores_set: false,
++            loose: false,
+         }
+     }
+ 
+@@ -107,6 +117,7 @@
+         self.rate_map.clone_from(&lowering.rate_map);
+         self.settled = None;
+         self.stores_set = false;
++        self.loose = false;
+     }
+ 
+     /// These checks made those of an encoder of `layout`'s pass that is not opened yet
+@@ -122,6 +133,7 @@
+         self.rate_map = None;
+         self.settled = None;
+         self.stores_set = false;
++        self.loose = false;
+     }
+ 
+     /// The checks [`reset_unopened`](Self::reset_unopened) makes, new.
+@@ -135,6 +147,7 @@
+             rate_map: None,
+             settled: None,
+             stores_set: false,
++            loose: false,
+         }
+     }
+ 
+@@ -481,16 +494,22 @@
+             return FROM_NOW;
+         };
+         let base = &graphics.base().graphics;
+-        let decides = !base.input_attachments.is_empty()
+-            || !base.storage_attachments.is_empty()
+-            || base.fragment_imageblock.is_some()
++        let decides = base.fragment_imageblock.is_some()
+             || graphics.reads_tile_memory()
+             || graphics.descriptor().vertex().is_none()
+-            || crate::tessellation::patches(base).is_some()
+-            || self.reformats(device, graphics);
++            || crate::tessellation::patches(base).is_some();
+         if decides {
+             return FROM_NOW;
+         }
++        if self.loose
++            || !base.input_attachments.is_empty()
++            || !base.storage_attachments.is_empty()
++            || self.reformats(device, graphics)
++        {
++            self.loose = true;
++            self.pipeline = None;
++            return Ok(Checked::Loose);
++        }
+         let drawn = drawn_as(self.layout.samples, state)?;
+         (self.shape_inputs(device)).check_pipeline(CALL, &drawn, &self.layout)?;
+         self.pipeline = Some(drawn);
+@@ -524,6 +543,13 @@
+         assembly: Option<Assembly>,
+         empty: bool,
+     ) -> Result<Checked, Error> {
++        if self.loose {
++            let [vertex, fragment, ..] = &self.tables;
++            if vertex.holds_past(REACHED) || vertex.holds_tables() || fragment.holds_tables() {
++                return NOW;
++            }
++            return Ok(Checked::Logged);
++        }
+         // Primitive type 9 draws nothing, checked as a draw of a public type is
+         // (`RenderLowering::draw_nine`).
+         let Some(assembly) = assembly else {
+--- a/crates/metal2vulkan-runtime/src/render/deferral.rs
++++ b/crates/metal2vulkan-runtime/src/render/deferral.rs
+@@ -105,6 +105,9 @@
+     indexed: Vec<DrawIndexed>,
+     /// The index of its first call among its encoder's calls.
+     first: u32,
++    /// The index of the encoder's call from which a refusal skips the call alone
++    /// (`Checked::Loose`), where one is.
++    loose_from: Option<u32>,
+ }
+ 
+ impl Batch {
+@@ -115,6 +118,7 @@
+             calls: CallLog::new(),
+             indexed: Vec::new(),
+             first,
++            loose_from: None,
+         }
+     }
+ 
+@@ -150,6 +154,12 @@
+         for (at, call) in (self.first..).zip(&self.calls.calls) {
+             let identity = EncoderCall::new(call.selector(), at);
+             let log = (&self.calls, &self.indexed[..]);
++            if self.loose_from.is_some_and(|from| at >= from) {
++                if let Err(error) = lowering.logged(|lowering| render(lowering, log, call)) {
++                    skipped(identity, &error);
++                }
++                continue;
++            }
+             let ran = lowering::during(identity, || render(lowering, log, call));
+             let error = match (ran, lowering::take_refusal()) {
+                 (Err(error), _) => Some(error),
+@@ -172,6 +182,15 @@
+     }
+ }
+ 
++/// Print that `call` was refused as it was lowered and left out (`Checked::Loose`), the first few
++/// of a process.
++fn skipped(call: EncoderCall, error: &Error) {
++    static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++    if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
++        eprintln!("metal2vulkan: {call:?} left out: {error}");
++    }
++}
++
+ /// A render encoder's lowering, checks and batches (the module docs).
+ pub(crate) struct LoweringSlot {
+     /// What the program's encoder works on, and the batches handed to the lowering thread.
+@@ -319,13 +338,14 @@
+     fn hand_off(&mut self) -> bool {
+         if !self.filling.calls.calls.is_empty() {
+             let next = self.filling.next();
+-            let fresh = match self.lowered.pop() {
++            let mut fresh = match self.lowered.pop() {
+                 Some(mut lowered) => {
+                     lowered.empty(next);
+                     lowered
+                 }
+                 None => Batch::new(next),
+             };
++            fresh.loose_from = self.filling.loose_from;
+             let full = std::mem::replace(&mut self.filling, fresh);
+             self.handed.push_back(full);
+         }
+@@ -554,6 +574,7 @@
+             batch.empty(0);
+         }
+         state.filling.empty(0);
++        state.filling.loose_from = None;
+         state.draining = false;
+         state.panicked = false;
+         state.taken = false;
+@@ -1024,8 +1045,12 @@
+         };
+         self.next += 1;
+         match checked {
+-            Checked::Logged => {
++            Checked::Logged | Checked::Loose => {
+                 let extra = call.extra();
++                if matches!(checked, Checked::Loose) && filling.loose_from.is_none() {
++                    filling.loose_from = Some(filling.next());
++                }
++                let calls = &mut filling.calls;
+                 calls.push(call, extra);
+                 if calls.calls.len() < BATCH_CALLS {
+                     return Ok(());

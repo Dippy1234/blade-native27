@@ -21,6 +21,26 @@ class InstallMain(unittest.TestCase):
         for _ in range(2):code,out=self.run_it();self.assertEqual(code,0,out);self.assertEqual(self.files(),self.NEW)
         self.assertEqual(len(list((self.d/'build').glob('main-backup-*'))),1)
         code,out=self.run_it('--undo');self.assertEqual(code,0,out);self.assertEqual(self.files(),self.OLD)
+    def test_the_preparing_job_is_renewed(self):
+        self.assertEqual(self.run_it()[0],0);j=self.d/'translate_ahead.sh';self.assertFalse(j.exists())     # not installed: stays away
+        j.write_text('old');code,out=self.run_it();self.assertEqual(code,0,out);self.assertEqual(j.read_text(),Path('tools/translate_ahead.sh').read_text());self.assertTrue(os.access(j,os.X_OK))
+    def test_programs_prepared_ahead(self):                     # whole sets with a right name only; one that is there stays
+        s=self.d/'build/ready-set';good,half,odd='aot.'+'a1'*8,'aot.'+'b2'*8,'aot.x'
+        for n in (good,half,odd):(s/n).mkdir(parents=True);(s/n/'1.aot').write_text('code')
+        for n in (good,odd):(s/n/'.whole').touch()
+        code,out=self.run_it();self.assertEqual(code,0,out);h=self.d/'hao';self.assertFalse(h.exists())
+        h.mkdir();code,out=self.run_it();self.assertEqual(code,0,out);self.assertIn('prepared ahead',out);self.assertEqual(os.listdir(h),[good]);self.assertEqual((h/good/'1.aot').read_text(),'code')
+        (h/good/'1.aot').write_text('kept');self.assertNotIn('prepared ahead',self.run_it()[1]);self.assertEqual((h/good/'1.aot').read_text(),'kept')
+    def test_the_arch_command(self):                           # put in place, renewed, never over somebody else's
+        b=self.d/'build/new-arch';b.write_bytes(b'one blade-arch');f=self.d/'local/bin/arch';self.assertEqual(self.run_it()[0],0);self.assertFalse(f.exists())
+        (self.d/'local').mkdir();self.run_it();self.assertEqual(f.read_bytes(),b'one blade-arch');self.assertEqual(f.stat().st_mode&0o777,0o755)
+        b.write_bytes(b'two blade-arch');self.run_it();self.assertEqual(f.read_bytes(),b'two blade-arch')
+        f.write_bytes(b'another');self.assertEqual(self.run_it()[0],0);self.assertEqual(f.read_bytes(),b'another')
+    def test_the_dotnet_part_comes_along(self):
+        n=self.d/'build/dotnet';n.mkdir();(n/'crossgen2').write_text('x');(n/'crossgen2').chmod(0o755);d=self.d/'dotnet'
+        self.assertEqual(self.run_it()[0],0);self.assertFalse(d.exists())                                      # without the job: stays away
+        (self.d/'translate_ahead.sh').write_text('old')
+        for want in 'x','newer':(n/'crossgen2').write_text(want);code,out=self.run_it();self.assertEqual(code,0,out);self.assertEqual((d/'crossgen2').read_text(),want);self.assertTrue(os.access(d/'crossgen2',os.X_OK))
     def test_bad_stick(self):
         (self.stick/'TEST.BIN').write_bytes(b'x');code,out=self.run_it();self.assertNotEqual(code,0);self.assertIn('TEST.BIN on the stick',out);self.assertEqual(self.files(),self.OLD)
     def test_bad_new_file(self):

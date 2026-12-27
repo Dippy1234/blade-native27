@@ -4,7 +4,12 @@ Written 21 December 2026, last updated the same evening (latest state: macOS 27 
 stick; the owner now works from macOS on the Surface). Read this first, then `docs/SURFACE-GUIDE.md` (detail, commands) and `STATUS.md` (full history,
 newest at the bottom).
 
-## Newest (24 December 2026, evening)
+## Newest (27 December 2026, evening)
+
+Kernel 1efjrbj7 runs (translator out29). Read the last sections of `STATUS.md` (from "27 December 2026, afternoon: any ARM program") first; the way to test ARM programs is `tests/test_new_translator.py`, `tools/app_sweep.py`, `tests/other_programs.c`.
+Open: a hard crash without a trace on 27 December 18:11 while every System Settings pane was opened during a build; Rhino freezes while drawing; Messages' helper imagent; ARM libraries inserted with DYLD_INSERT_LIBRARIES.
+
+## 24 December 2026, evening
 
 - macOS 27.3.1 (26C91) on the internal drive; kernels are built and installed on the Surface itself (`tools/install_main.sh`). The model name is the laptop's own, `SurfaceLaptopStudio1964,1`; the Mac names below are no longer used.
 - What works and what does not: the table at the top of `README.md`. Newest facts and measurements: the end of `STATUS.md`.

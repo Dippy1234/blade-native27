@@ -23,3 +23,14 @@ static void logo(Gop *g){
  if(blt(g,&black,0,0,0,0,0,w,h,0)||w<LOGO_W||h<LOGO_H)return;
  blt(g,logo_px,2,0,0,(w-LOGO_W)/2,(h-LOGO_H)/2,LOGO_W,LOGO_H,0);
 }
+// Diagnose Mode starts the kernel with all of XNU's own checks, as before 26 December: the option that switches them off for speed (tools/trial_stage.py) is taken out of its options.
+static void with_checks(volatile char *line){
+ static const char word[]=" validation_disables=";
+ for(unsigned i=0;line[i];i++){
+  unsigned k=0;
+  while(word[k]&&line[i+k]==word[k])k++;
+  if(word[k])continue;
+  for(i++;line[i]&&line[i]!=' ';i++)line[i]=' ';
+  return;
+ }
+}

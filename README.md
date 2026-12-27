@@ -9,19 +9,19 @@ OpenCore, no Linux and no virtual machine underneath.
 
 ## What works and what does not
 
-Surface Laptop Studio 2021 with macOS 27.3.1, as of 24 December 2026. One laptop, one tester.
+Surface Laptop Studio 2021 with macOS 27.3.1, as of 27 December 2026. One laptop, one tester.
 
 | Works | Works in part | Does not work |
 |---|---|---|
 | Starts from the internal drive, no OpenCore, no virtual machine | Thunderbolt 4 dock: mouse, keyboard and two monitors; no refresh rate choice, its network and sound are not done | Real sleep: only the screen goes dark, the fan can keep running |
 | Desktop drawn by the Intel chip, 120 Hz screen | Turning a monitor: 180 degrees works but glitches; 90 and 270 not confirmed | AirDrop |
 | Wi-Fi, speakers, microphone, camera | Metal 4: no ray tracing on the Intel chip | Software Update |
-| Keyboard, trackpad, touch screen | ARM-only programs: many run through a translator (Rhino 9 does); ARM-only .pkg installers are refused | Shortcuts (a change is in, not confirmed) |
+| Keyboard, trackpad, touch screen | ARM-only programs: many run through a translator (Rhino 9 opens but can freeze while drawing); ARM-only .pkg installers were refused (a fix is in, not tried yet) | Shortcuts (a change is in, not confirmed) |
 | Battery status, brightness, light sensor, fan control | NVIDIA RTX 3050 Ti for chosen programs; Cyberpunk 2077 is not playable | Play/pause key |
-| YouTube video on the graphics chip in Safari | NTFS drives open read-only; FAT and exFAT sticks not confirmed | HEVC and AV1 video on the chip |
-| Preview, Maps, Photo Booth | Bluetooth works; not every device is tested | Spotlight's helpers crash (a fix is built, not confirmed) |
+| YouTube up to 4K on the graphics chip in Safari | NTFS drives open read-only; FAT and exFAT sticks not confirmed | HEVC and AV1 video on the chip |
+| Preview, Maps, Photo Booth | Bluetooth works; not every device is tested | Messages' helper crashes when Messages opens |
 
-Crashes still happen: on 24 December the laptop stopped several times, some of them without a known cause.
+Crashes still happen: on 24 December the laptop stopped several times, some of them without a known cause, and once more on 27 December.
 
 ## On another laptop
 
@@ -99,6 +99,23 @@ Diagnose Mode: hold space at power-on), an Intel build of Apple's keyboard filte
 - **NTFS drives** open read-only (`rootprobe/darwin27/lifs.inc`): macOS 27.3.1's file system service and the Intel driver of macOS 26 speak slightly different versions of one language; the kernel translates.
 - **Blade Monitor** (`apps/blade-monitor/`): processor, memory, both graphics chips, heat and fan in the menu bar.
 - **Spotlight** (`spotlight/`, `rootprobe/darwin27/spotlight_env.inc`): Apple's Intel Spotlight calls a method that no Intel library of 27.3.1 has. We add it to these two programs. Built, not confirmed.
+
+**27 December 2026**, running on the laptop:
+
+- **From power-on to the login screen in 16.6 seconds**, 12.1 of them in the laptop's own firmware and our loader.
+- **ARM programs open much faster** and are translated ahead of time: `hao/README.md`.
+- **Automatic processor speed** (`rootprobe/darwin27/speed_auto.h`): 3.3 GHz in everyday use, 3.8 GHz when two or more cores stay busy, back when it is calm or hot. In a short test 3.3 GHz took 26 W against 37 W, and 18 % longer.
+- YouTube 4K (VP9) in Safari on the graphics chip (`video/plugin/Safari4K.m`).
+
+**Also 27 December, in the kernel that runs since the evening** (first minutes only; long use is still to come):
+
+- **ARM programs of other makers**: about 1,100 public macOS functions were called wrongly, because hao's lists hold what Apple's own programs use. `tools/c_shapes` reads the shapes out of the SDK. Programs that are not Apple's are told they run on ARM.
+- **Cmd-Shift-5** (the screenshot tool crashed at every start, now it stays) and about 3,000 more places in 533 programs: a wrong answer to "where does this function put its result" (`tests/x8_rule.py`).
+- **Programs that just vanished**: with the boot setting `amfi_get_out_of_my_way=1` macOS counts every program as Apple's own and ends it for small mistakes that other programs are allowed on a Mac (`tests/other_programs.c`). The kernel now looks for Apple's own mark: before, 4 of 18 harmless things were deadly, now none.
+- **Chess and everything with Apple's image library** lost 12 seconds at the start through a repair of ours for old games (`metal/old_copy.h`); 0.15 seconds in a test now, and Chess opens in 2 seconds and rests.
+- **Less work for the window server's main thread** (`translator/`).
+
+All findings, day by day, with what went wrong: `STATUS.md`.
 
 **The model name** programs see is the laptop's own: `SurfaceLaptopStudio1964,1` (1964 is Microsoft's model number; macOS wants the form "letters digits,digits"), by the start argument
 `blade-model=`. Without it macOS makes "MSFT0,2" from the firmware. Seen in `hw.model` on 24 December.

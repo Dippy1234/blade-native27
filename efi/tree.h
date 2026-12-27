@@ -26,6 +26,9 @@ static int acpi_tree(Tree *t){
 static int options_tree(Tree *t){return !t->rsdp||node(t,"options",1,0);}
 // XNU derives IOPlatformUUID from this. Without it macOS cannot mount its Data volume.
 static int id_tree(Tree *t){return !t->id||prop(t,"system-id",t->id,16);}
+// The cycle counter (0 at power-on) when the loader began, and now: "blade-loader" in ioreg tells firmware time from loader time.
+static uint64_t loader_start;
+static inline uint64_t loader_cycles(void){uint32_t lo,hi;__asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));return((uint64_t)hi<<32)|lo;}
 static int clock_tree(Tree *t,uint64_t hz){
 #ifdef BLADE_CLOCK
  uint32_t lo,hi;
@@ -38,7 +41,9 @@ static int clock_tree(Tree *t,uint64_t hz){
         prop(t,"ARTFrequency",&hz,8)&&prop(t,"blade-cpuid-ratio",ratio,8)&&
         prop(t,"InitialTSC",&initial,8)&&id_tree(t)&&acpi_tree(t);
 #else
- return hz==38400000&&node(t,"efi",1,t->rsdp?2:1)&&node(t,"platform",t->id?3:2,0)&&prop(t,"ARTFrequency",&hz,sizeof(hz))&&id_tree(t)&&acpi_tree(t);
+ uint64_t stamps[2]={loader_start,loader_cycles()};
+ return hz==38400000&&node(t,"efi",1,t->rsdp?2:1)&&node(t,"platform",(t->id?3:2)+(loader_start!=0),0)&&prop(t,"ARTFrequency",&hz,sizeof(hz))&&
+        (!loader_start||prop(t,"blade-loader",stamps,sizeof(stamps)))&&id_tree(t)&&acpi_tree(t);
 #endif
 }
 static inline int diagnostic_tree(Tree *t,const uint8_t *seed,uint64_t hz){

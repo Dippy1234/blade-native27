@@ -6,7 +6,7 @@ import metal_bundle as m
 class SmallBlocks(unittest.TestCase):
     @unittest.skipUnless(Path('private/metal/libxnu_m2v.dylib').is_file(),'the library is not here')
     def test_only_the_block_size_and_its_hashes_change(self):
-        old=(Path('private/metal')/'libxnu_m2v.dylib').read_bytes();new=m.library('libxnu_m2v.dylib')
+        old=(Path('private/metal')/'libxnu_m2v.dylib').read_bytes();new=m.small_blocks(old)
         self.assertEqual(len(old),len(new))
         at,_=0,0
         o=32

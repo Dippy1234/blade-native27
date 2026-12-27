@@ -2,7 +2,7 @@
 # BladeVideo.bundle, the plug-in that lets macOS use the chip's video decoder. Only builds: build/video-plugin/BladeVideo.bundle
 set -euo pipefail; cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/blade-toolchain/bin:$PATH"; CC="$HOME/xnu86-kit/gpu-build/bin/mac-clang"; lib=/Library/GPUBundles/BladeMetal.bundle/Contents/Frameworks/libvulkan_intel.dylib
-out=build/video-plugin; rm -rf "$out.new"; b="$out.new/BladeVideo.bundle/Contents"; mkdir -p "$b/MacOS" "$b/Frameworks"
+out=${BLADE_VIDEO_OUT:-build/video-plugin}; rm -rf "$out.new"; b="$out.new/BladeVideo.bundle/Contents"; mkdir -p "$b/MacOS" "$b/Frameworks"
 cp video/plugin/Info.plist "$b/"
 "$CC" -O2 -g0 -Wall -Wno-deprecated-declarations -fvisibility=hidden -bundle -Ibuild/mesa/src/include -o "$b/MacOS/BladeVideo" video/plugin/BladeVideo.c video/decode.c -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
 # Its own copy of Mesa: programs often have the graphics' copy loaded, and Mesa reads the switch for video only once per copy.

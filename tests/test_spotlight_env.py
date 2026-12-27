@@ -27,8 +27,12 @@ int main(void){
  printf("%d%d%d%d%d%d ",blade_spot_wanted(F"corespotlightd"),blade_spot_wanted(F"managedcorespotlightd"),blade_spot_wanted(F"mds"),blade_spot_wanted(K "/tmp/corespotlightd"),blade_spot_wanted(NULL),blade_spot_wanted(F"xcorespotlightd"));
  printf("%d ",blade_spot_wanted(&(F"corespotlightd")[sizeof(K)-1]));
  arg=0;printf("%d",blade_spot_wanted(F"corespotlightd"));arg=1;printf("%d ",blade_spot_wanted(F"corespotlightd"));
- mode=0755;printf("%d",blade_spot_file());mode=0775;printf("%d",blade_spot_file());mode=0757;printf("%d",blade_spot_file());mode=0755;uid=501;printf("%d",blade_spot_file());uid=0;reg=0;printf("%d",blade_spot_file());reg=1;there=0;printf("%d ",blade_spot_file());
- printf("%d",opens==closes);}
+ mode=0755;printf("%d",blade_spot_file(BLADE_SPOT_FILE));mode=0775;printf("%d",blade_spot_file(BLADE_SPOT_FILE));mode=0757;printf("%d",blade_spot_file(BLADE_SPOT_FILE));mode=0755;uid=501;printf("%d",blade_spot_file(BLADE_SPOT_FILE));uid=0;reg=0;printf("%d",blade_spot_file(BLADE_SPOT_FILE));reg=1;there=0;printf("%d ",blade_spot_file(BLADE_SPOT_FILE));
+ printf("%d ",opens==closes);arg=-1;
+ printf("%d%d%d%d",blade_audio_wanted(K "/usr/libexec/audiomxd"),blade_audio_wanted("/usr/libexec/audiomxd"),blade_audio_wanted(K "/tmp/audiomxd"),blade_audio_wanted(NULL));arg=0;printf("%d ",blade_audio_wanted(K "/usr/libexec/audiomxd"));arg=-1;
+#define A "/Applications/Safari.app/Contents/MacOS/Safari"
+ printf("%d%d%d%d%d%d%d%d",blade_safari_wanted(K A),blade_safari_wanted(K "/System/Cryptexes/App/System" A),blade_safari_wanted(K "/System/Volumes/Preboot/Cryptexes/App/System" A),blade_safari_wanted(K "/tmp" A),blade_safari_wanted(A),blade_safari_wanted(NULL),blade_safari_wanted(K A "2"),blade_safari_wanted(K "/usr/libexec/audiomxd"));
+ arg=0;printf("%d",blade_safari_wanted(K A));}
 '''
 class T(unittest.TestCase):
     def test_label(self):
@@ -39,5 +43,5 @@ class T(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             (pathlib.Path(t)/'a.c').write_text(C)
             subprocess.run(['mac-clang','-w','-I',str(R/'rootprobe/darwin27'),t+'/a.c','-o',t+'/a'],check=True)
-            self.assertEqual(subprocess.run([t+'/a'],capture_output=True,text=True).stdout,'110000 0 01 100000 1')
+            self.assertEqual(subprocess.run([t+'/a'],capture_output=True,text=True).stdout,'110000 0 01 100000 1 10000 111000000')
 if __name__=='__main__':unittest.main()

@@ -20,6 +20,15 @@ int main(int c, char **v) { @autoreleasepool {
 		CALayer *shadow = [CALayer layer]; shadow.frame = l.frame; shadow.backgroundColor = back; shadow.cornerRadius = 20; shadow.shadowOpacity = 0.5; shadow.shadowRadius = 30; [root addSublayer:shadow];
 		for (int k = 0; k < 12; k++) { CALayer *m = [CALayer layer]; m.frame = CGRectMake(10 + k * 50, 20 + k * 30, 200, 60); m.cornerRadius = 8; CGColorRef x = CGColorCreate(s, (CGFloat[]){k / 12.0, i / 8.0, 0.5, 0.8}); m.backgroundColor = x; m.borderWidth = 1; [l addSublayer:m]; CGColorRelease(x); }
 		[root addSublayer:l]; [w addObject:shadow]; [w addObject:l]; }
+#ifdef GLASS          // panels of glass and layers that mix with the picture under them, as the desktop has them: their shaders read what they draw over
+	Class filter = NSClassFromString(@"CAFilter"), backdrop = NSClassFromString(@"CABackdropLayer"); SEL make = NSSelectorFromString(@"filterWithType:");
+	id (^kind)(NSString *) = ^id(NSString *name) { return ((id (*)(id, SEL, id))[filter methodForSelector:make])(filter, make, name); };
+	NSArray *mix = @[@"multiplyBlendMode", @"screenBlendMode", @"overlayBlendMode", @"softLightBlendMode", @"plusD", @"plusL", @"darkenBlendMode", @"colorDodgeBlendMode"];
+	for (int i = 0; i < 6; i++) { CALayer *g = [backdrop layer]; g.frame = CGRectMake(60 + i * 380, 200 + i * 60, 340, 420); g.cornerRadius = 24; g.masksToBounds = YES;
+		id blur = kind(@"gaussianBlur"); [blur setValue:@20 forKey:@"inputRadius"]; g.filters = @[blur]; [root addSublayer:g]; [w addObject:g];
+		for (int k = 0; k < 8; k++) { CALayer *m = [CALayer layer]; m.frame = CGRectMake(20 + (k % 2) * 160, 20 + k * 48, 150, 40); m.cornerRadius = 6;
+			CGColorRef x = CGColorCreate(s, (CGFloat[]){0.3 + k / 12.0, 0.6, 0.9 - k / 10.0, 0.7}); m.backgroundColor = x; m.compositingFilter = kind(mix[k]); [g addSublayer:m]; } }
+#endif
 	r.layer = root; double a = 0, at = 0, own = 0, *took = calloc(n + 1, sizeof(double));
 	FILE *keep = c > 2 ? fopen(v[2], "wb") : NULL; id<MTLBuffer> copy = keep ? [d newBufferWithLength:W * H * 4 options:MTLResourceStorageModeShared] : nil;
 	for (int i = -30; i < n; i++) { @autoreleasepool {

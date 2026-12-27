@@ -68,6 +68,9 @@ fail: puts16(L"Map unavailable");return 0;
 #include "preflight.h"
 #endif
 U efi_main(void *image,System *st){
+#ifdef BLADE_COLLECTION_ENTRY
+ loader_start=loader_cycles();
+#endif
  con=st->out;
  Services *s=st->boot;
  U (*handle)(void*,Guid*,void**)=s->slot[16];

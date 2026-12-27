@@ -11,7 +11,7 @@ class Fan(unittest.TestCase):
             subprocess.run([CLANG,'-x','c++','-std=c++17','-Wall','-Werror','tests/fan_policy.cpp','-o',d+'/fan'],check=True)
             degrees,modes=subprocess.run([d+'/fan'],capture_output=True,text=True,check=True).stdout.splitlines()
         self.assertEqual(degrees,'40 100 0 0')
-        self.assertEqual(modes,'1 1 3 4 4 4 3 3 1 3 4')
+        self.assertEqual(modes,'1 1 1 3 4 4 4 3 1 1 3 3 4 4 3 4 3 4 3 4')
     def test_sends_only_the_mode(self):
         self.assertEqual(re.findall(r'->sendCommand\((.*)\);',self.source),['kHeat, 1, 0, kModeSet, send, sizeof(send)'])
         self.assertEqual(re.findall(r'->getResponse\((\w+, \d, \d, \w+), nullptr, 0,',self.source),['kHeat, 1, 0, kModeGet','kFan, 1, 1, kFanSpeed'])

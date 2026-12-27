@@ -247,7 +247,8 @@ struct Module {
         }
     }
     void walk() { Bits r{p, n * 8, 32}; while (r.at + 64 <= n * 8) { if (r.fixed(2) != 1) return; sub(r, 99, 0); } }
-    int run() {
+    // only reads: is there something to change?
+    bool wanted() {
         strings(); walk();
         std::set<uint64_t> others;
         for (const Function &f : functions) {
@@ -255,8 +256,11 @@ struct Module {
             bool ours = !f.body && oldShape(f.type) && (!s.compare(0, 12, "llvm.memcpy.") || !s.compare(0, 13, "llvm.memmove.") || !s.compare(0, 12, "llvm.memset."));
             (ours ? old : others).insert(f.type);
         }
-        if (old.empty()) return 0;
-        for (uint64_t t : old) if (others.count(t)) return 0;   // another function has the same type
+        if (old.empty()) return false;
+        for (uint64_t t : old) if (others.count(t)) return false;   // another function has the same type
+        return true;
+    }
+    int run() {                                                 // after wanted()
         pass = 1; walk();
         for (auto &c : changes) for (size_t i = 0; i < c.second.size(); i++) {
             uint64_t at = c.first + i; uint8_t m = (uint8_t)(1u << (at & 7));
@@ -265,27 +269,41 @@ struct Module {
         return calls + 1;
     }
 };
+// Can this file hold such shaders at all? Looks at its start only. Apple's compiler for macOS 11 and later never writes them, and a file says for which macOS it was made.
+// Without this every program that opened Apple's own image library (18 to 87 MB, thousands of programs) copied it and searched it for 12 seconds and more (Chess, 2026-12-27).
+static inline bool possible(const uint8_t *d, size_t n) {
+    if (n < 24 || memcmp(d, "MTLB", 4)) return n >= 24;         // several files in one: looked through
+    const unsigned major = (unsigned)(d[12] | d[13] << 8);
+    const bool mac = (d[4] | d[5] << 8) == 0x8001 && (d[11] & 0x7f) == 1;
+    return !mac || major < 11;
+}
 // changes a shader file in place; the answer is how many of its programs changed
 static inline int fix(uint8_t *d, size_t n) {
     int changed = 0;
     if (!memmem(d, n, "llvm.mem", 8)) return 0;
+    size_t first = 0;                                           // where the first program begins: the fingerprints stand before it
     for (size_t i = 0; i + 20 <= n;) {
         uint8_t *w = (uint8_t *)memmem(d + i, n - i, "\xde\xc0\x17\x0b", 4);
         if (!w) break;
         uint32_t off, size; memcpy(&off, w + 8, 4); memcpy(&size, w + 12, 4);
         size_t left = n - (size_t)(w - d);
         if (off < 16 || off > left || size > left - off || size < 8 || size % 4 || memcmp(w + off, "BC\xc0\xde", 4)) { i = (size_t)(w - d) + 4; continue; }
-        // the fingerprint covers the wrapper and what fills it up to 16 bytes; it stands before the programs
-        uint8_t was[32], now[32], *print = nullptr; size_t length = 0;
-        for (size_t up : {1, 4, 8, 16}) {
-            length = (off + (size_t)size + up - 1) / up * up;
-            if (length > left) break;
-            CC_SHA256(w, (CC_LONG)length, was);
-            if ((print = (uint8_t *)memmem(d, (size_t)(w - d), was, 32))) break;
-        }
+        if (!first) first = (size_t)(w - d);
         try {
             Module m; m.p = w + off; m.n = size;
-            if (print && m.run()) { CC_SHA256(w, (CC_LONG)length, now); memcpy(print, now, 32); changed++; }
+            {
+                if (m.wanted()) {
+                    // the fingerprint covers the wrapper and what fills it up to 16 bytes
+                    uint8_t was[32], now[32], *print = nullptr; size_t length = 0;
+                    for (size_t up : {1, 4, 8, 16}) {
+                        length = (off + (size_t)size + up - 1) / up * up;
+                        if (length > left) break;
+                        CC_SHA256(w, (CC_LONG)length, was);
+                        if ((print = (uint8_t *)memmem(d, first, was, 32)) || (print = (uint8_t *)memmem(d, (size_t)(w - d), was, 32))) break;
+                    }
+                    if (print && m.run()) { CC_SHA256(w, (CC_LONG)length, now); memcpy(print, now, 32); changed++; }
+                }
+            }
         } catch (const Bad &) {} catch (const std::exception &) {}
         i = (size_t)(w - d) + off + size;
     }

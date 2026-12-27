@@ -1,0 +1,57 @@
+--- a/src/translate/jit.c
++++ b/src/translate/jit.c
+@@ -7155,15 +7155,46 @@
+     hao_image *im = hao_image_for_code(pc);
+     aot_lazy *z = im ? __atomic_load_n(&im->aot_lazy, __ATOMIC_ACQUIRE) : NULL;
+     if (!z || pc < im->base || pc - im->base > UINT32_MAX) return NULL;
+     uint32_t go = (uint32_t)(pc - im->base), lo, hi;
+     if (go >= z->v.hdr->vmsize) return NULL;
+-    lo = z->v.pg[go >> 12]; hi = z->v.pg[(go >> 12) + 1];
+-    if (hi > z->nb) return NULL;
++    uint32_t lo0 = z->v.pg[go >> 12], hi0 = z->v.pg[(go >> 12) + 1];
++    if (hi0 > z->nb || lo0 > hi0) return NULL;
++    lo = lo0; hi = hi0;
+     while (lo < hi) {
+         uint32_t m = lo + (hi - lo) / 2;
+         if (z->v.by[m].guest_off < go) lo = m + 1; else hi = m;
+     }
+     if (lo == z->nb || z->v.by[lo].guest_off != go) return NULL;
+     const uint32_t co = z->v.by[lo].code_off;
+     if (co >= z->cs) return NULL;
+     if (z->direct) {
++        if (co < WX_PAGE) return NULL;
++        /* Every block on this 4 KiB guest page is already mapped PROT_READ|PROT_EXEC:
++         * publish the whole page under one jit_lock and one table_epoch bump so
++         * sibling indirect targets hit directly in probe_stub without exiting. */
++        uint32_t cnt = hi0 - lo0;
++        if (cnt > 1 && cnt <= 128 && table && table_used + cnt <= TABLE_MAX - 4096 && table_room(cnt)) {
++            uint32_t added = 0;
++            bool hit_self = false;
++            for (uint32_t m = lo0; m < hi0; m++) {
++                uint32_t bgo = z->v.by[m].guest_off, bco = z->v.by[m].code_off;
++                if ((bgo & 3) || bgo >= z->v.hdr->vmsize || bco < WX_PAGE || bco >= z->cs) continue;
++                uint64_t bpc = im->base + bgo;
++                if (!im_has_code(im, bpc)) continue;
++                tentry *e = jtab_find(table, bpc);
++                if (e->pc == bpc) {
++                    if (bpc == pc && e->code == stale_stub) {
++                        __atomic_store_n(&e->code, z->dst + bco, __ATOMIC_RELEASE);
++                        hit_self = true;
++                    }
++                    continue;
++                }
++                table->used++;
++                e->code = z->dst + bco;
++                __atomic_store_n(&e->pc, bpc, __ATOMIC_RELEASE);
++                added++;
++                if (bpc == pc) hit_self = true;
++            }
++            if (added) {
++                __atomic_store_n(&table_used, table->used, __ATOMIC_RELAXED);
++                __atomic_store_n(&table_epoch, table_epoch + 1, __ATOMIC_RELEASE);
++            }
++            if (hit_self) return z->dst + co;
++        }
+         if (!insert(pc, z->dst + co)) { cache_exhausted(); return NULL; }
+         return z->dst + co;
+     }

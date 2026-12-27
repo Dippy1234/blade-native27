@@ -12,7 +12,7 @@
  */
 #pragma once
 
-struct gpu_object { int refs; struct gpu_pages *pages; uint64_t size; bool user; };
+struct gpu_object { int refs; struct gpu_pages *pages; uint64_t size; bool user, screen; };       // screen: of the program that draws the desktop
 struct gpu_binding { uint64_t start, end, offset; struct gpu_object *object; };  // object: none for "reads as zero"
 struct gpu_node { uint64_t *entry; uint64_t physical; struct gpu_node **child; };
 struct gpu_vm {
@@ -50,6 +50,8 @@ static uint64_t gpu_last, gpu_done, gpu_taken;  // numbers of lists: given out, 
 struct gpu_retired { struct gpu_retired *next; struct gpu_object *object; uint64_t fence; };
 static struct gpu_retired *gpu_retired_first, **gpu_retired_last = &gpu_retired_first;
 static uint64_t gpu_total, gpu_user_total;      // bytes in GEM objects / userptr mappings
+static uint64_t gpu_screen_total;               // the desktop's part of gpu_total
+static struct { uint32_t count; int pid; uint64_t size, held; } gpu_refused;    // the last program that was told no
 struct gpu_spare { struct gpu_spare *next; uint64_t physical; };
 static struct gpu_spare *gpu_spares;
 static struct gpu_node gpu_scratch[4];  // [0] a page, [1] a table full of it, [2] and [3] the same one level up
@@ -77,6 +79,7 @@ gpu_object_put(struct gpu_object *o)
 			gpu_user_total -= o->size;
 		} else {
 			gpu_total -= o->size;
+			gpu_screen_total -= o->screen ? o->size : 0;
 		}
 		gpu_pages_free(o->pages);
 		gpu_free(o, sizeof(*o));
@@ -124,6 +127,7 @@ gpu_collect(void)
 				gpu_user_total -= r->object->size;
 			} else {
 				gpu_total -= r->object->size;
+				gpu_screen_total -= r->object->screen ? r->object->size : 0;
 			}
 			r->next = dead;
 			dead = r;
@@ -726,6 +730,14 @@ gpu_may_take(uint64_t total, uint64_t size, uint64_t limit, bool screen)
 	return size <= limit && total <= most && size <= most - total;
 }
 
+// 24 Dec 2026: the others together had taken all of it and the desktop's share too, within seconds. So of the limit they leave this
+// much alone, whatever the desktop holds itself, and one program gets no more than half: it is refused, not the desktop.
+static bool
+gpu_app_may_take(uint64_t apps, uint64_t held, uint64_t size, uint64_t limit)
+{
+	return gpu_may_take(apps, size, limit - limit / 6, false) && gpu_may_take(held, size, limit / 2, false);
+}
+
 static int
 gpu_call_create(struct gpu_client *c, struct drm_xe_gem_create *a)
 {
@@ -739,10 +751,16 @@ gpu_call_create(struct gpu_client *c, struct drm_xe_gem_create *a)
 	if (!a->size || (a->size & 4095) || a->placement != 1) {
 		return EINVAL;
 	}
-	if (!gpu_may_take(gpu_total, a->size, f.memory, c->screen)) {
+	if (!gpu_may_take(gpu_total, a->size, f.memory, c->screen) ||
+	    (!c->screen && !gpu_app_may_take(gpu_total - gpu_screen_total, c->held, a->size, f.memory))) {
+		gpu_refused.count++;
+		gpu_refused.pid = c->pid;
+		gpu_refused.size = a->size;
+		gpu_refused.held = c->held;
 		return ENOMEM;
 	}
 	gpu_total += a->size;                   // ours, before the lock goes
+	gpu_screen_total += c->screen ? a->size : 0;
 	gpu_unlock();
 	o = (struct gpu_object *)gpu_alloc(sizeof(*o));
 	if (o && !(o->pages = gpu_pages_make(a->size))) {
@@ -752,10 +770,12 @@ gpu_call_create(struct gpu_client *c, struct drm_xe_gem_create *a)
 	gpu_lock();
 	if (!o) {
 		gpu_total -= a->size;
+		gpu_screen_total -= c->screen ? a->size : 0;
 		return ENOMEM;
 	}
 	o->refs = 1;
 	o->size = a->size;
+	o->screen = c->screen;
 	a->handle = gpu_handle(c, o, GPU_OBJECT);
 	if (!a->handle) {
 		gpu_object_put(o);

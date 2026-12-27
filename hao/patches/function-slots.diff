@@ -1,0 +1,69 @@
+--- a/src/loader/macho.c
++++ b/src/loader/macho.c
+@@ -948,14 +948,26 @@
+     if (plan->writes_applied) return 0;
++    const bool want_fnslots = !img->makes_code && img->nfstarts > 0;
++    const uint64_t fs_lo = want_fnslots ? img->fstarts[0] : 0;
++    const uint64_t fs_hi = want_fnslots ? img->fstarts[img->nfstarts - 1] : 0;
+     for (size_t i = 0; i < plan->write_count; i++) {
+         const fixup_write *write = &plan->writes[i];
+         uint64_t value = write->value;
+         if (write->import_index == SIZE_MAX) img->n_rebase++;
+         else {
+             value += plan->imports[write->import_index].value;
+             img->n_bind++;
+         }
+         memcpy((void *)(uintptr_t)write->location, &value, sizeof value);
+-        if (write->import_index == SIZE_MAX && hao_is_guest_function(value)) note_fnslot(img, write->location);
++        if (write->import_index == SIZE_MAX && want_fnslots && value >= fs_lo && value <= fs_hi && !(value & 3)) {
++            size_t lo = 0, hi = img->nfstarts;
++            while (lo < hi) {
++                size_t mid = (lo + hi) / 2;
++                if (img->fstarts[mid] < value) lo = mid + 1; else hi = mid;
++            }
++            if (lo < img->nfstarts && img->fstarts[lo] == value) note_fnslot(img, write->location);
++        }
+     }
+     plan->writes_applied = true;
+     img->n_auth += plan->auth_count;
+--- a/src/bridge/abi/fnslots.c
++++ b/src/bridge/abi/fnslots.c
+@@ -66,6 +66,8 @@
+ void hao_fnslots_address_taken(hao_image *img, const uint64_t *fn, size_t nfn, uint8_t *taken)
+ {
++    if (!nfn) return;
++    const uint64_t fn_lo = fn[0], fn_hi = fn[nfn - 1];
+     /* A computed Swift key path can name its identity directly by rel32 or
+      * indirectly through a GOT slot. The identity is data, never a callback:
+      * changing only the absolute slot to a thunk makes equivalent paths unequal
+@@ -83,6 +85,7 @@
+             if (((header >> 24) & 0x7f) != 2 || (header & 0x0030000fu)) continue;
+             memcpy(&relative, (const void *)(uintptr_t)(a + off + 4), 4);
+             uint64_t target = a + off + 4 + (uint64_t)(int64_t)relative;
++            if (target < fn_lo || target > fn_hi) continue;
+             long k = find_u64(fn, nfn, target);
+             if (k >= 0) taken[k] = 1;
+         }
+@@ -101,17 +104,20 @@
+             uint64_t pc = a + 4 * i, t;
+             if ((x & 0x9F000000u) == 0x90000000u) {                       /* ADRP */
+                 uint32_t imm = ((x >> 29) & 3) | (((x >> 5) & 0x7FFFF) << 2);
+-                page[x & 31] = (pc & ~0xFFFull) + ((uint64_t)sext21(imm) << 12);
+-                at[x & 31] = i;
++                uint64_t p = (pc & ~0xFFFull) + ((uint64_t)sext21(imm) << 12);
++                page[x & 31] = p;
++                at[x & 31] = (p + 0xFFFull < fn_lo || p > fn_hi) ? ~0ull : i;
+                 continue;
+             }
+             if ((x & 0x9F000000u) == 0x10000000u) {                       /* ADR */
+                 uint32_t imm = ((x >> 29) & 3) | (((x >> 5) & 0x7FFFF) << 2);
+                 t = pc + (uint64_t)sext21(imm);
++                if (t < fn_lo || t > fn_hi) continue;
+             } else if ((x & 0xFFC00000u) == 0x91000000u) {                /* ADD Xd, Xn, #imm12 */
+                 unsigned rn = (x >> 5) & 31;
+                 if (at[rn] == ~0ull || i - at[rn] > 16) continue;
+                 t = page[rn] + ((x >> 10) & 0xFFF);
++                if (t < fn_lo || t > fn_hi) continue;
+             } else continue;
+             long k = find_u64(fn, nfn, t);
+             if (k >= 0) taken[k] = 1;

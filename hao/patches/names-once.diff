@@ -1,0 +1,309 @@
+--- a/src/bridge/swift/swiftcall.c
++++ b/src/bridge/swift/swiftcall.c
+@@ -112,15 +112,17 @@
+     bool resolved;             /* both final once this is set (release; read with acquire) */
+ };
+ static hao_swiftcall **rows;
+-static unsigned nrows;
++static unsigned nrows, caprows;
+ static bool loaded;
+ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+ static hao_gmap libs = HAO_GMAP_INIT(2, 1, 4, 14);   /* mach header -> 1 no rows, 2 rows */
++static hao_gmap addr_map = HAO_GMAP_INIT(2, 1, 6, 16);   /* resolved addr/impl -> hao_swiftcall * */
+ /* A fork that cut off a writer: a load not yet published is redone from the
+  * start (its rows are dropped, not freed: the writer may have been in malloc);
+  * a resolution not yet published is redone at the next bind (resolve). */
+ void hao_swiftcall_fork_child(void)
+ {
+     lock = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
+-    if (!__atomic_load_n(&loaded, __ATOMIC_ACQUIRE)) { rows = NULL; nrows = 0; }
++    if (!__atomic_load_n(&loaded, __ATOMIC_ACQUIRE)) { rows = NULL; nrows = caprows = 0; }
+ }
+ 
+ static int arm_slot(const char *s, size_t n)
+@@ -216,10 +218,14 @@
+ static hao_swiftcall *new_row(const char *symbol, const char *uuid, int kind, char verdict)
+ {
+     hao_swiftcall *r = calloc(1, sizeof *r);
+-    hao_swiftcall **g = r ? realloc(rows, (nrows + 1) * sizeof *rows) : NULL;
+-    if (!g) { free(r); return NULL; }
+-    rows = g;
++    if (!r) return NULL;
++    if (nrows == caprows) {
++        unsigned nc = caprows ? caprows * 2 : 128;
++        hao_swiftcall **g = realloc(rows, (size_t)nc * sizeof *rows);
++        if (!g) { free(r); return NULL; }
++        rows = g;
++        caprows = nc;
++    }
+     r->symbol = symbol;
+     r->kind = kind;
+     r->verdict = verdict;
+@@ -421,6 +427,15 @@
+     __atomic_store_n(&r->resolved, true, __ATOMIC_RELEASE);   /* last: a fork before this redoes it */
+ }
+ 
++static void addr_map_put(uint64_t a, const hao_swiftcall *r)
++{
++    if (!a) return;
++    bool fresh;
++    uint64_t *s = hao_gmap_claim1(&addr_map, a, &fresh);
++    if (s && fresh) { s[1] = (uint64_t)(uintptr_t)r; hao_gmap_publish1(&addr_map, s, a); }
++}
++
+ static const void *value_type(sc_value *v);
+ const hao_swiftcall *hao_swiftcall_bind(uint64_t native)
+ {
+@@ -432,27 +447,38 @@
+     hao_crit_leave();
+     if (!h) return NULL;
+     const uint64_t *e = hao_gmap_get1(&libs, (uint64_t)(uintptr_t)h);
+-    if (e && e[1] == 1) return NULL;
+-    char uuid[33];
+-    bool any = false;
+-    if (header_uuid((const struct mach_header_64 *)h, uuid))
+-        for (unsigned i = 0; i < nrows && !any; i++) any = !strcmp(rows[i]->uuid, uuid);
+     const hao_swiftcall *found = NULL;
+-    hao_crit_enter(); pthread_mutex_lock(&lock);
+     if (!e) {
+-        bool fresh;
+-        uint64_t *s = hao_gmap_claim1(&libs, (uint64_t)(uintptr_t)h, &fresh);
+-        if (s && fresh) { s[1] = any ? 2 : 1; hao_gmap_publish1(&libs, s, (uint64_t)(uintptr_t)h); }
++        char uuid[33];
++        bool any = false;
++        if (header_uuid((const struct mach_header_64 *)h, uuid))
++            for (unsigned i = 0; i < nrows && !any; i++) any = !strcmp(rows[i]->uuid, uuid);
++        hao_crit_enter(); pthread_mutex_lock(&lock);
++        e = hao_gmap_get1(&libs, (uint64_t)(uintptr_t)h);
++        if (!e) {
++            if (any) {
++                Dl_info di;
++                void *handle = dladdr(h, &di) && di.dli_fname ? dlopen(di.dli_fname, RTLD_LAZY | RTLD_NOLOAD) : NULL;
++                for (unsigned i = 0; i < nrows; i++) {
++                    hao_swiftcall *r = rows[i];
++                    if (strcmp(r->uuid, uuid)) continue;
++                    if (handle) resolve(r, handle, h);
++                    if (__atomic_load_n(&r->resolved, __ATOMIC_ACQUIRE)) {
++                        addr_map_put(r->addr, r);
++                        addr_map_put(r->impl, r);
++                    }
++                }
++                if (handle) dlclose(handle);
++            }
++            bool fresh;
++            uint64_t *s = hao_gmap_claim1(&libs, (uint64_t)(uintptr_t)h, &fresh);
++            if (s && fresh) { s[1] = any ? 2 : 1; hao_gmap_publish1(&libs, s, (uint64_t)(uintptr_t)h); }
++            e = s;
++        }
++        pthread_mutex_unlock(&lock);
++        hao_crit_leave();
+     }
+-    if (any) {
+-        Dl_info di;
+-        void *handle = dladdr(h, &di) && di.dli_fname ? dlopen(di.dli_fname, RTLD_LAZY | RTLD_NOLOAD) : NULL;
+-        for (unsigned i = 0; i < nrows && !found; i++) {
+-            hao_swiftcall *r = rows[i];
+-            if (strcmp(r->uuid, uuid)) continue;
+-            if (handle) resolve(r, handle, h);
+-            if (__atomic_load_n(&r->resolved, __ATOMIC_ACQUIRE) && (r->addr == native || r->impl == native)) found = r;
+-        }
+-        if (handle) dlclose(handle);
+-    }
+-    pthread_mutex_unlock(&lock);
+-    /* the values' types, now: never first on a call's path (a guest signal handler's call included) */
+-    for (unsigned i = 0; found && i < found->nvalues; i++)
+-        if (found->v[i].key && found->v[i].verdict != SWIFTWALK_SAME) (void)value_type((sc_value *)&found->v[i]);
+-    hao_crit_leave();
++    if (e && e[1] == 2) {
++        const uint64_t *hit = hao_gmap_get1(&addr_map, native);
++        if (hit) found = (const hao_swiftcall *)(uintptr_t)hit[1];
++    }
++    if (found) {
++        /* the values' types, now: never first on a call's path (a guest signal handler's call included) */
++        hao_crit_enter();
++        for (unsigned i = 0; i < found->nvalues; i++)
++            if (found->v[i].key && found->v[i].verdict != SWIFTWALK_SAME) (void)value_type((sc_value *)&found->v[i]);
++        hao_crit_leave();
++    }
+     if (found && hao_opt.bridge_check)
+         fprintf(HAO_DIAG, "hao: Swift call map: %s at %#llx%s%s\n", found->symbol, (unsigned long long)native,
+                 found->why ? ": refused, " : "", found->why ? found->why : "");
+--- a/src/bridge/abi/bridge.c
++++ b/src/bridge/abi/bridge.c
+@@ -867,9 +867,9 @@
+ static size_t lbl_n, lbl_cap;
+ static lbl_slot *lbl_tab;
+ static uint32_t lbl_mask, lbl_used;
+-static const struct mach_header_64 **lbl_seen;
+-static uint32_t lbl_nseen, lbl_capseen, lbl_count;
++static hao_gmap lbl_seen_map = HAO_GMAP_INIT(1, 1, 8, 16);
++static const struct mach_header *lbl_last_hdr;
++static uint32_t lbl_count;
+ static bool lbl_ready;
+ /* the name table (lbl_names, lbl_n) is complete; it never changes again, so its entries are read
+  * without labels_lock. lbl_ready only says a refresh of the images finished. */
+@@ -910,16 +910,33 @@
+     st_lbl_addrs++;
+ }
+ 
+-typedef struct { const struct mach_header_64 *h; const char *path; uint32_t *ind; uint32_t nind, capind; } lbl_scan;
++typedef struct { const char *path; uint32_t idx; } lbl_ind_ent;
++typedef struct { const struct mach_header_64 *h; const char *path; lbl_ind_ent *ind; uint32_t nind, capind; } lbl_scan;
+ 
+ static void lbl_hit(void *ctx, size_t i, int kind, uint64_t off)
+ {
+     lbl_scan *sc = ctx;
+     if (kind == EX_ADDR) lbl_put((uint64_t)(uintptr_t)sc->h + off, (uint32_t)i);
+-    else if (sc->ind && sc->nind < sc->capind) sc->ind[sc->nind++] = (uint32_t)i;
++    else {
++        if (sc->nind == sc->capind) {
++            uint32_t nc = sc->capind ? sc->capind * 2 : 256;
++            lbl_ind_ent *g = map_zero((size_t)nc * sizeof *g);
++            if (!g) return;
++            if (sc->ind) { memcpy(g, sc->ind, (size_t)sc->nind * sizeof *g); munmap(sc->ind, (size_t)sc->capind * sizeof *g); }
++            sc->ind = g;
++            sc->capind = nc;
++        }
++        sc->ind[sc->nind++] = (lbl_ind_ent){sc->path, (uint32_t)i};
++    }
+ }
+ 
+ static bool lbl_seen_has(const struct mach_header_64 *h)
+ {
+-    for (uint32_t k = 0; k < lbl_nseen; k++) if (lbl_seen[k] == h) return true;
+-    return false;
++    return hao_gmap_get1(&lbl_seen_map, (uint64_t)(uintptr_t)h) != NULL;
++}
++
++static void lbl_seen_add(const struct mach_header_64 *h)
++{
++    bool fresh;
++    uint64_t *s = hao_gmap_claim1(&lbl_seen_map, (uint64_t)(uintptr_t)h, &fresh);
++    if (s && fresh) hao_gmap_publish1(&lbl_seen_map, s, (uint64_t)(uintptr_t)h);
+ }
+ 
+ static void labels_init(void)
+@@ -936,56 +953,61 @@
+ static void labels_refresh(void)
+ {
+     uint32_t n = _dyld_image_count();
+-    if (__atomic_load_n(&lbl_ready, __ATOMIC_ACQUIRE) && __atomic_load_n(&lbl_count, __ATOMIC_ACQUIRE) == n) return;
++    uint32_t prev = __atomic_load_n(&lbl_count, __ATOMIC_ACQUIRE);
++    if (__atomic_load_n(&lbl_ready, __ATOMIC_ACQUIRE) && prev == n) return;
++    /* Incremental tail scan when dyld only appended images after prev. */
++    uint32_t start = 0;
++    if (__atomic_load_n(&lbl_ready, __ATOMIC_ACQUIRE) && prev > 0 && n > prev &&
++        _dyld_get_image_header(prev - 1) == __atomic_load_n(&lbl_last_hdr, __ATOMIC_ACQUIRE))
++        start = prev;
++    uint32_t span = n > start ? n - start : 0;
+     /* dyld's lists are read before labels_lock is taken */
+-    size_t bytes = ((size_t)n + 1) * (sizeof(void *) * 2);
+-    const void **imgs = map_zero(bytes);
++    const void *stack_imgs[128];
++    size_t bytes = ((size_t)span + 1) * (sizeof(void *) * 2);
++    const void **imgs = span <= 64 ? stack_imgs : map_zero(bytes);
+     if (!imgs) return;
+     uint32_t m = 0;
+-    for (uint32_t k = 0; k < n; k++) {
++    const struct mach_header *last_hdr = NULL;
++    for (uint32_t k = start; k < n; k++) {
+         const struct mach_header *h = _dyld_get_image_header(k);
+         const char *p = _dyld_get_image_name(k);
++        if (k + 1 == n) last_hdr = h;
+         if (h && h->magic == MH_MAGIC_64) { imgs[2 * m] = h; imgs[2 * m + 1] = p; m++; }
+     }
+     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+-    enum { NIND = 256 };
+-    struct { const char *path; uint32_t idx; } ind[NIND];
+-    uint32_t nind = 0;
++    lbl_scan sc = {0};
+     hao_crit_enter();
+     pthread_mutex_lock(&labels_lock);
+     if (!lbl_names_ready) { labels_init(); __atomic_store_n(&lbl_names_ready, true, __ATOMIC_RELEASE); }
+     for (uint32_t k = 0; k < m; k++) {
+         const struct mach_header_64 *h = imgs[2 * k];
+         if (lbl_seen_has(h)) continue;
+-        if (lbl_nseen == lbl_capseen) {
+-            uint32_t nc = lbl_capseen ? 2 * lbl_capseen : 1024;
+-            const struct mach_header_64 **ns = map_zero(nc * sizeof *ns);
+-            if (!ns) break;
+-            if (lbl_seen) { memcpy(ns, lbl_seen, lbl_nseen * sizeof *ns); munmap(lbl_seen, lbl_capseen * sizeof *ns); }
+-            lbl_seen = ns; lbl_capseen = nc;
+-        }
+-        lbl_seen[lbl_nseen++] = h;
++        lbl_seen_add(h);
+         st_lbl_images++;
+         trie_t t;
+         if (!trie_of(h, &t)) continue;
+-        uint32_t idx[64];
+-        lbl_scan sc = {h, imgs[2 * k + 1], idx, 0, 64};
++        sc.h = h;
++        sc.path = imgs[2 * k + 1];
+         trie_walk(&t, lbl_name_at, NULL, lbl_n, lbl_hit, &sc);
+-        for (uint32_t j = 0; j < sc.nind && nind < NIND; j++) ind[nind].path = sc.path, ind[nind++].idx = idx[j];
+     }
+     pthread_mutex_unlock(&labels_lock);
+     hao_crit_leave();
+     /* re-exports and resolvers: where dyld binds the name exported by that image */
+     uint64_t t1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+-    st_lbl_ind += nind;
+-    for (uint32_t k = 0; k < nind; k++) {
+-        if (!ind[k].path) continue;
+-        void *hd = dlopen(ind[k].path, RTLD_LAZY | RTLD_NOLOAD);
+-        if (!hd) continue;
++    st_lbl_ind += sc.nind;
++    const char *cur_path = NULL;
++    void *hd = NULL;
++    for (uint32_t k = 0; k < sc.nind; k++) {
++        if (!sc.ind[k].path) continue;
++        if (sc.ind[k].path != cur_path) {
++            if (hd) dlclose(hd);
++            cur_path = sc.ind[k].path;
++            hd = dlopen(cur_path, RTLD_LAZY | RTLD_NOLOAD);
++        }
++        if (!hd) continue;
+         const lbl_name *names = lbl_names;
+ #ifdef HAO_TEST_SWITCHES
+         if (hao_test_labels_reader) hao_test_labels_reader();
+ #endif
+-        uint64_t a = typed_at((uint64_t)(uintptr_t)dlsym(hd, names[ind[k].idx].name + 1));
+-        dlclose(hd);
++        uint64_t a = typed_at((uint64_t)(uintptr_t)dlsym(hd, names[sc.ind[k].idx].name + 1));
+         if (!a) continue;
+         hao_crit_enter();
+         pthread_mutex_lock(&labels_lock);
+-        lbl_put(a, ind[k].idx);
++        lbl_put(a, sc.ind[k].idx);
+         pthread_mutex_unlock(&labels_lock);
+         hao_crit_leave();
+     }
+-    munmap(imgs, bytes);
++    if (hd) dlclose(hd);
++    if (sc.ind) munmap(sc.ind, (size_t)sc.capind * sizeof *sc.ind);
++    if (imgs != stack_imgs) munmap(imgs, bytes);
+     __atomic_fetch_add(&st_lbl_ind_ns, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t1, __ATOMIC_RELAXED);
+     __atomic_fetch_add(&st_lbl_ns, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0, __ATOMIC_RELAXED);
++    __atomic_store_n(&lbl_last_hdr, last_hdr, __ATOMIC_RELEASE);
+     __atomic_store_n(&lbl_count, n, __ATOMIC_RELEASE);
+     __atomic_store_n(&lbl_ready, true, __ATOMIC_RELEASE);
+ }
+@@ -1742,8 +1764,9 @@
+     if (!native) return HAO_BR_UNKNOWN;
+     uint64_t at = typed_at(native);
+     const struct mach_header_64 *dh = (const struct mach_header_64 *)dyld_image_header_containing_address((const void *)(uintptr_t)at);
++    const char *dpath = dh ? dyld_image_path_containing_address((const void *)(uintptr_t)at) : NULL;
+     addr_type o;
+-    type_at(at, dh, dh ? dyld_image_path_containing_address((const void *)(uintptr_t)at) : NULL, gname, nname ? nname : gname, &o);
++    type_at(at, dh, dpath, gname, nname ? nname : gname, &o);
+     /* native_sym binds a function with a trap under another name to the trap (hao_bridge_trap_at) */
+     uint64_t trap = 0;
+     const char *tn;
+@@ -1761,7 +1784,7 @@
+     } else if (o.other && tmp.cls != HAO_BR_UNKNOWN) __atomic_fetch_add(&st_alias_typed, 1, __ATOMIC_RELAXED);
+     alias_report(gname, &o);
+     if ((tmp.cls == HAO_BR_UNKNOWN || tmp.src == HAO_BRS_THISRET) && dh) {
+-        cxx_fail_closed(&tmp, nname ? nname : gname, dyld_image_path_containing_address((const void *)(uintptr_t)at));
++        cxx_fail_closed(&tmp, nname ? nname : gname, dpath);
+         if (tmp.cls != HAO_BR_REFUSED && o.cxx_why) cxx_refuse(&tmp, gname, o.cxx_why);
+     }
+     const hao_plan *p = publish(&tmp, nname ? nname : gname);

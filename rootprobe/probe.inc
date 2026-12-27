@@ -12,6 +12,7 @@ extern "C" unsigned blade_stuck_drivers(boolean_t print);
 #include "wireless_report.inc"
 #include "gpu_test.inc"
 #include "blade_gpu.inc"
+#include "gpu_wait.inc"
 #include "pointer.inc"
 #include "backlight.inc"
 #include "panel.inc"
@@ -26,6 +27,41 @@ extern "C" unsigned blade_stuck_drivers(boolean_t print);
 #ifdef BLADE_DESKTOP
 #include "display.inc"
 #endif
+extern "C" { UInt32 blade_tree_free; }     // 1: the hold on the device tree is gone
+// Is the charger in? For darwin27/speed_auto.h, from one thread only. Not known: no. The battery driver stays for ever once it is there.
+extern "C" bool blade_charger_in(void);
+extern "C" bool
+blade_charger_in(void)
+{
+    static IOService *battery;
+    if (!battery) {
+        OSDictionary *match = IOService::serviceMatching("BladeBattery");
+        battery = match ? IOService::copyMatchingService(match) : nullptr;
+        OSSafeReleaseNULL(match);
+    }
+    OSObject *said = battery ? battery->copyProperty("ExternalConnected") : nullptr;
+    const bool in = said == kOSBooleanTrue;
+    OSSafeReleaseNULL(said);
+    return in;
+}
+// Every driver that is busy, for darwin27/watch.inc.
+extern "C" void blade_tree_say(void);
+extern "C" void
+blade_tree_say(void)
+{
+    IOService *root = IOService::getServiceRoot();
+    IORegistryIterator *walk = IORegistryIterator::iterateOver(root, gIOServicePlane, kIORegistryIterateRecursively);
+    unsigned said = 0;
+    blade_say("blade-stuck tree: busy %u, let go %u\n", root ? root->getBusyState() : 0, blade_tree_free);
+    for (IORegistryEntry *entry; walk && said < 60 && (entry = walk->getNextObject()); ) {
+        IOService *service = OSDynamicCast(IOService, entry);
+        if (service && service->getBusyState()) {
+            blade_say("blade-stuck driver %s (%s) busy %u\n", service->getName(), service->getMetaClass()->getClassName(), service->getBusyState());
+            said++;
+        }
+    }
+    OSSafeReleaseNULL(walk);
+}
 static bool blade_read_id(IORegistryEntry *chosen, const char *key, char *out)
 {
     OSObject *obj = chosen->copyProperty(key);
@@ -234,6 +270,18 @@ IOFindBSDRoot(char *, unsigned int, dev_t *, u_int32_t *)
     // As Apple's IOFindBSDRoot ends: until this, programs cannot look up any disk.
     IOService::setRootMedia(media);
     media->release();
+#if defined(BLADE_SURFACE) && defined(BLADE_LAUNCHD) && !defined(BLADE_RECOVERY)
+    // WindowServer waits until the whole device tree is quiet, and the kernel keeps it busy until kernelmanagerd has gone through macOS's add-on
+    // drivers: 4 to 5 s in which nothing here starts (2026-12-27). All of ours are in the kernel already, and one that is still starting keeps
+    // the tree busy by itself. kernelmanagerd's own call then leaves the count alone (tools/root_mount.py). boot-arg blade-iokit-wait=1: as Apple has it.
+    // Only after setRootMedia: when the tree first is quiet, the kernel shows the other disks to programs.
+    uint32_t as_apple = patient;
+    PE_parse_boot_argn("blade-iokit-wait", &as_apple, sizeof(as_apple));
+    if (!as_apple && OSKext::iokitDaemonAvailable() && OSCompareAndSwap(0, 1, &blade_tree_free)) {
+        IOService::getServiceRoot()->adjustBusy(-1);
+        IOLog("Blade Native 27: the start does not wait for kernelmanagerd\n");
+    }
+#endif
     return KERN_SUCCESS;
 #else
     panic("Blade Native 27: USB ancestry matched, stopped before mount");
