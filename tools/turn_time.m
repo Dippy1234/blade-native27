@@ -13,13 +13,13 @@ static int pictures(uint64_t *n) {
 	if (!d && !IORegistryCreateIterator(kIOMainPortDefault, kIOServicePlane, kIORegistryIterateRecursively, &all))
 		for (io_registry_entry_t e; !d && (e = IOIteratorNext(all)); IOObjectRelease(e)) d = CFBridgingRelease(IORegistryEntryCreateCFProperty(e, CFSTR("BladePictures"), NULL, 0));
 	if (d.length < 32) return 0;
-	memcpy(n, d.bytes, 32); return 1;
+	memset(n, 0, 48); memcpy(n, d.bytes, MIN(d.length, 48)); return 1;
 }
 int main(int argc, const char **argv) {
 	if (argc > 2 && !strcmp(argv[1], "pictures")) {
-		uint64_t a[4], b[4]; if (!pictures(a)) { puts("no count in this kernel"); return 1; }
+		uint64_t a[6], b[6]; if (!pictures(a)) { puts("no count in this kernel"); return 1; }
 		double s = atof(argv[2]), t = CACurrentMediaTime(); usleep(s * 1e6); pictures(b); s = CACurrentMediaTime() - t;
-		double n = b[0] - a[0]; printf("%.0f pictures a second reached the screen; each waited %.1f ms for the chip, %.1f ms copied\n", n / s, n ? (b[1] - a[1]) / n / 1e3 : 0, n ? (b[2] - a[2]) / n / 1e3 : 0); return 0;
+		double n = b[0] - a[0]; printf("%.0f pictures a second reached the screen; each waited %.1f ms for the chip, %.1f ms copied; %llu never drawn, %llu drawn into while shown\n", n / s, n ? (b[1] - a[1]) / n / 1e3 : 0, n ? (b[2] - a[2]) / n / 1e3 : 0, b[4] - a[4], b[5] - a[5]); return 0;
 	}
 	@autoreleasepool {
 		[NSApplication sharedApplication];

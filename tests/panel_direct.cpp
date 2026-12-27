@@ -26,8 +26,8 @@ static void PE_parse_boot_argn(const char *, void *, size_t) {}
 int main() {
 	reg[0x6001c] = 2399u << 16 | 1599; reg[0x70180] = 0x84000008; reg[0x70188] = 150;
 	blade_flip_calls c = {}; CHECK(blade_flip_start(&c) && c.take && c.settled);
-	blade_early_done = 1; CHECK(c.early() == !blade_panel_direct); const unsigned asked = blade_panel_direct; blade_panel_direct = 1; CHECK(!c.early());
-	blade_panel_direct = 0; CHECK(c.early()); blade_early_done = 0; CHECK(!c.early()); blade_panel_direct = asked;
+	blade_early_done = 1; CHECK((c.early() == 500000) == !blade_panel_direct); const unsigned asked = blade_panel_direct; blade_panel_direct = 1; CHECK(!c.early());
+	blade_panel_direct = 0; CHECK(c.early() == 500000); blade_early_done = 700; CHECK(c.early() == 700000); blade_early_done = 9999; CHECK(c.early() == 5000000); blade_early_done = 0; CHECK(!c.early()); blade_panel_direct = asked;
 	IOMemoryDescriptor m[6]; for (auto &d : m) { d.size = 9728ull * 1600 + 65536; d.page = next_page; next_page += 32u << 20; }
 	CHECK(!c.take(&m[0], 0, 2400, 1600, 9728));                                             // off at the start
 	CHECK(c.next()); c.show(); CHECK(reg[0x7019c] == FLIP_AT && row_live == 150);

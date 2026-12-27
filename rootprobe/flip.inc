@@ -10,7 +10,7 @@ struct blade_flip_calls {
 	void (*shown)(void);                    // not ours: blade_gpu.inc
 	bool (*take)(void *memory, uint64_t base, uint32_t across, uint32_t down, uint64_t row);  // false: use next() and show()
 	bool (*settled)(void);                  // the chip has turned to the last picture: the one before it is free
-	bool (*early)(void);                    // tell macOS that the last picture is through as soon as the next one is handed in
+	uint64_t (*early)(void);                // tell macOS that a picture is through this many ns after it was handed in; 0: when it is
 };
 enum : uint32_t { FLIP_AT = 0x71000000, FLIP_STEP = 0x1000000, FLIP_AHEAD = 168 * 4096, FLIP_PICTURES = 3 };
 static uint8_t *blade_flip_picture[FLIP_PICTURES];
@@ -158,10 +158,11 @@ blade_flip_settled(void)
 }
 
 // Only with copies: a picture shown where it is may not be drawn into before the chip has left it.
-static bool
+static uint64_t
 blade_flip_early(void)
 {
-	return blade_early_done && !blade_panel_direct;
+	const uint32_t wish = blade_early_done;
+	return !wish || blade_panel_direct ? 0 : wish < 100 ? 500000 : wish < 5000 ? wish * 1000ULL : 5000000;
 }
 
 // Back to the firmware's picture, for text: shutdown and crashes. Takes no lock.

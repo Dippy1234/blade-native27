@@ -3226,3 +3226,13 @@ Measured on _lv6z3y7 with tools/move_test.m (how often macOS lets a window move,
   Order: tools/pictures_test.sh on 803ph4v6 first (real pictures in 4 directions and 5 sizes), then the copy outside fLock, then the wait for each display by itself, then the scaler.
 - **Kernel surface-mount-v4gwihft (1DE2861E) BUILT, NOT RUN; replaces 803ph4v6:** pictures are copied, and the chip's turn to them waited for, without fLock, so the refresh signal and the next picture are not kept back (outside monitors too); TimingAsker is not reset by other programs. Three screen buffers were there already (rootprobe/flip.inc), so that part of GPT's and agy's advice is done. Checked: 83 tests in the usual groups, only the 3 known failures in the build, four checksums right.
   Next, after tools/pictures_test.sh: debug.blade_panel_direct 1 upright if below 120; then the wait for every turned or larger picture; then the display chip's own scaler.
+
+### 27 December, 23:42: v4gwihft RUNS; first true picture counts (tools/pictures_test.sh, a window moves; macOS lets it move 120 times a second everywhere)
+| | real pictures a second | waited for the chip in the driver | copy |
+|---|---|---|---|
+| upright 1200x800 | 75 | 3.8 ms | 1.6 ms |
+| 90 and 270 (1200x1800) | 53 | 0.9 | 1.5 |
+| 180 | 59 | 1.0 | 1.5 |
+| upright 1440, 1600, 1800, 1920 wide | 53, 59, 59, 53 | 1.1 | 1.5 |
+The refresh time told to macOS when turned works (30 to 60 before). The count hardly depends on the size: a matter of timing. WindowServer begins a picture only at a refresh and only when the last was told as through (24 Dec, ws_timeline); that comes after drawing, chip and copy, about 10 ms, just after the refresh. Turned or larger, -waitUntilScheduled also keeps WindowServer's own thread until the chip is through.
+**Kernel surface-mount-0jf8oy0p (A6A90765) BUILT, NOT RUN:** two switches, both off at start, usable without sudo: `sysctl debug.blade_early_done=500` (told that many microseconds after the hand-in; the December version told at once, likely before the submission had returned, which CoreDisplay loses: not proven) and the file /var/tmp/blade-together (turned and larger pictures overlap; no copy put off, the third last command buffer waited for). BladePictures also counts "never drawn" and "drawn into while shown". Compare: `bash tools/pictures_test.sh switches`. Checked: 84 tests in the usual groups, 3 known failures in the build. The crash of 24 Dec 19:35 happened with an early-start setting unknown: watch.

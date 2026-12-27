@@ -153,9 +153,9 @@ SYSCTL_PROC(_debug, OID_AUTO, blade_screen_rest_look, CTLTYPE_OPAQUE | CTLFLAG_R
 // debug.blade_panel_direct 1: the laptop's screen shows macOS's own pictures without a copy (flip.inc). 0 at every start.
 extern unsigned int blade_panel_direct;
 SYSCTL_UINT(_debug, OID_AUTO, blade_panel_direct, CTLFLAG_RW | CTLFLAG_LOCKED, &blade_panel_direct, 0, "pictures of the laptop's screen without a copy");
-// debug.blade_early_done 1: macOS may begin its next picture while the graphics chip still draws the last (flip.inc; not together with the one above). 0 at every start.
+// debug.blade_early_done 1 (or 100 to 5000: after so many microseconds; without sudo): macOS may begin its next picture while the graphics chip still draws the last (flip.inc; not together with the one above). 0 at every start.
 extern unsigned int blade_early_done;
-SYSCTL_UINT(_debug, OID_AUTO, blade_early_done, CTLFLAG_RW | CTLFLAG_LOCKED, &blade_early_done, 0, "the next picture may begin while the chip draws the last");
+SYSCTL_UINT(_debug, OID_AUTO, blade_early_done, CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &blade_early_done, 0, "the next picture may begin while the chip draws the last");
 
 /* debug.blade_prof: darwin27/watch.inc measures. Only with the boot-arg blade-prof=1. */
 extern int blade_prof_begin(int seconds);

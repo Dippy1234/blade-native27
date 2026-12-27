@@ -279,6 +279,23 @@ static bool bladeLargerDesktop() {
     bladeLookTurned();
     return bladeScreenSize() > panel || gBladeAnyTurned.load(std::memory_order_relaxed);
 }
+// Turned or larger pictures drawn while the chip still works on the last: on while /var/tmp/blade-together exists (looked for every 250 ms).
+static bool bladeTogether() {
+    static std::atomic<uint64_t> read{0};
+    static std::atomic<bool> on{false};
+    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (now - read.load(std::memory_order_relaxed) > 250000000ull) {
+        read.store(now, std::memory_order_relaxed);
+        on.store(access("/var/tmp/blade-together", F_OK) == 0, std::memory_order_relaxed);
+    }
+    return on.load(std::memory_order_relaxed);
+}
+// Big enough for a whole screen, either way up: only this program and the display driver read it.
+static bool bladeScreenful(IOSurfaceRef surf) {
+    const uint32_t panel = bladePanelSize();
+    const size_t w = IOSurfaceGetWidth(surf), h = IOSurfaceGetHeight(surf), a = panel >> 16, b = panel & 0xffff;
+    return panel && ((w >= a && h >= b) || (w >= b && h >= a));
+}
 static bool gBladeSwapsItself;          // on the present queue: CoreDisplay shows its frames itself, ours are thrown away
 static void xcmPresentNow(IOSurfaceRef surf, uint32_t why) {      // on the present queue
     if (const uint32_t panel = bladePanelSize()) {
@@ -298,7 +315,14 @@ static void xcmPresentNow(IOSurfaceRef surf, uint32_t why) {      // on the pres
     gBladeSwapsItself = IOConnectCallStructMethod(sConn, 8, in, sizeof(in), nullptr, nullptr) == kIOReturnNotReady;
     if (before && !gBladeSwapsItself) xcmPresentNow(surf, why);        // it no longer does: this one in the panel's size
 """,1),
-    ('if (sWaitFrames.load(std::memory_order_relaxed)) return NO;','if (sWaitFrames.load(std::memory_order_relaxed) || bladeLargerDesktop()) return NO;',1),
+    ('if (sWaitFrames.load(std::memory_order_relaxed)) return NO;',"""if (sWaitFrames.load(std::memory_order_relaxed)) return NO;
+    if (bladeLargerDesktop()) return bladeTogether() && bladeScreenful(_iosurface);""",1),
+    # Turned or larger: CoreDisplay draws the desktop, then turns or shrinks it in a command buffer of its own. No copy is put off then (that showed older
+    # pictures), and two command buffers make one picture, so the one before the previous is waited for.
+    ('    if (_screenCopy && !_drawsMore && _displayOnly && twins.count == 1 &&','    if (_screenCopy && !_drawsMore && _displayOnly && twins.count == 1 && !bladeLargerDesktop() &&',1),
+    ('static XcmCommandBuffer *gDisplayFrameLast, *gDisplayFramePrevious;','static XcmCommandBuffer *gDisplayFrameLast, *gDisplayFramePrevious, *gBladeFrameBefore;',1),
+    ('        gDisplayFramePrevious = gDisplayFrameLast;\n','        gBladeFrameBefore = gDisplayFramePrevious;\n        gDisplayFramePrevious = gDisplayFrameLast;\n',1),
+    ('        if (gDisplayFrameLast == self) previous = gDisplayFramePrevious;\n','        if (gDisplayFrameLast == self) previous = bladeLargerDesktop() ? gBladeFrameBefore : gDisplayFramePrevious;\n',1),
     ('return xcmIsWindowServer() && tex->_iosurface &&','return xcmIsWindowServer() && tex->_iosurface && !bladeIsFitted(tex->_iosurface) &&',1),
     ('/* ======================== Bundle Principal Class ======================== */\n',"""static id bladeAnyDevice() {
     std::lock_guard<std::mutex> opening(gDevicesOpenLock);
@@ -734,7 +758,7 @@ ACCELERATOR+=(("""		if (guessed && fAccel && fAccel->fSwapper) {
 			return kIOReturnSuccess;""","""		if (guessed && fAccel && fAccel->fSwapper) {
 			IOLockUnlock(fLock);
 			return kIOReturnNotReady;       // thrown away: BladeMetal.bundle need not prepare the next ones""",1),)
-ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nextern volatile bool bladePanelTurned;       // BladePanel.cpp\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); bool (*take)(void *, uint64_t, uint32_t, uint32_t, uint64_t); bool (*settled)(void); bool (*early)(void); } bladeFlip;\n',1),
+ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nextern volatile bool bladePanelTurned;       // BladePanel.cpp\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); bool (*take)(void *, uint64_t, uint32_t, uint32_t, uint64_t); bool (*settled)(void); uint64_t (*early)(void); } bladeFlip;\n',1),
     ('	uint8_t *dstBase = fFbHdr ? (fScanout + (size_t)nextSlot * fFbSlotStride) : fScanout;\n',"""	bool direct = false;
 	if (bladeFlip.take && !bladePanelTurned && format == kFormatBGRA && width == fVideo.v_width && height == fVideo.v_height && base + height * rowBytes <= memory->getLength()) {
 		outsideWatchLive(fLastSurface);
@@ -872,7 +896,7 @@ ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const 
 # to read: ioreg, tools/turn_time.m. Every 16th picture.
 ACCELERATOR+=(('	fCopyNsTotal += ns;\n',"""	fCopyNsTotal += ns;
 	if (!fOutside && fAccel && fFrames % 16 == 0) {
-		const uint64_t numbers[4] = { fFrames, fWaitedAllNs / 1000ULL, fCopyNsTotal / 1000ULL, fVBLCount };
+		const uint64_t numbers[6] = { fFrames, fWaitedAllNs / 1000ULL, fCopyNsTotal / 1000ULL, fVBLCount, fNotDrawn, fOverdrawn };
 		fAccel->setProperty("BladePictures", (void *)numbers, sizeof(numbers));
 	}
 """,1),
@@ -1625,6 +1649,14 @@ ACCELERATOR+=(
 			// begin the next while the chip still draws this one. That next one waits in fSwaps until this one is through.
 			told = swap.block && self->fFastComplete && !self->fOutside && !self->fDirectLast && !self->fHeldCount && bladeFlip.early && bladeFlip.early();
 			if (told) {
+				// Not before the submission has returned to CoreDisplay: it loses a transaction that is through before that (then nothing is gained).
+				uint64_t since = 0, least = bladeFlip.early();
+				absolutetime_to_nanoseconds(mach_absolute_time() - swap.at, &since);
+				if (since < least) {
+					AbsoluteTime until = 0;
+					clock_interval_to_deadline((uint32_t)(least - since), kNanosecondScale, &until);
+					IOLockSleepDeadline(self->fLock, &self->fHeldCount, until, THREAD_UNINT);
+				}
 				if (self->fShownCount == kMaxShown) self->completeShown(1);
 				self->fShown[self->fShownCount++] = { swap.block, swap.id };
 				self->completeShown(self->fShownCount);
