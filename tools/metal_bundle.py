@@ -1753,6 +1753,31 @@ PANEL+=(
     ('static constexpr unsigned int kLinuxChan = 4;','#include "pointer_turn.h"\n#include "turned_modes.h"\n#include "turn_refresh.h"\nextern volatile bool bladePanelTurned;\nvolatile bool bladePanelTurned;            // BladeMetal.cpp copies a turned screen\'s pictures: CoreDisplay draws into them again too soon\nstatic constexpr unsigned int kLinuxChan = 4;',1),
 )
 
+# A picture is copied without fLock (GPT and agy, 2026-12-27): held for the 1 to 2 ms of each copy, it kept back the refresh signal (fireVBL) and the next
+# picture (doTransactionEnd). Only fSwapLoop's thread copies, and stop() waits until that thread is out before the maps and the screen's memory go.
+ACCELERATOR+=(("""			IOLockLock(self->fLock);
+			if (drawn && !self->fClosed) self->scanoutSurfaceID(swap.surface);
+			if (self->fLatch) {
+				self->fLatch = false;
+				IOLockUnlock(self->fLock);
+				self->outsideLatch();
+				IOLockLock(self->fLock);
+			}
+""","""			if (drawn && !self->fClosed) self->scanoutSurfaceID(swap.surface);
+			if (self->fLatch) {
+				self->fLatch = false;
+				self->outsideLatch();
+			}
+			IOLockLock(self->fLock);
+""",1),
+    ("""	if (!fSurfaceRoot || !fTask || surfaceID == 0) return;
+	takeScreenSize();
+""","""	if (!fSurfaceRoot || !fTask || surfaceID == 0) return;
+	IOLockLock(fLock);
+	takeScreenSize();
+	IOLockUnlock(fLock);
+""",1))
+
 def kext(folder,surface=False):
     """Builds the kernel service; returns its row for collection_probe.build(own=...)."""
     source=folder/'BladeMetal.source'

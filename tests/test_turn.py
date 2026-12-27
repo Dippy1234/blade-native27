@@ -38,4 +38,14 @@ class Turn(unittest.TestCase):
         self.assertEqual(made,[(1600,1067),(1440,960),(1800,1200),(1920,1280)])
         self.assertIn('return 1 + fScaledOwn;',panel)
 
+    def test_a_copy_holds_nobody_up(self):
+        """fLock is free while a picture is waited for, copied and turned to; taken again before the transactions are told as shown."""
+        import metal_bundle
+        text=metal_bundle.changed(metal_bundle.KEXTS/'XnuCpuMetal/XnuCpuMetal.cpp',metal_bundle.for_surface(metal_bundle.ACCELERATOR))
+        body=text[text.index('::swapsQueued(OSObject *owner, IOInterruptEventSource *, int)\n{'):]
+        body=body[:body.index('\n}\n')]
+        out=body.index('IOLockUnlock(self->fLock);\n			const bool drawn');back=body.index('IOLockLock(self->fLock);',out)
+        for step in ('waitDrawn(swap.surface)','scanoutSurfaceID(swap.surface)','outsideLatch()'):self.assertTrue(out<body.index(step)<back,step)
+        self.assertLess(back,body.index('self->fHeldCount++'))
+
 if __name__=='__main__':unittest.main()
