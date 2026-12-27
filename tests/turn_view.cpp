@@ -5,6 +5,7 @@
 #include "../light/kext/turn.h"
 #include "../touch/kext/touch_report.h"
 #include "../metal/kext/pointer_turn.h"
+#include "../metal/kext/turned_modes.h"
 #include "turn_sensors.h"
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 struct Point { int x, y; };
@@ -93,6 +94,12 @@ int main(void) {
 			CHECK(to[(at.y - corner.y) * (int)wide + at.x - corner.x] == from[y * 12 + x]);
 		}
 	}
+	// The numbers of the turned sizes lead back to the turn and the size; the upright ones (1 to 99, 100, from 200) are none.
+	for (int32_t larger = -1; larger < 10; larger++) for (uint32_t turn : turns) if (turn) {
+		const int32_t mode = turnedNumber(turn, larger);
+		CHECK(turnedBits(mode) == turn && turnedLarger(mode) == larger);
+	}
+	for (int32_t mode = 0; mode < 500; mode++) if (mode <= 100 || (mode > 103 && mode < 130) || mode > 159) CHECK(turnedStep(mode) == 0 && turnedBits(mode) == 0);
 	puts("OK");
 	return 0;
 }

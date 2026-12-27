@@ -27,7 +27,7 @@ class Panel(unittest.TestCase):
     @unittest.skipUnless((metal_bundle.KEXTS/'XnuDisplay/XnuDisplay.cpp').exists(),'needs the original drivers')
     def test_sizes_and_brightness(self):
         text=metal_bundle.changed(metal_bundle.KEXTS/'XnuDisplay/XnuDisplay.cpp',metal_bundle.for_surface(metal_bundle.PANEL))
-        self.assertIn('kLarger[] = {{4, 3}};',text)
+        self.assertIn('kLarger[] = {{4, 3}, {6, 5}, {3, 2}, {8, 5}};',text)       # 1600x1067 first: its number is remembered
         w=2400*4//3&~15;self.assertEqual((w,(w*1600//2400+1)&~1),(3200,2134))      # shown as 1600x1067
         self.assertIn('OSSymbol::withCString("usable-linear-brightness")',text)
         self.assertIn('name == fBrightness ? fLinear : fBrightness, fValue',text)

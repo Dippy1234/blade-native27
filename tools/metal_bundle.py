@@ -1034,10 +1034,11 @@ PANEL+=(('	SInt32 fValue = 768;\n	bool fSaid = false;\n	void publish();\n',
 	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;""",1),
     ("""	if (fAccel)
 		fAccel->callPlatformFunction("XnuDisplaySize", false, (void *)(uintptr_t)w, (void *)(uintptr_t)h, nullptr, nullptr);""",
-     """	const bool isScaled = scaledIndex(fMode) >= 0;
-	if (isTurned(fMode)) {          // everybody here goes by the panel's own shape
-		w = (uint32_t)fVideo.v_width;
-		h = (uint32_t)fVideo.v_height;
+     """	const bool isScaled = scaledIndex(fMode) >= 0 || turnedLarger(fMode) >= 0;
+	if (turnOf(fMode) & 0x10) {     // everybody here goes by the panel's own shape
+		const uint32_t side = w;
+		w = h;
+		h = side;
 	}
 	const uint32_t pw = isScaled ? (uint32_t)fVideo.v_width : w;
 	const uint32_t ph = isScaled ? (uint32_t)fVideo.v_height : h;
@@ -1059,7 +1060,7 @@ IODeviceMemory *XnuAppleIntelFramebuffer::getVRAMRange()
 {
 	uint32_t w = 0, h = 0;
 	if (aperture != kIOFBSystemAperture || !sizeOf(fMode, &w, &h)) return nullptr;
-	IOByteCount len = scaledIndex(fMode) >= 0 ? (IOByteCount)fVideo.v_rowBytes * fVideo.v_height : (IOByteCount)w * 4 * h;
+	IOByteCount len = scaledIndex(fMode) >= 0 || turnedLarger(fMode) >= 0 ? (IOByteCount)fVideo.v_rowBytes * fVideo.v_height : (IOByteCount)w * 4 * h;
 	return IODeviceMemory::withRange(fVideo.v_baseAddr, len);
 }
 
@@ -1308,9 +1309,11 @@ IOReturn XnuAppleIntelFramebuffer::setCursorState(SInt32 x, SInt32 y, bool visib
 {
 	if (!fPointerPixels) return kIOReturnUnsupported;
 	uint32_t mw = 0, mh = 0;
-	if (scaledIndex(fMode) >= 0 && sizeOf(fMode, &mw, &mh) && mw && mh && (mw != fVideo.v_width || mh != fVideo.v_height)) {
-		x = (SInt32)((int64_t)x * (int64_t)fVideo.v_width / (int64_t)mw);
-		y = (SInt32)((int64_t)y * (int64_t)fVideo.v_height / (int64_t)mh);
+	const bool onEdge = (turnOf(fMode) & 0x10) != 0;
+	const uint32_t pw = (uint32_t)(onEdge ? fVideo.v_height : fVideo.v_width), ph = (uint32_t)(onEdge ? fVideo.v_width : fVideo.v_height);
+	if ((scaledIndex(fMode) >= 0 || turnedLarger(fMode) >= 0) && sizeOf(fMode, &mw, &mh) && mw && mh && (mw != pw || mh != ph)) {
+		x = (SInt32)((int64_t)x * (int64_t)pw / (int64_t)mw);
+		y = (SInt32)((int64_t)y * (int64_t)ph / (int64_t)mh);
 	}
 	if (fPointerTurn != turnOf(fMode) && fPointerWide && fPointerTurned) showPointer();
 	const TurnedPlace at = pointerTurnedPlace(fPointerTurn, x, y, (int32_t)fPointerWide, (int32_t)fPointerHigh, (int32_t)fVideo.v_width, (int32_t)fVideo.v_height);
@@ -1569,8 +1572,8 @@ def for_surface(patches):
         out+=(('kPanelWidthMM = 344','kPanelWidthMM = 304',1),
               ('kPanelHeightMM = 194','kPanelHeightMM = 203',1),
               # Dippy, 2026-12-22: 1200x800 and 2400x1600 (the panel's own size) and 1600x1067. A new number, so that a
-              # remembered old size is not taken for it.
-              ('kLarger[] = {{6, 5}, {5, 4}, {7, 5}}','kLarger[] = {{4, 3}}',1),
+              # remembered old size is not taken for it. 2026-12-27: 1440x960, 1800x1200 and 1920x1280 too; 1600x1067 stays first (its number).
+              ('kLarger[] = {{6, 5}, {5, 4}, {7, 5}}','kLarger[] = {{4, 3}, {6, 5}, {3, 2}, {8, 5}}',1),
               ('kScaledBaseID + 100 + ','kScaledBaseID + 110 + ',1))
     return out
 
@@ -1668,9 +1671,10 @@ PANEL+=(
 		OSSafeReleaseNULL(said);
 		return turn == 0x30 || turn == 0x60 || turn == 0x50 ? turn : 0;
 	}
-	static IODisplayModeID turnedMode(uint32_t turn) { return kOwnModeID + (turn == 0x30 ? 1 : turn == 0x60 ? 2 : turn == 0x50 ? 3 : 0); }
-	uint32_t turnOf(IODisplayModeID mode) const { return mode == kOwnModeID + 1 ? 0x30 : mode == kOwnModeID + 2 ? 0x60 : mode == kOwnModeID + 3 ? 0x50 : 0; }
-	static bool isTurned(IODisplayModeID mode) { return mode > kOwnModeID && mode <= kOwnModeID + 3; }
+	static_assert(kOwnModeID == 100, "turned_modes.h counts from it");
+	static IODisplayModeID turnedMode(uint32_t turn, int32_t larger = -1) { return turnedNumber(turn, larger); }
+	static uint32_t turnOf(IODisplayModeID mode) { return turnedBits(mode); }
+	static bool isTurned(IODisplayModeID mode) { return turnedStep(mode) != 0; }
 	bool fCanTurn = false;
 	TimingAsker fAsker {};
 	IODisplayScalerInformation fScaler {};
@@ -1691,6 +1695,12 @@ PANEL+=(
     ("""	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;
 	if (mode == kOwnModeID) {""","""	uint32_t tw = (uint32_t)fVideo.v_width, th = (uint32_t)fVideo.v_height;
 	if (isTurned(mode)) {
+		const int32_t larger = turnedLarger(mode);
+		if (larger >= (int32_t)fScaledOwn) return false;
+		if (larger >= 0) {
+			tw = fScaled[larger].horizontalScaled;
+			th = fScaled[larger].verticalScaled;
+		}
 		*w = turnOf(mode) & 0x10 ? th : tw;
 		*h = turnOf(mode) & 0x10 ? tw : th;
 		return fCanTurn;
@@ -1702,20 +1712,21 @@ PANEL+=(
 ""","""IOItemCount XnuAppleIntelFramebuffer::getDisplayModeCount()
 {
 	uint32_t w, h;
-	if (turned()) return 1;
+	if (turned()) return 1 + fScaledOwn;
 """,1),
     ("""	if (!allDisplayModes) return kIOReturnBadArgument;
 	uint32_t w, h;
 ""","""	if (!allDisplayModes) return kIOReturnBadArgument;
 	uint32_t w, h;
 	if (const uint32_t turn = turned()) {
-		*allDisplayModes = turnedMode(turn);
+		*allDisplayModes++ = turnedMode(turn);
+		for (uint32_t i = 0; i < fScaledOwn; i++) *allDisplayModes++ = turnedMode(turn, (int32_t)i);
 		return kIOReturnSuccess;
 	}
 """,1),
     ("""	info->imageWidth = kPanelWidthMM;
 	info->imageHeight = kPanelHeightMM;
-""","""	const bool onEdge = displayMode == turnedMode(0x30) || displayMode == turnedMode(0x50);
+""","""	const bool onEdge = (turnOf(displayMode) & 0x10) != 0;
 	fAsker.information();
 	info->imageWidth = onEdge ? kPanelHeightMM : kPanelWidthMM;
 	info->imageHeight = onEdge ? kPanelWidthMM : kPanelHeightMM;
@@ -1724,12 +1735,12 @@ PANEL+=(
 		fMode = displayMode;
 		tellSize();
 ""","""	if (displayMode != fMode) {
-		if (isTurned(displayMode) || isTurned(fMode)) IOLog("XnuDisplay: turned, %u\\n", isTurned(displayMode) ? (unsigned)(displayMode - kOwnModeID) * 90 : 0);
+		if (isTurned(displayMode) || isTurned(fMode)) IOLog("XnuDisplay: turned, %u\\n", (unsigned)turnedStep(displayMode) * 90);
 		fMode = displayMode;
 		bladePanelTurned = isTurned(displayMode);
 		tellSize();
 """,1),
-    ('	    (w == dw ? kDisplayModeDefaultFlag : 0) |','	    (w == dw || isTurned(displayMode) ? kDisplayModeDefaultFlag : 0) |',1),
+    ('	    (w == dw ? kDisplayModeDefaultFlag : 0) |','	    (w == dw || (isTurned(displayMode) && turnedLarger(displayMode) < 0) ? kDisplayModeDefaultFlag : 0) |',1),
     ('	t.dynamicRange = kIODynamicRangeSDR;\n	return kIOReturnSuccess;\n','	t.dynamicRange = kIODynamicRangeSDR;\n	if (isTurned(displayMode) && !fAsker.setup(displayMode)) info->flags = 0;\n	return kIOReturnSuccess;\n',1),
     # IOFramebuffer's own measuring of a refresh goes wrong while turned (metal/kext/turn_refresh.h).
     ('	if (self->fVBLProc) self->fVBLProc(self->fVBLTarget, self->fVBLRef);\n',"""	if (self->fVBLProc) self->fVBLProc(self->fVBLTarget, self->fVBLRef);
@@ -1739,7 +1750,7 @@ PANEL+=(
     ('	bzero(pixelInfo, sizeof(*pixelInfo));\n','	bzero(pixelInfo, sizeof(*pixelInfo));\n	fAsker.pixels(displayMode);\n',1),
     # Twice as sharp on its edge too: CoreDisplay offers that by itself only from 2048 dots across.
     ('	info->flags = flags | kDisplayModeAlwaysShowFlag;\n','	info->flags = flags | kDisplayModeAlwaysShowFlag | (turnOf(displayMode) & 0x10 ? kDisplayModeValidForHiResFlag : 0);\n',1),
-    ('static constexpr unsigned int kLinuxChan = 4;','#include "pointer_turn.h"\n#include "turn_refresh.h"\nextern volatile bool bladePanelTurned;\nvolatile bool bladePanelTurned;            // BladeMetal.cpp copies a turned screen\'s pictures: CoreDisplay draws into them again too soon\nstatic constexpr unsigned int kLinuxChan = 4;',1),
+    ('static constexpr unsigned int kLinuxChan = 4;','#include "pointer_turn.h"\n#include "turned_modes.h"\n#include "turn_refresh.h"\nextern volatile bool bladePanelTurned;\nvolatile bool bladePanelTurned;            // BladeMetal.cpp copies a turned screen\'s pictures: CoreDisplay draws into them again too soon\nstatic constexpr unsigned int kLinuxChan = 4;',1),
 )
 
 def kext(folder,surface=False):

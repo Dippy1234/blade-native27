@@ -3211,7 +3211,7 @@ ckktlh5d turned the picture, but (photo, IOFBTransform 0x50): a wide desktop fit
 - **Pointer:** the chip's cursor plane is not turned by macOS; metal/kext/pointer_turn.h turns picture and place.
 - Checked: tests/turn_view.cpp (directions, fingers, pointer), 76 tests in the usual groups, 3 known failures in the build.
 
-### 27 December, late: _lv6z3y7 RUNS (owner: "working"); the turned screen was slow, kernel surface-mount-_soqgf2h BUILT, NOT RUN
+### 27 December, late: _lv6z3y7 RUNS (owner: "working"); the turned screen was slow, kernels surface-mount-_soqgf2h and then 803ph4v6 BUILT, NOT RUN
 Measured on _lv6z3y7 with tools/move_test.m (how often macOS lets a window move, NOT pictures on the screen) and tools/turn_time.m:
 - upright 119.9 a second; at 90 degrees 59.9 or 30.0; at 180 29.9. Size 1600x2400 only at single sharpness. A turn takes 1.3 s from request to finished, 1.05 s of it nothing visible happens.
 - **30 and 60:** turned sizes gave no detailed timing (or IOGraphicsLib strikes them off), so IOFramebuffer::setVBLTiming left the refresh time at 0 and CoreDisplay (MPGetVBLTiming) then takes 33,333,333 ns. Now the timing is given to IOFramebuffer's own setup and still not to programs, told apart by the order of the questions (metal/kext/turn_refresh.h, TimingAsker); second way: the time is written into the words shared with WindowServer. Outside monitors too (not tried).
@@ -3219,3 +3219,6 @@ Measured on _lv6z3y7 with tools/move_test.m (how often macOS lets a window move,
 - **Waiting second:** inside macOS, place not found (not displayAcceleratorChange, not SLSSetDisplayRotation, which refuses the built-in screen). Own part shorter: held 400 ms (was 600), rest 1.8 s (was 3).
 - New: BladePictures in the registry, the driver's true count (build/tools-bin/turn-time pictures 5). Goal of the owner: 120 real pictures a second in every direction.
 - Checked: 77 tests in the usual groups, 3 known failures in the build.
+- **More sharp sizes (kernel surface-mount-803ph4v6, EA8E7438, replaces _soqgf2h; NOT RUN):** 1440x960, 1800x1200, 1920x1280 beside 1200x800 and 1600x1067, drawn at 2880x1920, 3600x2400, 3840x2560 and shrunk by bladeFit. Turned: the same and 1600x1067 (numbers 130 to 159, metal/kext/turned_modes.h). Default sizes unchanged.
+  Checked: 78 tests in the usual groups; in the build the 3 known failures and tests/test_panel.py, which still demanded the old list (test corrected, 4 of 4 now).
+- **OPPO Pad Mini port** (github.com/GuangYiDing/OPPO-Pad-Mini-macOS-Release, release notes v0.2.4): macOS 27 runs directly on an ARM tablet, so ARM programs need no translation. They state 116.8 pictures a second in a 15 s full-screen drag, WindowServer 55-63 % of a core (was 77-80). Steps: a needless cache flush for each picture removed (+7.1), imported surfaces kept 500 ms (hits 0 to 98.5 %), encoding without a second thread, a fault in that switch's start-up order. Scanout: the chip copies the picture, waited for, one target (AdrenoMetal/GpuScanoutPresenter.h, MIT). The switch is not in our sources. To check here: how often a surface is imported anew, flushes for each picture. No code taken.

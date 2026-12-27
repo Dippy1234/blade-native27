@@ -25,4 +25,17 @@ class Turn(unittest.TestCase):
         for text,name in ((screen,'mode'),(panel,'displayMode')):
             for own in (f'fAsker.pixels({name});','fAsker.information();',f'!fAsker.setup({name})','kDisplayModeValidForHiResFlag'):self.assertIn(own,text)
 
+    def test_larger_desktops(self):
+        """Every larger desktop has the panel's shape to the dot (bladeFit takes no other) and exists upright and turned; 1600x1067 keeps its number."""
+        import re
+        panel=Path('tools/metal_bundle.py').read_text()
+        sizes=[(int(a),int(b)) for a,b in re.findall(r'\{(\d+), (\d+)\}',re.search(r"'kLarger\[\] = \{\{4, 3\}.*?\}\}'",panel)[0])]
+        self.assertEqual(sizes[0],(4,3));self.assertLess(len(sizes),10)
+        made=[]
+        for up,down in sizes:
+            w=2400*up//down&~15;h=(w*1600//2400+1)&~1;made.append((w//2,h//2))
+            self.assertLessEqual(abs(w*1600-h*2400),w+2400);self.assertLessEqual(max(w,h),4096)
+        self.assertEqual(made,[(1600,1067),(1440,960),(1800,1200),(1920,1280)])
+        self.assertIn('return 1 + fScaledOwn;',panel)
+
 if __name__=='__main__':unittest.main()
