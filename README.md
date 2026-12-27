@@ -19,7 +19,7 @@ Surface Laptop Studio 2021 with macOS 27.3.1, as of 27 December 2026. One laptop
 | Keyboard, trackpad, touch screen | ARM-only programs: many run through a translator (Rhino 9 opens but can freeze while drawing); ARM-only .pkg installers were refused (a fix is in, not tried yet) | Shortcuts (a change is in, not confirmed) |
 | Battery status, brightness, light sensor, fan control | NVIDIA RTX 3050 Ti for chosen programs; Cyberpunk 2077 is not playable | Play/pause key |
 | YouTube up to 4K on the graphics chip in Safari | NTFS drives open read-only; FAT and exFAT sticks not confirmed | HEVC and AV1 video on the chip |
-| Preview, Maps, Photo Booth | Bluetooth works; not every device is tested | Messages' helper crashes when Messages opens |
+| Preview, Maps, Photo Booth | Bluetooth works; not every device is tested | Cmd-Shift-5; Messages' helper crashes when Messages opens |
 
 Crashes still happen: on 24 December the laptop stopped several times, some of them without a known cause, and once more on 27 December.
 
@@ -110,7 +110,7 @@ Diagnose Mode: hold space at power-on), an Intel build of Apple's keyboard filte
 **Also 27 December, in the kernel that runs since the evening** (first minutes only; long use is still to come):
 
 - **ARM programs of other makers**: about 1,100 public macOS functions were called wrongly, because hao's lists hold what Apple's own programs use. `tools/c_shapes` reads the shapes out of the SDK. Programs that are not Apple's are told they run on ARM.
-- **Cmd-Shift-5** (the screenshot tool crashed at every start, now it stays) and about 3,000 more places in 533 programs: a wrong answer to "where does this function put its result" (`tests/x8_rule.py`).
+- **Cmd-Shift-5** (the screenshot tool no longer crashes at its start, but the shortcut still does not work for the owner) and about 3,000 more places in 533 programs: a wrong answer to "where does this function put its result" (`tests/x8_rule.py`).
 - **Programs that just vanished**: with the boot setting `amfi_get_out_of_my_way=1` macOS counts every program as Apple's own and ends it for small mistakes that other programs are allowed on a Mac (`tests/other_programs.c`). The kernel now looks for Apple's own mark: before, 4 of 18 harmless things were deadly, now none.
 - **Chess and everything with Apple's image library** lost 12 seconds at the start through a repair of ours for old games (`metal/old_copy.h`); 0.15 seconds in a test now, and Chess opens in 2 seconds and rests.
 - **Less work for the window server's main thread** (`translator/`).
