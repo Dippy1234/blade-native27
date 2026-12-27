@@ -11,7 +11,7 @@ struct TimingAsker {
 	thread_t pixelsBy;
 	IODisplayModeID pixelsOf;
 	void pixels(IODisplayModeID mode) { pixelsOf = mode; pixelsBy = current_thread(); }
-	void information() { pixelsBy = nullptr; }
+	void information() { if (pixelsBy == current_thread()) pixelsBy = nullptr; }        // another program's question changes nothing
 	bool setup(IODisplayModeID mode)
 	{
 		const bool is = pixelsBy == current_thread() && pixelsOf == mode;
