@@ -1,11 +1,13 @@
 #!/bin/bash
-# What keeps the dark laptop from deeper rest, by the chip's own answers; and which part's wish holds it back? About 85 seconds, dark. Everything is put back.
+# What keeps the dark laptop from deeper rest, by the chip's own answers; and do the Wi-Fi link's rest and the screen chip's own rest help? About 75 seconds, dark. Everything is put back.
 #   sudo bash tools/sleep_why.sh        Result: build/sleep-why.txt
 cd "$(dirname "$0")/.." || exit 1
 [ "$(id -u)" -eq 0 ] || { echo "STOPPED: run it with sudo"; exit 1; }
-sysctl -n debug.blade_rest_try >/dev/null 2>&1 || { echo "STOPPED: the new kernel is not running"; exit 1; }
+sysctl -n debug.blade_screen_deep >/dev/null 2>&1 || { echo "STOPPED: the new kernel is not running"; exit 1; }
+fw=build/display-firmware/tgl_dmc_ver2_12.bin
+[ "$(shasum -a 256 "$fw" 2>/dev/null | cut -d' ' -f1)" = 3c013ef0ad96ba73aee8e5bd04a8e27cc9b1c6e9183b1a83ce124485f325afca ] || { echo "STOPPED: the display firmware file is missing or changed"; exit 1; }
 out=build/sleep-why.txt; PY="$(eval echo "~$(stat -f %Su build)")/.local/share/uv/python/cpython-3.12.16-macos-x86_64-none/bin/python3.12"; T="$(mktemp -d)"
-back() { trap - EXIT; sysctl debug.blade_rest_try=0 >/dev/null; caffeinate -u -t 2; rm -rf "$T"; }
+back() { trap - EXIT; sysctl debug.blade_screen_deep=0 >/dev/null; sysctl debug.blade_rest_try=0 >/dev/null; caffeinate -u -t 2; rm -rf "$T"; }
 trap back EXIT; trap 'exit 1' INT TERM HUP
 used() { ps -axo time,comm | awk '/\/WindowServer$/{split($1,t,":"); print t[1]*60+t[2]; exit}'; }
 numbers() { sysctl -b debug.blade_power | perl -e 'local $/; print join(" ", unpack("Q<*", <STDIN>))'; }
@@ -18,14 +20,18 @@ part() { local a b t w; a="$(numbers)"; w="$(used)"; t=$SECONDS; sysctl -b debug
 echo "$(date '+%F %T') up $(($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = \([0-9]*\).*/\1/'))) s, $(pmset -g batt | head -1), $(sysctl -n debug.blade_fan_heat) degrees" > "$out"
 echo "The screen goes dark for about a minute and comes back by itself. Do not touch anything."; sleep 3
 pmset displaysleepnow; sleep 10
+deep() { sysctl -b debug.blade_screen_deep_file > "$T/deep" && "$PY" -I tools/deep_words.py "$T/deep" >> "$out" 2>&1; }
 part "dark, as it is"
 "$PY" -I tools/sleep_why.py "$T/a" "$T/b" > "$T/first" 2>&1
-try() { sysctl debug.blade_rest_try="$1" >/dev/null || echo "refused: $2" >> "$out"; sleep 2; part "dark, $2"; }
-try 16777216 "touch controller patient"
-try 18874368 "and its wish overlooked"                       # + bit 21
-try 18874386 "and USB and Wi-Fi port overlooked"             # + bits 4 and 1
-try 25165823 "all wishes overlooked"
+sysctl debug.blade_rest_try=33554432 >/dev/null || echo "refused: Wi-Fi" >> "$out"      # bit 25
+sleep 2; part "dark, Wi-Fi link rests"
+"$PY" -I tools/deep_words.py --give "$fw" >> "$out" 2>&1 || echo "refused: the firmware file" >> "$out"
+sysctl debug.blade_screen_deep=1 >/dev/null || echo "refused: screen chip" >> "$out"
+sleep 1; part "dark, and the screen chip may rest"; deep
+sysctl debug.blade_screen_deep=3 >/dev/null || echo "refused: supplies" >> "$out"
+sleep 1; part "dark, and its spare supplies off"; deep
+sysctl debug.blade_screen_deep=0 >/dev/null
 cat "$T/first" >> "$out"; echo "--- at the end:" >> "$out"
 "$PY" -I tools/sleep_why.py "$T/a" "$T/b" >> "$out" 2>&1
 back; [ -z "$SUDO_USER" ] || chown "$SUDO_USER" "$out"
-[ "$(grep -c '^dark' "$out")" = 5 ] && grep -q 'controller answers' "$out" && echo "DONE. Tell Claude: done" || echo "Not complete. Paste this to Claude."
+[ "$(grep -c '^dark' "$out")" = 4 ] && grep -q 'controller answers' "$out" && echo "DONE. Tell Claude: done" || echo "Not complete. Paste this to Claude."

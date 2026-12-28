@@ -252,8 +252,9 @@ blade_rest_why_sysctl SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_debug, OID_AUTO, blade_rest_why, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_rest_why_sysctl, "S,blade_why", "what keeps the chip awake");
 
 // debug.blade_rest_try (root, a trial, only while the screen is dark; its light ends it): bits 0 to 22: the power controller does not wait for this part's
-// wish (its register 0x1b0c, order of rest_words); bit 24: the touch controller is told to be patient. 0: as before.
-enum { TRY_WISHES = 0x7fffff, TRY_TOUCH = 1 << 24 };
+// wish (its register 0x1b0c, order of rest_words); bit 24: the touch controller is told to be patient; bit 25: the Wi-Fi card lets
+// its link rest (L1; its driver switches that off). 0: as before.
+enum { TRY_WISHES = 0x7fffff, TRY_TOUCH = 1 << 24, TRY_WIFI = 1 << 25, REST_WIFI = 0x27238086 };
 extern unsigned int blade_screen_is_dark(void);          // backlight.inc
 static uint32_t rest_tried, rest_ignored_before;
 static lck_grp_t *rest_group;
@@ -271,6 +272,24 @@ rest_set(uint32_t want)                                  // with rest_lock
 	(void)*ignore;
 	if (((want ^ rest_tried) & TRY_TOUCH) && (touch = rest_touch_at())) {
 		rest_touch(touch, (want & TRY_TOUCH) != 0);
+	}
+	if ((want ^ rest_tried) & TRY_WIFI) {
+		static vm_offset_t page;
+		static uint32_t page_bus;
+		const uint32_t bus = rest_at(0xe0000, 0x18) >> 8 & 0xff;
+		if (!page && bus && bus != 0xff && (page = ml_io_map(REST_PCI + ((vm_offset_t)bus << 20), 4096))) {
+			page_bus = bus;
+		}
+		if (page && page_bus == bus) {
+			const vm_offset_t other = rest_page;            // blade_rest_why uses it too, but only one of the two runs at a time (sleep_why.sh)
+			rest_page = page;
+			const uint32_t link = rest_at(bus << 20, 0) == REST_WIFI ? rest_link(bus << 20, rest_at) : 0;
+			rest_page = other;
+			if (link) {
+				volatile uint16_t *const control = (volatile uint16_t *)(page + link);
+				*control = (uint16_t)((*control & ~2) | (want & TRY_WIFI ? 2 : 0));
+			}
+		}
 	}
 	rest_tried = want;
 }
@@ -299,7 +318,7 @@ blade_rest_try_sysctl SYSCTL_HANDLER_ARGS
 	if (!kauth_cred_issuser(kauth_cred_get())) {
 		return EPERM;
 	}
-	if ((uint32_t)value & ~(uint32_t)(TRY_WISHES | TRY_TOUCH)) {
+	if ((uint32_t)value & ~(uint32_t)(TRY_WISHES | TRY_TOUCH | TRY_WIFI)) {
 		return EINVAL;
 	}
 	if ((error = rest_ready())) {
@@ -323,6 +342,56 @@ blade_rest_try_sysctl SYSCTL_HANDLER_ARGS
 	return error;
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_rest_try, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_rest_try_sysctl, "I", "dark screen: whose wishes the power controller overlooks");
+
+// debug.blade_screen_deep (root, a trial, only while the screen is dark; screen_deep.inc): 1, 3, or 0. debug.blade_screen_deep_file: the firmware goes in,
+// what the chip says comes out.
+extern int blade_screen_deep_file(const uint8_t *file, uint32_t size), blade_screen_deep_ask(uint32_t level);
+extern void blade_screen_deep_look(uint32_t out[48]);
+static int
+blade_screen_deep_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	uint32_t now[48];
+	int value, changed = 0;
+
+	if (!kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
+	blade_screen_deep_look(now);
+	value = (int)(now[0] & 3);
+	const int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+	return error || !changed ? error : value < 0 ? EINVAL : blade_screen_deep_ask((uint32_t)value);
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_screen_deep, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_screen_deep_sysctl, "I", "dark screen: its chip may rest");
+static int
+blade_screen_deep_file_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	uint32_t now[48];
+	static uint8_t file[0x6000];
+	static int busy;
+
+	if (!kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
+	if (!req->newptr) {
+		blade_screen_deep_look(now);
+		return SYSCTL_OUT(req, now, sizeof(now));
+	}
+	if (req->newlen < 1024 || req->newlen > sizeof(file)) {
+		return EINVAL;
+	}
+	if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {
+		return EBUSY;
+	}
+	int error = SYSCTL_IN(req, file, req->newlen);
+	if (!error) {
+		error = blade_screen_deep_file(file, (uint32_t)req->newlen);
+	}
+	__atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+	return error;
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_screen_deep_file, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_screen_deep_file_sysctl, "S,blade_deep", "the screen chip's firmware and answers");
 
 /* debug.blade_prof: darwin27/watch.inc measures. Only with the boot-arg blade-prof=1. */
 extern int blade_prof_begin(int seconds);

@@ -3310,3 +3310,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - The touch controller was impatient again at the end of the trial (0x43042fcf): the patient state was not kept, or never taken. Without effect on the finding, its wish was overlooked as well.
 - Links: SSD L1 with substates on at both ends already (nothing to change). Wi-Fi: the port has L1 on, the card's own end has it off, so that link never rests. NVIDIA port: L1 off, power state D0.
 - Next suspects, none proven: the display engine, which goes on running without a picture (pipe, clocks; no DMC firmware, so no DC5/DC6), the Wi-Fi card's link, the NVIDIA port.
+
+### Kernel kbxkovz4: may the screen's chip rest in the dark? (28 December; built, all checks passed, not started)
+- uuid 79A2E4E5-6700-3B31-B884-80ED019977B5. debug.blade_rest_try bit 25: the Wi-Fi card's link may rest (L1). debug.blade_screen_deep 1: Intel's display firmware is loaded and DC5/DC6 allowed; 3: supplies 3 to 5 off too. Root, dark screen only; blade_screen_power(true) ends the trial first; after a failed end it refuses until the next start.
+- The firmware (tgl_dmc_ver2_12.bin of linux-firmware, sha256 3c013ef0...) lies in build/display-firmware, is handed over by tools/sleep_why.sh and is in neither the kernel nor the pack (checked). Never publish it with the rest.
+- Expected: the pipe still runs without a picture, so DC5 may not be entered. The report asks the panel whether it can show a picture by itself (DPCD 0x70); PSR would be the next step.

@@ -19,6 +19,7 @@ extern "C" unsigned blade_stuck_drivers(boolean_t print);
 #include "supply.inc"
 #include "flip.inc"
 #include "screen_rest.inc"
+#include "screen_deep.inc"
 #include "power_port.inc"
 #endif
 #ifdef BLADE_ROOT_MOUNT

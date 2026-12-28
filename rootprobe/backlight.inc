@@ -55,6 +55,7 @@ static bool blade_bl_allow_off;
 static uint32_t blade_bl_logged;
 static bool blade_bl_dark, blade_bl_panel_lit;         // off because macOS put the screen to sleep; the panel's own switch was on before
 static uint32_t blade_bl_slept;
+static void (*blade_screen_deep_stop)(void);           // screen_deep.inc, once asked for: ends its trial
 static void (*blade_screen_planes)(bool on);            // screen_rest.inc, once asked for
 
 static bool
@@ -293,6 +294,9 @@ blade_screen_power(bool on)
 		}
 		IOLockUnlock(blade_bl_lock);
 	} else {
+		if (blade_screen_deep_stop) {
+			blade_screen_deep_stop();       // first of all: the way to the panel needs the chip awake
+		}
 		if (blade_bl_mode == BL_DPCD && blade_dpcd_read_locked(0x720u, &enable, 1u)) {
 			enable |= 1u;
 			blade_dpcd_write_locked(0x720u, &enable, 1u);

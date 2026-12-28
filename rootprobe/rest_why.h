@@ -26,6 +26,21 @@ rest_touch(volatile uint32_t *wait, int patient)
 	}
 }
 
+// Where a device keeps its link's setting; 0: it has none, or cannot rest it (L1)
+static inline uint32_t
+rest_link(uint32_t place, uint32_t (*at)(uint32_t place, uint32_t offset))
+{
+	uint32_t next = at(place, 4) >> 20 & 1 ? at(place, 0x34) & 0xfc : 0;
+	for (int i = 0; i < 48 && next >= 0x40; i++) {
+		const uint32_t head = at(place, next);
+		if ((head & 0xff) == 0x10) {
+			return at(place, next + 0xc) >> 11 & 1 ? next + 0x10 : 0;
+		}
+		next = head >> 8 & 0xfc;
+	}
+	return 0;
+}
+
 // One device: place, number, its link (control, status), its power state, its link's deeper rest (able, switched on), the longest waits it was told; false: nobody there. `at` reads 4 bytes of its settings.
 static inline int
 rest_device(uint32_t place, uint32_t (*at)(uint32_t place, uint32_t offset), uint32_t out[7])
