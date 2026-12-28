@@ -3391,3 +3391,9 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Cause: raw trackpad units (400 for an inch) are taken for lines, ten points each. Apple's filter multiplies by 0.1 and by a curve of the fingers' speed; the first version did neither.
 - uuid CA1202EF-EAFC-38AF-B7D5-CE51C48E6CCD. scroll_filter.cpp now uses Apple's published IOHIDAcceleration code (compiled from private/src-hid, not in this repository) and the driver's curves. Made-up strokes of 611 units: 210 points in 1.5 s, 477 in 0.3 s, 742 in 0.12 s (measured before: about 6,200). com.apple.trackpad.scrolling 0.16: 0.91, 0.79 and 0.76 of the usual.
 - Look: hidutil dump services: ScrollCurve 1, ScrollSetting. The pointer still goes without Apple's curve.
+
+### Kernel zplp2_jm: may the USB-C part rest in the dark? (28 December; built, all checks passed, not started)
+- C10 is still 0. Overlooking all waits did not help, so something is awake, not impatient. Suspect: the chip's own USB-C part (0:7.0, 7.1, 0d.0, 0d.2), always in D0 here; Linux puts it into D3 before a sleep. Not proven.
+- uuid 85DAFA48-E043-3A62-B0A5-CC822D888E0A. rootprobe/rest_ports.h: into D3hot and back, only when nothing is plugged in and the part keeps its settings; the USB controller is stopped before and compared after. By hand only: debug.blade_rest_try bits 26 and 27; debug.blade_rest_ports tells what happened, with the processor's limits for C8 to C10.
+- Test: tools/sleep_ports.sh (sudo, about 80 s dark). Risk: USB-C sockets deaf until a restart. Only tried on a pretend chip (tests/rest_ports.c).
+- 28 December's changes were published up to 921d99a with the owner's yes.

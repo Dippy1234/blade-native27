@@ -254,17 +254,51 @@ SYSCTL_PROC(_debug, OID_AUTO, blade_rest_why, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLF
 // debug.blade_rest_try (root, a trial, only while the screen is dark; its light ends it): bits 0 to 22: the power controller does not wait for this part's
 // wish (its register 0x1b0c, order of rest_words); bit 24: the touch controller is told to be patient; bit 25: the Wi-Fi card lets
 // its link rest (L1; its driver switches that off). 0: as before.
-enum { TRY_WISHES = 0x7fffff, TRY_TOUCH = 1 << 24, TRY_WIFI = 1 << 25, REST_WIFI = 0x27238086 };
+// bit 26: the Thunderbolt ports and their controller rest, bit 27: the USB-C ports' USB controller too (rest_ports.h), if nothing is plugged in.
+enum { TRY_WISHES = 0x7fffff, TRY_TOUCH = 1 << 24, TRY_WIFI = 1 << 25, TRY_THUNDER = 1 << 26, TRY_USBC = 1 << 27, REST_WIFI = 0x27238086 };
 extern unsigned int blade_screen_is_dark(void);          // backlight.inc
 static uint32_t rest_tried, rest_ignored_before;
 static lck_grp_t *rest_group;
 static lck_mtx_t *rest_lock;
+#include "rest_ports.h"
+extern void IOSleep(unsigned int milliseconds);
+static struct rest_ports_state rest_ports_are;
+static uint32_t rest_ports_were[PORTS_ALL];
+static void
+rest_ports_write(uint32_t place, uint32_t offset, uint32_t value)
+{
+	*(volatile uint32_t *)(rest_bus0 + (place & 0xff000) + (offset & 0xffc)) = value;
+}
+static volatile uint32_t *
+rest_ports_usb(void)
+{
+	static vm_offset_t page;
+	static uint64_t base;
+	const uint32_t place = rest_ports[PORTS_USB].place, low = rest_at(place, 0x10);
+	const uint64_t now = (low & ~0xfu) | ((low & 6) == 4 ? (uint64_t)rest_at(place, 0x14) << 32 : 0);
+	if (!(rest_at(place, 4) & 2) || !now || low == 0xffffffff || (base && now != base)) {
+		return NULL;
+	}
+	if (!page) {
+		base = now;
+		page = ml_io_map(base, 4096);
+	}
+	return (volatile uint32_t *)page;
+}
+static const struct rest_ports_io rest_ports_io = { rest_at, rest_ports_write, rest_ports_usb, IOSleep };
 static void
 rest_set(uint32_t want)                                  // with rest_lock
 {
 	volatile uint32_t *const ignore = (volatile uint32_t *)(rest_power + 0x1b0c);
 	volatile uint32_t *touch;
 
+	if ((rest_tried & ~want) & (TRY_THUNDER | TRY_USBC)) {
+		rest_ports_up(&rest_ports_are, &rest_ports_io);
+	}
+	if (want & (TRY_THUNDER | TRY_USBC)) {
+		rest_ports_down(&rest_ports_are, &rest_ports_io, (want & TRY_THUNDER ? 7 : 0) | (want & TRY_USBC ? 8 : 0));
+		memcpy(rest_ports_were, rest_ports_are.says, sizeof(rest_ports_were));
+	}
 	if (!rest_tried) {
 		rest_ignored_before = *ignore;
 	}
@@ -361,12 +395,37 @@ blade_rest_try_sysctl SYSCTL_HANDLER_ARGS
 	if (!kauth_cred_issuser(kauth_cred_get())) {
 		return EPERM;
 	}
-	if ((uint32_t)value & ~(uint32_t)(TRY_WISHES | TRY_TOUCH | TRY_WIFI)) {
+	if ((uint32_t)value & ~(uint32_t)(TRY_WISHES | TRY_TOUCH | TRY_WIFI | TRY_THUNDER | TRY_USBC)) {
 		return EINVAL;
 	}
 	return rest_ask((uint32_t)value);
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_rest_try, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_rest_try_sysctl, "I", "dark screen: whose wishes the power controller overlooks");
+
+// debug.blade_rest_ports (root, only reads): the four of rest_ports.h: as they went to rest, as they are; the longest waits the processor accepts for C8, C9, C10
+// (MSR 0x633 to 0x635, bit 15: in force), the switches of the deep states (0xe2).
+extern int rdmsr64_carefully(uint32_t msr, uint64_t *value);
+static int
+blade_rest_ports_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	static const uint32_t which[4] = { 0x633, 0x634, 0x635, 0xe2 };
+	uint32_t out[PORTS_ALL * 2 + 4];
+
+	if (!kauth_cred_issuser(kauth_cred_get()) || req->newptr) {
+		return EPERM;
+	}
+	for (int i = 0; i < PORTS_ALL; i++) {
+		out[i] = rest_ports_were[i];
+		out[PORTS_ALL + i] = rest_ports_are.says[i];
+	}
+	for (int i = 0; i < 4; i++) {
+		uint64_t v = 0;
+		out[PORTS_ALL * 2 + i] = rdmsr64_carefully(which[i], &v) ? 0xffffffff : (uint32_t)v;
+	}
+	return SYSCTL_OUT(req, out, sizeof(out));
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_rest_ports, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_rest_ports_sysctl, "S,blade_ports", "the resting USB-C part");
 
 // debug.blade_screen_deep (root, a trial, only while the screen is dark; screen_deep.inc): 1, 3, 7, or 0. debug.blade_screen_deep_file: the firmware goes in,
 // what the chip says comes out.

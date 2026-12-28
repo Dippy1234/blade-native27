@@ -6,6 +6,11 @@ class RestWhy(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir='build') as d:
             r=subprocess.run(['mac-clang','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-fsanitize=undefined','-fsanitize-trap=all','-O1','tests/rest_why.c','-o',d+'/t'],capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stderr)
             r=subprocess.run([d+'/t'],capture_output=True,text=True);self.assertEqual((r.returncode,r.stdout),(0,'right\n'))
+    def test_ports_rest_and_come_back(self):
+        with tempfile.TemporaryDirectory(dir='build') as d:
+            r=subprocess.run(['mac-clang','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fsanitize-trap=all','-O1','tests/rest_ports.c','-o',d+'/t'],capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stderr)
+            r=subprocess.run([d+'/t'],capture_output=True,text=True);self.assertEqual((r.returncode,r.stdout),(0,'right\n'))
+        s=Path('rootprobe/idle_sysctl.c').read_text();self.assertIn('return rest_ask(1 << 21 | 1 << 1 | TRY_WIFI);',s)     # only by hand until it is proven
     def test_only_read(self):
         s=Path('rootprobe/idle_sysctl.c').read_text();s=s[s.index('#include "rest_why.h"'):s.index('blade_rest_why, CTLTYPE')]
         self.assertFalse(re.search(r'\*\(volatile uint32_t \*\)[^;]*\)\s*=[^=]',s));self.assertNotIn('wrmsr',s);self.assertNotIn('0xe8000',s)      # the NVIDIA chip's port: 0:29:0
