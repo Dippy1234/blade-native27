@@ -17,6 +17,11 @@ part() { local a b t w; a="$(numbers)"; w="$(used)"; t=$SECONDS; sysctl -b debug
     for my $i (0,1,2,4){ my($x,$y)=($a[2+$i],$b[2+$i]); next if $x==$none||$y==$none; my $e=($y&0xffffffff)-($x&0xffffffff); $e+=4294967296 if $e<0; $l.=sprintf(" %s %.1f W,",$n[$i],$e*$u/$s); }
     my $t=$b[0]-$a[0]; my @k=qw(C2 C3 C6 C7 C8 C9 C10); $l.=" resting"; for my $i (0..6){ my($x,$y)=($a[7+$i],$b[7+$i]); next if $x==$none||$y==$none||$t<=0; $l.=sprintf(" %s %.0f%%",$k[$i],100*($y-$x)/$t); }
     printf "%s, WindowServer %.1f%%\n",$l,100*$w/$s' "$1" "$t" "$(echo "$(used) - $w" | bc)" $a $b >> "$out"; }
+up() { echo $(($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = \([0-9]*\).*/\1/'))); }
+if [ "$(up)" -lt 600 ]; then        # just after a start the laptop is hot and busy, the NVIDIA chip is still on: the numbers mean nothing
+  echo "The laptop started less than 10 minutes ago. Waiting $(((600 - $(up)) / 60 + 1)) minutes by itself, then the test begins. Leave this window open."
+  while [ "$(up)" -lt 600 ]; do sleep 5; done
+fi
 echo "$(date '+%F %T') up $(($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = \([0-9]*\).*/\1/'))) s, $(pmset -g batt | head -1), $(sysctl -n debug.blade_fan_heat) degrees" > "$out"
 echo "The screen goes dark for about a minute and comes back by itself. Do not touch anything."; sleep 3
 pmset displaysleepnow; sleep 10

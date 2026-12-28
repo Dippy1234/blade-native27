@@ -3315,3 +3315,9 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - uuid 79A2E4E5-6700-3B31-B884-80ED019977B5. debug.blade_rest_try bit 25: the Wi-Fi card's link may rest (L1). debug.blade_screen_deep 1: Intel's display firmware is loaded and DC5/DC6 allowed; 3: supplies 3 to 5 off too. Root, dark screen only; blade_screen_power(true) ends the trial first; after a failed end it refuses until the next start.
 - The firmware (tgl_dmc_ver2_12.bin of linux-firmware, sha256 3c013ef0...) lies in build/display-firmware, is handed over by tools/sleep_why.sh and is in neither the kernel nor the pack (checked). Never publish it with the rest.
 - Expected: the pipe still runs without a picture, so DC5 may not be entered. The report asks the panel whether it can show a picture by itself (DPCD 0x70); PSR would be the next step.
+
+### kbxkovz4 runs; the firmware loads, the screen's chip does not rest (28 December)
+- Run 81 s after the start, 78 degrees, the NVIDIA port at speed 3 in the first part (its chip probably still on): 27.3, 26.4, 15.0, 12.3 W are NOT savings of the trials. sleep_why.sh now waits until 10 minutes after a start.
+- Package C6 and deeper 0 % in all four parts. Wi-Fi link at rest (both ends L1): no change of the package state.
+- Intel's firmware: loaded, every word reads back right, DC6 allowed (0x45504 = 2), supplies 3 to 5 went off (0x5) and the trial ended without any watched register changed. DC5 and DC6 entered 0 times: the pipe goes on running (0x70008 = 0xc0000024).
+- The panel can show a picture by itself (DPCD 0x70 = 3: PSR2 with Y), but asks 330 us of preparation (0x71 = 0x10); our picture has 36 lines without content at 120 Hz, about 183 us. Linux refuses PSR then. So: pipe, port and panel really off in the dark, and trained again for the light.
