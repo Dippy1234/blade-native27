@@ -22,9 +22,9 @@ class Keyboard(unittest.TestCase):
     @unittest.skipUnless((O/'scroll.o').exists() and CC.exists(),'needs tools/keyboard_filter.sh')
     def test_scrolling(self):
         with tempfile.TemporaryDirectory() as d:
-            subprocess.run([CC,'-O1','-fobjc-arc','-fblocks','-w','-std=gnu++20','-I',O/'include','-include',R/'keyboard/private.h',R/'tests/scroll_filter.mm',O/'scroll.o',
+            subprocess.run([CC,'-O1','-fobjc-arc','-fblocks','-w','-std=gnu++20','-I',O/'include','-include',R/'keyboard/private.h',R/'tests/scroll_filter.mm',O/'scroll.o',*(O/f'curve{x}.o' for x in('','Algorithm','Table')),
                 *'-framework IOKit -framework Foundation -framework CoreFoundation -lobjc -o'.split(),f'{d}/check'],check=True,capture_output=True)
-            out=subprocess.run([f'{d}/check',str(O/'IOHIDPointerScrollFilter')],capture_output=True,text=True,timeout=30);self.assertEqual(out.returncode,0,out.stdout+out.stderr);self.assertIn('PASSED',out.stdout)
+            out=subprocess.run([f'{d}/check',str(O/'IOHIDPointerScrollFilter')],capture_output=True,text=True,timeout=30);print(out.stdout) if os.environ.get('SHOW') else None;self.assertEqual(out.returncode,0,out.stdout+out.stderr);self.assertIn('PASSED',out.stdout)
     @unittest.skipUnless((O/'IOHIDPointerScrollFilter').exists(),'needs tools/keyboard_filter.sh')
     def test_the_scroll_filter_is_where_macos_and_the_kernel_look(self):
         s=(R/'rootprobe/translator.c').read_text();where=re.search(r'blade_tr_scroll_in\[\] = "([^"]+)"',s)[1]

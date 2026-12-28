@@ -29,7 +29,8 @@ F=(-O2 -fobjc-arc -fblocks -w -mmacosx-version-min=26.0 -DPRIVATE "-I$H/IOHIDEve
 /usr/bin/codesign --verify --strict "$O/IOHIDKeyboardFilter"
 # Our own small filter for the trackpad's scrolling speed, in the place of another one that is ARM code only (keyboard/scroll_filter.cpp)
 "${C}++" "${F[@]}" -std=gnu++20 -fvisibility=hidden -c "$PWD/keyboard/scroll_filter.cpp" -o "$O/scroll.o"
-"${C}++" -mmacosx-version-min=26.0 -bundle -o "$O/IOHIDPointerScrollFilter" "$O/scroll.o" -framework IOKit -framework CoreFoundation -Wl,-exported_symbol,_IOHIDPointerScrollFilterFactory
+for x in "" Algorithm Table; do "${C}++" "${F[@]}" -std=gnu++20 -fvisibility=hidden -Wno-elaborated-enum-base -c "$H/IOHIDEventSystemPlugIns/IOHIDAcceleration$x.cpp" -o "$O/curve$x.o"; done
+"${C}++" -mmacosx-version-min=26.0 -bundle -o "$O/IOHIDPointerScrollFilter" "$O/scroll.o" "$O/curve.o" "$O/curveAlgorithm.o" "$O/curveTable.o" -framework IOKit -framework CoreFoundation -Wl,-exported_symbol,_IOHIDPointerScrollFilterFactory
 /usr/bin/codesign -f -s - -i com.apple.iokit.hid.IOHIDPointerScrollFilter -o runtime "$O/IOHIDPointerScrollFilter"
 /usr/bin/codesign --verify --strict "$O/IOHIDPointerScrollFilter"
 echo "BUILT $O/IOHIDKeyboardFilter and IOHIDPointerScrollFilter"
