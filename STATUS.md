@@ -3321,3 +3321,7 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Package C6 and deeper 0 % in all four parts. Wi-Fi link at rest (both ends L1): no change of the package state.
 - Intel's firmware: loaded, every word reads back right, DC6 allowed (0x45504 = 2), supplies 3 to 5 went off (0x5) and the trial ended without any watched register changed. DC5 and DC6 entered 0 times: the pipe goes on running (0x70008 = 0xc0000024).
 - The panel can show a picture by itself (DPCD 0x70 = 3: PSR2 with Y), but asks 330 us of preparation (0x71 = 0x10); our picture has 36 lines without content at 120 Hz, about 183 us. Linux refuses PSR then. So: pipe, port and panel really off in the dark, and trained again for the light.
+
+### Kernel mr8loox8: the built-in screen really off in the dark, a trial (28 December; built, all checks passed, not started)
+- uuid CE8BFAB4-37C5-3437-8A45-2DE0652E9EA6. debug.blade_screen_deep 7 (root, dark only): rootprobe/screen_off.inc stops pipe, port, panel and clock and trains the link again with the firmware's own choices; three tries. Tested against a pretend chip and panel only (tests/screen_off.cpp).
+- tools/sleep_why.sh: first 3 seconds off, then two measured parts; restarts the laptop if the kernel says the screen did not come back, or if the owner does not press Return within 60 s. Nothing of it runs outside the test.

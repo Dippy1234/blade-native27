@@ -5,8 +5,9 @@
  * Order and numbers: Linux 6.12, i915 display/intel_dmc.c, intel_display_power_well.c, intel_display_power_map.c.
  */
 #include "gpu/dmc.h"
+#include "screen_off.inc"
 enum : uint32_t { DEEP_STATE = 0x45504, DEEP_DEBUG = 0x45520, DEEP_COUNT_5 = 0x101084, DEEP_COUNT_6 = 0x101088, DEEP_WELLS = 0x45400,
-	DEEP_WELLS_345 = 0x2a0, DEEP_WELLS_ON_345 = 0x150, DEEP_ALLOW = 1, DEEP_SUPPLIES = 2, DEEP_LOADED = 1u << 8, DEEP_FAILED = 1u << 9, DEEP_WORDS = 48 };
+	DEEP_WELLS_345 = 0x2a0, DEEP_WELLS_ON_345 = 0x150, DEEP_ALLOW = 1, DEEP_SUPPLIES = 2, DEEP_OFF = 4, DEEP_LOADED = 1u << 8, DEEP_FAILED = 1u << 9, DEEP_BLACK = 1u << 10, DEEP_WORDS = 56 };
 static uint8_t blade_deep_file[DMC_FILE_MOST];
 static uint32_t blade_deep_size, blade_deep_now, blade_deep_flags, blade_deep_wrong, blade_deep_wells[2], blade_deep_changed;
 static const uint32_t blade_deep_watch[] = { 0x46000, 0x46070, 0x45008, 0x44fe8, 0x60400, 0x70008, 0x64000, 0xc7204 };  // speed, its clock, buffer, transcoder, pipe, port, panel
@@ -62,6 +63,10 @@ blade_deep_end(void)
 				well = blade_deep_wells_are(bit >> 1, bit >> 1) && well;
 			}
 		}
+	}
+	if ((blade_deep_now & DEEP_OFF) && !blade_off_back()) {
+		blade_deep_flags |= DEEP_BLACK;         // three tries: only a restart helps
+		well = false;
 	}
 	blade_deep_now = 0;
 	for (uint32_t i = 0; i < DEEP_WATCH; i++) {
@@ -129,7 +134,7 @@ blade_screen_deep_file(const uint8_t *file, uint32_t size)
 	return error;
 }
 
-// 0: as before; 1: DC5 and DC6 allowed; 3: and the supplies 3 to 5 off
+// 0: as before; 1: DC5 and DC6 allowed; 3: and the supplies 3 to 5 off; 7: and the screen really off (screen_off.inc)
 extern "C" int blade_screen_deep_ask(uint32_t level);
 extern "C" int
 blade_screen_deep_ask(uint32_t level)
@@ -140,7 +145,8 @@ blade_screen_deep_ask(uint32_t level)
 	if (!blade_bl_lock || !g.regs) {
 		return ENOTSUP;
 	}
-	if (level != 0 && level != DEEP_ALLOW && level != (DEEP_ALLOW | DEEP_SUPPLIES)) {
+	if (level != 0 && level != DEEP_ALLOW && level != (DEEP_ALLOW | DEEP_SUPPLIES) &&
+	    level != (DEEP_ALLOW | DEEP_SUPPLIES | DEEP_OFF)) {
 		return EINVAL;
 	}
 	IOLockLock(blade_bl_lock);
@@ -165,6 +171,7 @@ blade_screen_deep_ask(uint32_t level)
 			blade_deep_before[i] = g.read(blade_deep_watch[i]);
 		}
 		blade_deep_now = level;
+		const bool off = !(level & DEEP_OFF) || blade_off_go();
 		if (level & DEEP_SUPPLIES) {
 			blade_deep_wells[0] = g.read(DEEP_WELLS);
 			blade_deep_wells[1] = g.read(DEEP_WELLS + 4);
@@ -174,7 +181,7 @@ blade_screen_deep_ask(uint32_t level)
 				(void)blade_deep_wells_are(bit >> 1, 0);
 			}
 		}
-		if (!blade_deep_allow(2)) {
+		if (!off || !blade_deep_allow(2)) {
 			blade_deep_end();
 			error = EIO;
 		}
@@ -208,5 +215,6 @@ blade_screen_deep_look(uint32_t out[DEEP_WORDS])
 		out[32 + i] = g.read(blade_deep_watch[i]);
 		out[40 + i] = blade_deep_before[i];
 	}
+	memcpy(out + 48, blade_off_said, sizeof(blade_off_said));
 	IOLockUnlock(blade_bl_lock);
 }

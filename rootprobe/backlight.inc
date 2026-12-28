@@ -55,6 +55,7 @@ static bool blade_bl_allow_off;
 static uint32_t blade_bl_logged;
 static bool blade_bl_dark, blade_bl_panel_lit;         // off because macOS put the screen to sleep; the panel's own switch was on before
 static uint32_t blade_bl_slept;
+static bool blade_screen_no_sleep;                      // flip.inc: a crash or the end, nobody may sleep
 static void (*blade_screen_deep_stop)(void);           // screen_deep.inc, once asked for: ends its trial
 static void (*blade_screen_planes)(bool on);            // screen_rest.inc, once asked for
 

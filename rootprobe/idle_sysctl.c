@@ -343,22 +343,22 @@ blade_rest_try_sysctl SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_rest_try, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_rest_try_sysctl, "I", "dark screen: whose wishes the power controller overlooks");
 
-// debug.blade_screen_deep (root, a trial, only while the screen is dark; screen_deep.inc): 1, 3, or 0. debug.blade_screen_deep_file: the firmware goes in,
+// debug.blade_screen_deep (root, a trial, only while the screen is dark; screen_deep.inc): 1, 3, 7, or 0. debug.blade_screen_deep_file: the firmware goes in,
 // what the chip says comes out.
 extern int blade_screen_deep_file(const uint8_t *file, uint32_t size), blade_screen_deep_ask(uint32_t level);
-extern void blade_screen_deep_look(uint32_t out[48]);
+extern void blade_screen_deep_look(uint32_t out[56]);
 static int
 blade_screen_deep_sysctl SYSCTL_HANDLER_ARGS
 {
 #pragma unused(arg1, arg2, oidp)
-	uint32_t now[48];
+	uint32_t now[56];
 	int value, changed = 0;
 
 	if (!kauth_cred_issuser(kauth_cred_get())) {
 		return EPERM;
 	}
 	blade_screen_deep_look(now);
-	value = (int)(now[0] & 3);
+	value = (int)(now[0] & 7);
 	const int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
 	return error || !changed ? error : value < 0 ? EINVAL : blade_screen_deep_ask((uint32_t)value);
 }
@@ -367,7 +367,7 @@ static int
 blade_screen_deep_file_sysctl SYSCTL_HANDLER_ARGS
 {
 #pragma unused(arg1, arg2, oidp)
-	uint32_t now[48];
+	uint32_t now[56];
 	static uint8_t file[0x6000];
 	static int busy;
 

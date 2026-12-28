@@ -1,5 +1,5 @@
 #!/bin/bash
-# What keeps the dark laptop from deeper rest, by the chip's own answers; and do the Wi-Fi link's rest and the screen chip's own rest help? About 75 seconds, dark. Everything is put back.
+# What keeps the dark laptop from deeper rest, by the chip's own answers; and does it help to switch the screen really off? About 75 seconds, dark. Everything is put back.
 #   sudo bash tools/sleep_why.sh        Result: build/sleep-why.txt
 cd "$(dirname "$0")/.." || exit 1
 [ "$(id -u)" -eq 0 ] || { echo "STOPPED: run it with sudo"; exit 1; }
@@ -23,20 +23,24 @@ if [ "$(up)" -lt 600 ]; then        # just after a start the laptop is hot and b
   while [ "$(up)" -lt 600 ]; do sleep 5; done
 fi
 echo "$(date '+%F %T') up $(($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = \([0-9]*\).*/\1/'))) s, $(pmset -g batt | head -1), $(sysctl -n debug.blade_fan_heat) degrees" > "$out"
-echo "The screen goes dark for about a minute and comes back by itself. Do not touch anything."; sleep 3
+echo "Save your work first: if the screen does not come back, the laptop restarts by itself."; echo "The screen goes dark for about a minute and comes back by itself. Do not touch anything."; sleep 5
 pmset displaysleepnow; sleep 10
-deep() { sysctl -b debug.blade_screen_deep_file > "$T/deep" && "$PY" -I tools/deep_words.py "$T/deep" >> "$out" 2>&1; }
 part "dark, as it is"
 "$PY" -I tools/sleep_why.py "$T/a" "$T/b" > "$T/first" 2>&1
-sysctl debug.blade_rest_try=33554432 >/dev/null || echo "refused: Wi-Fi" >> "$out"      # bit 25
-sleep 2; part "dark, Wi-Fi link rests"
 "$PY" -I tools/deep_words.py --give "$fw" >> "$out" 2>&1 || echo "refused: the firmware file" >> "$out"
-sysctl debug.blade_screen_deep=1 >/dev/null || echo "refused: screen chip" >> "$out"
-sleep 1; part "dark, and the screen chip may rest"; deep
-sysctl debug.blade_screen_deep=3 >/dev/null || echo "refused: supplies" >> "$out"
-sleep 1; part "dark, and its spare supplies off"; deep
-sysctl debug.blade_screen_deep=0 >/dev/null
+off() { sysctl debug.blade_screen_deep=7 >/dev/null || echo "refused: screen off, $1" >> "$out"; }
+on() { sysctl debug.blade_screen_deep=0 >/dev/null; sysctl -b debug.blade_screen_deep_file > "$T/deep"; echo "after $1:" >> "$out"; "$PY" -I tools/deep_words.py "$T/deep" >> "$out" 2>&1
+  ! grep -q 'DID NOT COME BACK' "$out" || { sync; restart; }; }
+restart() { trap - EXIT; [ -z "$SUDO_USER" ] || chown "$SUDO_USER" "$out"; echo "The screen did not come back: the laptop restarts." ; echo "RESTARTED by the test" >> "$out"; sync; shutdown -r now; exit 1; }
+off "3 seconds"; sleep 3; on "3 seconds off"; sleep 3                      # first a short one: does it come back at all?
+off "alone"; sleep 1; part "dark, screen really off"; on "that"
+sleep 2; sysctl debug.blade_rest_try=58720255 >/dev/null || echo "refused: wishes" >> "$out"      # bits 0 to 22, 24, 25
+off "and the rest"; sleep 1; part "dark, screen really off, all wishes overlooked, Wi-Fi link rests"; on "that"
+sysctl debug.blade_rest_try=0 >/dev/null
 cat "$T/first" >> "$out"; echo "--- at the end:" >> "$out"
 "$PY" -I tools/sleep_why.py "$T/a" "$T/b" >> "$out" 2>&1
-back; [ -z "$SUDO_USER" ] || chown "$SUDO_USER" "$out"
-[ "$(grep -c '^dark' "$out")" = 4 ] && grep -q 'controller answers' "$out" && echo "DONE. Tell Claude: done" || echo "Not complete. Paste this to Claude."
+back; echo; echo "Do you see this, and is the picture right? Press Return. Without it the laptop restarts in 60 seconds."
+perl -MPOSIX -e 'tcflush(0, TCIFLUSH)'      # keys pressed in the dark do not count
+if ! read -r -t 60 _; then restart; fi; echo "seen by the owner" >> "$out"
+[ -z "$SUDO_USER" ] || chown "$SUDO_USER" "$out"
+[ "$(grep -c '^dark' "$out")" = 3 ] && grep -q 'controller answers' "$out" && echo "DONE. Tell Claude: done" || echo "Not complete. Paste this to Claude."

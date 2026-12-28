@@ -184,6 +184,7 @@ blade_screen_home(void)
 {
 	if (blade_gpu_chip.regs && blade_flip_told) {
 		if (blade_screen_deep_stop) {
+			blade_screen_no_sleep = true;
 			blade_screen_deep_stop();
 		}
 		blade_gpu_chip.write(0x70080, 0);

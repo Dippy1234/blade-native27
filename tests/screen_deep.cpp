@@ -16,6 +16,7 @@ struct blade_gpu { void *regs = this;
 		if (at == 0x45400 || at == 0x45404) { uint32_t s = (reg[0x45400] | reg[0x45404]) >> 1 & 0x155; for (uint32_t a : {0x45400u, 0x45404u}) reg[a] = (reg[a] & 0x2aa) | s; } } } blade_gpu_chip;
 static IOLock lock_, *blade_bl_lock = &lock_; static void (*blade_screen_deep_stop)(void); static bool blade_bl_dark, blade_planes_off;
 static bool blade_dpcd_read_locked(uint32_t at, uint8_t *to, uint32_t n) { if (reg[0x45504] & 3) __builtin_trap(); memset(to, (int)(at & 0xff), n); return true; }
+static bool blade_screen_no_sleep; static void IOSleep(unsigned) {} static uint64_t gpu_now() { return 0; } static bool blade_dpcd_write_locked(uint32_t, const uint8_t *, uint32_t) { return true; }
 #include "../rootprobe/screen_deep.inc"
 static std::vector<uint8_t> pretend() {
 	std::vector<uint8_t> f(528 + 256 + 1024); auto put = [&](size_t at, uint32_t v) { memcpy(&f[at], &v, 4); };
@@ -34,7 +35,7 @@ int main(int n, char **v) {
 	CHECK(!dmc_read(f.data(), 0, &p) && blade_screen_deep_file(f.data(), 100) == EINVAL);
 	reg[0x45400] = 0x3ff; reg[0x45404] = 0x3ff; reg[0x46000] = 7; const auto start = reg;
 	CHECK(blade_screen_deep_ask(1) == EBUSY && reg == start); blade_bl_dark = blade_planes_off = true;
-	CHECK(blade_screen_deep_ask(1) == EIO && !blade_deep_now && blade_screen_deep_ask(2) == EINVAL);        // no file yet
+	CHECK(blade_screen_deep_ask(1) == EIO && !blade_deep_now && blade_screen_deep_ask(2) == EINVAL && blade_screen_deep_ask(5) == EINVAL);        // no file yet
 	CHECK(!blade_screen_deep_file(f.data(), (uint32_t)f.size()) && !blade_screen_deep_file(f.data(), (uint32_t)f.size())); f[800]++; CHECK(blade_screen_deep_file(f.data(), (uint32_t)f.size()) == EBUSY);
 	reg[0x72008] = 1u << 31; CHECK(blade_screen_deep_ask(1) == EBUSY); reg[0x72008] = 0;
 	broken = 0x80010; CHECK(blade_screen_deep_ask(1) == EIO && !reg[0x8f038] == false && !(reg[0x45504] & 3) && reg[0x8f004] == 0); broken = 0;
