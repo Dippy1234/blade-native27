@@ -3247,3 +3247,11 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Without kDisplayModeAcceleratorBackedFlag CoreDisplay hands a larger desktop over unshrunk, for a display that shrinks by itself; scanoutSurfaceID takes only pictures of the panel's size. A way for later: the chip's own scaler (Linux: skl_scaler.c), which saves CoreDisplay's shrinking pass.
 - **surface-mount-xq0xmf4z [True, True, True, True] CBBED704-AA32-3D8D-ADB6-67E6710B9B5C BUILT, NOT RUN:** larger sizes have the flag again; the panel's own sizes and outside monitors do not. 85 tests, 3 known failures.
 - The main brake is still not known (two guesses were wrong). Next: sudo bash tools/ws_timeline.sh on this kernel, then python3 -I tools/timeline.py.
+
+### 28 December, 00:40: xq0xmf4z (CBBED704) RUNS; 120 REAL PICTURES A SECOND in the picture chain; the brakes are found (tools/ws_events.sh: macOS's own events)
+- `tools/inside_test.m` (something moves inside a still window, like scrolling): 1200x800 120, upside down 120; 1600x1067 89, 90 degrees 77; with `/var/tmp/blade-together` 1600x1067 120, 90 degrees 119. Flicker still to be judged by the owner.
+- Brake 1 (larger or turned): our plug-in waits for the chip inside CoreDisplay's RunFullDisplayPipe, 4.6 ms on WindowServer's main thread; one picture took 9.5 ms. Overlapping removes it.
+- Brake 2 (a program moves its own window, `move_test.m`: 73 to 77 everywhere): WindowManager, an ARM-only program, passes each move on after 7 ms (13 at worst). 60 % of its work is hao's bridging (sample: certified_patches 12 %, hao_thunk_native_args_mask 9 %, hao_swift_witness_native 8 %).
+- Ruled out by measurement: SkyLight's back-off rule (starts at 90 % drawing, we have 30 %), asking twice for the same refresh, two instead of three pictures, the moment at which the test window moves.
+- So all earlier counts with move_test measured WindowManager as well, not only the pictures.
+- Open: whether dragging a window by its title bar goes through WindowManager too.
