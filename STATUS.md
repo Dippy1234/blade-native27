@@ -3293,3 +3293,9 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - 13.1 W with Wi-Fi and without: not what holds it now. C3 at most 54 %. Register 0xe2 = 0x74008008: C10 is allowed by the firmware. WindowServer 10 %, graphics 1.4 W while dark (26 Dec, longer after a start: 7.9 W).
 - Kernel 36kvf6m8 (built, checked, not started): debug.blade_dark_pictures=500: two pictures a second while the laptop's screen is dark, not once a monitor was offered by the dock (dark_pace.h); debug.blade_rest_why: the power controller's and the PCI links' answers, only read (rest_why.h, offsets from Linux 6.12).
 - Next: sudo bash tools/sleep_why.sh, at least 5 minutes after the start.
+
+### Kernel 36kvf6m8 did not start (28 December, twice, also in Diagnose Mode); cause found, corrected in g7xviqpd
+- blade_metal_publish() handed blade_flip_start() a list of 6 pointers; the dark-screen change (blade_flip_calls.dark) made it 7. The seventh was written over the stack guard (`movq %rax,-0x30(%rbp)` in the finished kernel): __stack_chk_fail, a crash at every start when Metal is offered. The tests compared the two structures, not the room for them.
+- Now BLADE_FLIP_CALLS = 7 with a static_assert in flip.inc and a test; in g7xviqpd's code the guard is not written any more.
+- The crash screen had lost its message: painting it takes longer than another processor waits (a quarter second), whose NMI stopped it. panic() now sets pmap_tlb_flush_timeout first, which ends all such waiting (machine_timeout_suspended). Not seen in action yet.
+- 36kvf6m8 is in build/faulty. g7xviqpd (uuid 11B2D3B4-31DF-3B7D-9C38-7829D6E62CCD): built, all checks passed, not started. The dark pace has never run on the hardware.

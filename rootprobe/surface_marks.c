@@ -293,6 +293,10 @@ panic(const char *str, ...)
 	}
 	// A crash inside a program's call has that program's page tables, and blade_screen() refuses those: the screen went black without a word
 	// (2026-12-23, the NVIDIA driver). The kernel's own half is the same in both, so the kernel's own tables do. The firmware's picture first.
+	// Painting takes long and nobody answers meanwhile: another processor lost its patience after a quarter of a second and stopped this one before the
+	// message was written (28 Dec 2026). With this set none of them waits by the clock any more (machine_timeout_suspended).
+	extern volatile boolean_t pmap_tlb_flush_timeout;
+	pmap_tlb_flush_timeout = TRUE;
 	extern void blade_screen_home(void);
 	extern int blade_late;                  // darwin27/boot_log.inc: the login is near, the kernel's own tables are long complete
 	uint64_t cr3_before;

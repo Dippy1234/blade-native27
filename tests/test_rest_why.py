@@ -14,4 +14,8 @@ class RestWhy(unittest.TestCase):
         a=Path('rootprobe/flip.inc').read_text();b=Path('tools/metal_bundle.py').read_text()
         a=a[a.index('struct blade_flip_calls {'):a.index('};',a.index('struct blade_flip_calls {'))];i=b.index('static struct { uint8_t *(*next)(void)')
         self.assertEqual(names(a),names(b[i:b.index('} bladeFlip;',i)]))
+    def test_the_list_has_room_for_all_calls(self):               # one too few: the kernel stopped at every start (28 Dec 2026)
+        g=Path('rootprobe/blade_gpu.inc').read_text();a=Path('rootprobe/flip.inc').read_text();a=a[a.index('struct blade_flip_calls {'):];a=a[:a.index('};')]
+        self.assertEqual(int(re.search(r'BLADE_FLIP_CALLS = (\d+)',g)[1]),len(re.findall(r'\(\*\w+\)',a)));self.assertIn('void *flip[BLADE_FLIP_CALLS]',g)
+        self.assertIn('sizeof(blade_flip_calls) == BLADE_FLIP_CALLS',Path('rootprobe/flip.inc').read_text())
 if __name__=='__main__':unittest.main()

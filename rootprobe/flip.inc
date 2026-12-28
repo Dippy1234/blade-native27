@@ -13,6 +13,7 @@ struct blade_flip_calls {
 	uint64_t (*early)(void);                // tell macOS that a picture is through this many ns after it was handed in; 0: when it is
 	uint32_t (*dark)(void);                 // the screen is dark: ms for each picture; 0: lit, or no such pause wanted
 };
+static_assert(sizeof(blade_flip_calls) == BLADE_FLIP_CALLS * sizeof(void *), "blade_metal_publish() hands over exactly these");
 enum : uint32_t { FLIP_AT = 0x71000000, FLIP_STEP = 0x1000000, FLIP_AHEAD = 168 * 4096, FLIP_PICTURES = 3 };
 static uint8_t *blade_flip_picture[FLIP_PICTURES];
 static uint32_t blade_flip_size;               // the firmware's screen: 2560x1440 on the Blade, 2400x1600 on the Surface

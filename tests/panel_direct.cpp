@@ -22,6 +22,7 @@ static int kernel_task; static struct { uint64_t physical; } gpu_scratch[1] = {{
 static bool blade_planes_off; static uint32_t blade_planes_control;
 static void OSSynchronizeIO() {} static void blade_supply_check() {} static void blade_supply_start(uint32_t) {} static void blade_say(const char *, ...) {}
 static void PE_parse_boot_argn(const char *, void *, size_t) {}
+enum { BLADE_FLIP_CALLS = 7 };           // blade_gpu.inc
 #include "../rootprobe/flip.inc"
 int main() {
 	reg[0x6001c] = 2399u << 16 | 1599; reg[0x70180] = 0x84000008; reg[0x70188] = 150;

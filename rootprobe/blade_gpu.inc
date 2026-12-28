@@ -791,6 +791,7 @@ blade_gpu_rest_look(uint64_t out[8])
 extern "C" void blade_screen_home(void);
 extern "C" void blade_frame_shown(void);
 struct blade_flip_calls;
+enum { BLADE_FLIP_CALLS = 7 };                  // flip.inc checks it against the structure: one too few wrote over the stack (28 Dec 2026)
 static bool blade_flip_start(blade_flip_calls *calls);
 
 class BladeGPU : public IOService
@@ -929,7 +930,7 @@ blade_metal_publish(void)
 	void (*const say)(const char *, ...) = blade_say;
 	nub->setProperty("model", (void *)(uintptr_t)model, sizeof(model));
 	nub->setProperty("BladeSay", (void *)(uintptr_t)&say, sizeof(say));     // metal/kext takes it away again
-	void *flip[6] = {nullptr, nullptr, (void *)(uintptr_t)blade_frame_shown, nullptr, nullptr};
+	void *flip[BLADE_FLIP_CALLS] = {nullptr, nullptr, (void *)(uintptr_t)blade_frame_shown};
 	(void)blade_flip_start((blade_flip_calls *)(void *)flip);
 	nub->setProperty("BladeFlip", (void *)flip, sizeof(flip));
 	IOReturn r = nub->attach(blade_gpu_service) ? kIOReturnSuccess : kIOReturnError;
