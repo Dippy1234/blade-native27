@@ -3282,3 +3282,9 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 ### q_cgrvft runs since 28 December 09:49
 - App-moved window at 1600x1067: 65 to 67 pictures a second at 3.3 GHz on the battery (6ymuroto: 55 at fixed 3.3), 72 to 77 on the charger with the burst. Dragged by hand by the owner: 58 (battery, just started), 60 (charger); before 49 to 60, so no clear gain there.
 - Fault: the burst fell back to 3.3 GHz during a movement, because the number of busy processors is one instant's look. Rule changed (speed_auto.h), in the next kernel.
+- By hand 60 is enough for the owner, on battery too (no burst there). Kernel ht30g39m (uuid F26684E4-1FC0-314C-A924-A40DC2AD0178): q_cgrvft plus the corrected burst rule; built, all checks passed, not started yet.
+
+### Deep sleep, begun 28 December
+- The firmware's saved DSDT has SS3 = 0 and SS4 = 1: S3 is not offered, S4 (hibernation) is, and Modern Standby (PEPD, INT33A1). So: quiet S0 rest first; hibernation is the riskier second way.
+- Dark laptop 7.9 W, package C3 68 % (26 Dec). ioreg: every listed PCI device stands at power state 2 of 3; SSD and Wi-Fi links and their ports can do L1 and its substates, whether they are switched on is not known.
+- Next: tools/sleep_find.sh (sudo, about 70 s): dark, and dark without Wi-Fi.
