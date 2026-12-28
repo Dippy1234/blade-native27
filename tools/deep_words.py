@@ -6,7 +6,7 @@ if sys.argv[1]=='--give':                                       # the firmware f
     c.sysctlbyname.argtypes=[ctypes.c_char_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_char_p,ctypes.c_size_t]
     if c.sysctlbyname(b'debug.blade_screen_deep_file',None,None,b,len(b)):sys.exit(os.strerror(ctypes.get_errno()))
     sys.exit()
-w=struct.unpack('<48I',open(sys.argv[1],'rb').read());c=struct.pack('<4I',*w[4:8]);x=w[8:26]
+w=struct.unpack('<56I',open(sys.argv[1],'rb').read());c=struct.pack('<4I',*w[4:8]);x=w[8:26]
 print('screen chip: trial',w[0]&7,'firmware','loaded' if w[0]>>8&1 else 'not loaded','GAVE UP' if w[0]>>9&1 else '','SCREEN DID NOT COME BACK' if w[0]>>10&1 else '','wrong words',w[1],'changed',bin(w[2]))
 print('  rests entered: DC5',x[2],'DC6',x[3],'DC3CO',x[4],' allowed now',hex(x[0]),' supplies',hex(x[5]),hex(x[6]),'aux',hex(x[7]),hex(x[8]),'ports',hex(x[9]),hex(x[10]))
 print('  panel: shows by itself (0 no, 1 PSR, 2 or more PSR2):',c[0] if w[4]!=0xffffffff else 'NO ANSWER',' caps',c[:4].hex(),'edp',c[4:8].hex(),'on',c[8:9].hex(),'link',c[12:16].hex())

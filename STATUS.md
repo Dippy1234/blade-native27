@@ -3325,3 +3325,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 ### Kernel mr8loox8: the built-in screen really off in the dark, a trial (28 December; built, all checks passed, not started)
 - uuid CE8BFAB4-37C5-3437-8A45-2DE0652E9EA6. debug.blade_screen_deep 7 (root, dark only): rootprobe/screen_off.inc stops pipe, port, panel and clock and trains the link again with the firmware's own choices; three tries. Tested against a pretend chip and panel only (tests/screen_off.cpp).
 - tools/sleep_why.sh: first 3 seconds off, then two measured parts; restarts the laptop if the kernel says the screen did not come back, or if the owner does not press Return within 60 s. Nothing of it runs outside the test.
+
+### BELOW C3 (28 December, mr8loox8, 10 minutes after the start, charger, 42 degrees)
+- Dark as it is: laptop 11.8 W, C3 57 %, nothing deeper. Screen really off: 9.7 W, still C3. Screen really off, all waits overlooked, Wi-Fi link at rest: 6.7 W, chip 3.6 W, C6 16 %, C8 14 %, C9 12 %. Both are needed: the waits alone had not helped before.
+- The screen came back three times, picture right (owner pressed Return). How many tries it took is unknown: tools/deep_words.py still read 48 words of 56 and failed, so the automatic restart on a black screen would not have worked either; only the Return key watched. Corrected, with a test.
+- S0ix still 0: C10 not reached.
