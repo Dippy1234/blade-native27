@@ -3346,3 +3346,11 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Also: modelmanagerd is refused by our own blade-skip and launchd tries it again every second (2945 times since the start), in the dark too.
 - Not known: whether the deep rest was reached in the first 20 minutes (no reading of it from that time).
 - To do: tell WindowServer about the dark (keep the moving screen saver when lit); quiet modelmanagerd without the retries; a record of the dark time (watts, rest levels) in the kernel's log.
+
+### Kernel z7ki6r4l: the moving screen saver pauses in the dark (28 December; built, all checks passed, not started)
+- uuid 0563BDF3-EFFF-3218-B63C-2FFEE549F3B0. The decoder of 12:54 was started by WallpaperAerialsExtension (launchd's log).
+- rootprobe/darwin27/dark_apps.inc: while the built-in screen is really off, WallpaperAerialsExtension, legacyScreenSaver and ScreenSaverEngine are paused as pid_suspend() does it, looked for every 5 seconds, resumed when the light comes on. WindowServer is still not told of the dark (its sleep and wake path could leave the screen black).
+- A program refused by blade-skip: posix_spawn answers xpcproxy only after 60 seconds (from 180 s after the start; a signal ends the wait).
+- rootprobe/dark_record.inc: a line "blade-dark: ... s, laptop ... W ..." every ten minutes of screen-off and at the end. Look: log show --predicate 'process=="kernel" AND eventMessage CONTAINS "blade-dark"'.
+- The first build stopped: blade_refuse_rest was used before it was declared.
+- To test: 30 minutes and more with the lid closed on battery, screen saver on; wake; restart (does the waiting xpcproxy end at once?).

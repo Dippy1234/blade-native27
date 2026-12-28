@@ -17,7 +17,7 @@ static void IODelay(unsigned){}static uint32_t allowed=1;
 static bool PE_parse_boot_argn(const char *n,void *to,size_t){if(!strcmp(n,"blade-screen-off")){memcpy(to,&allowed,4);return true;}return false;}
 static void blade_say(const char *,...){}
 #include "backlight.inc"
-static int ended;extern "C" void blade_rest_lit(void){if(one.held||blade_screen_is_dark())__builtin_trap();ended++;}   // a trial ends with the light, without the lock
+static int ended;extern "C" void blade_rest_lit(void){if(one.held||blade_screen_is_dark())__builtin_trap();ended++;} extern "C" void blade_apps_lit(void){if(one.held||blade_screen_is_dark())__builtin_trap();}   // a trial ends with the light, without the lock
 #define CHECK(x) do{if(!(x)){printf("line %d: %s\\n",__LINE__,#x);return 1;}}while(0)
 int main(){auto &r=blade_gpu_chip.r;const uint32_t PP=0xC7204,D=0xC8258;
  blade_screen_power(false);CHECK(blade_gpu_chip.log.empty());                  // before the light is known: nothing

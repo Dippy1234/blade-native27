@@ -27,6 +27,8 @@ blade_log_wanted(struct image_params *imgp)
 	}
 }
 
+#include "dark_apps.inc"
+
 /*
  * Programs that only crash on this Mac, over and over, are not started (boot-arg blade-skip=NAME,NAME..., whole file names).
  * 20 December: modelmanagerd (Apple Intelligence's models, not for Intel) was killed for its memory every 1.3 s, each time

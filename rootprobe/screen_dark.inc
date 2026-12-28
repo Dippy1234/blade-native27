@@ -7,9 +7,12 @@ extern "C" unsigned int blade_dark_off;
 unsigned int blade_dark_off = 20;
 extern "C" bool blade_display_file(uint8_t *to, size_t size);   // cs4k.h
 extern "C" int blade_rest_dark(void);                           // idle_sysctl.c
+extern "C" void blade_apps_dark(void), blade_apps_lit(void);   // darwin27/dark_apps.inc: the moving screen saver pauses
+#include "dark_record.inc"
 enum : uint32_t { DARK_STEP = 5, DARK_FILE = 19760 };
 struct blade_dark_state { uint32_t slept, seconds, pause, failed; bool file; };
 static blade_dark_state blade_dark_is;
+static blade_dark_record blade_dark_was;
 
 // Every DARK_STEP seconds.
 static void
@@ -51,12 +54,27 @@ blade_dark_step(blade_dark_state &s)
 	}
 }
 
+// Only while the screen is really off: with an outside monitor the owner may be looking at a film there.
+static void
+blade_dark_after(void)
+{
+	const bool off = blade_bl_dark && blade_deep_now;
+
+	if (off) {
+		blade_apps_dark();
+	} else {
+		blade_apps_lit();
+	}
+	blade_dark_note(blade_dark_was, off, DARK_STEP);
+}
+
 static void
 blade_dark_thread(void *, wait_result_t)
 {
 	for (;;) {
 		IOSleep(DARK_STEP * 1000);
 		blade_dark_step(blade_dark_is);
+		blade_dark_after();
 	}
 }
 

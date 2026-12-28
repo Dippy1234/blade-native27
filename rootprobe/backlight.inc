@@ -253,6 +253,7 @@ blade_backlight_set(uint32_t level)
 // Order as Linux' intel_pps_backlight_off and intel_backlight_disable: the panel's switch (PP_CONTROL bit 2), then the strength; back in reverse.
 extern "C" void blade_screen_power(bool on);
 extern "C" void blade_rest_lit(void);           // idle_sysctl.c
+extern "C" void blade_apps_lit(void);           // darwin27/dark_apps.inc
 extern "C" unsigned int blade_screen_is_dark(void);
 extern "C" unsigned int
 blade_screen_is_dark(void)
@@ -309,6 +310,7 @@ blade_screen_power(bool on)
 		const uint32_t level = blade_bl_level;
 		IOLockUnlock(blade_bl_lock);
 		blade_rest_lit();
+		blade_apps_lit();
 		blade_backlight_set(level);
 		if (blade_bl_panel_lit) {
 			blade_gpu_chip.write(BL_PP_CONTROL, blade_gpu_chip.read(BL_PP_CONTROL) | LIGHT);

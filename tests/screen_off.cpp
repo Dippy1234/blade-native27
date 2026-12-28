@@ -45,7 +45,10 @@ static IOLock lock_, *blade_bl_lock = &lock_; static void (*blade_screen_deep_st
 typedef void *thread_t; typedef int wait_result_t; enum { KERN_SUCCESS }; static int kernel_thread_start(void (*)(void *, wait_result_t), void *, thread_t *) { return 1; } static void thread_deallocate(thread_t) {}
 static void blade_say(const char *, ...) {} static bool PE_parse_boot_argn(const char *, void *, size_t) { return false; } static void *IOMallocData(size_t n) { return malloc(n); } static void IOFreeData(void *p, size_t) { free(p); }
 static uint32_t blade_bl_slept; static int file_there, wishes;
+static uint64_t msr[0x700]; extern "C" int rdmsr64_carefully(uint32_t m, uint64_t *v) { *v = msr[m]; return 0; }
+static char noted[300]; static int notes, paused; static void IOLog(const char *, const char *l) { snprintf(noted, sizeof noted, "%s", l); notes++; }
 #include "../rootprobe/screen_dark.inc"
+extern "C" void blade_apps_dark(void) { paused = 1; } extern "C" void blade_apps_lit(void) { paused = 0; }
 extern "C" bool blade_display_file(uint8_t *to, size_t) { *to = 7; return file_there; } extern "C" int blade_rest_dark(void) { return wishes++, 0; }
 static void steps(int n) { while (n--) blade_dark_step(blade_dark_is); }
 static void lit() {
@@ -83,5 +86,13 @@ int main() {
 	lit(); blade_bl_slept++; reg[0x72008] = 1u << 31; steps(8); CHECK(!blade_off.off && blade_dark_is.pause && !blade_dark_is.failed); reg[0x72008] = 0; steps(14); CHECK(blade_off.off && wishes == 3); blade_screen_deep_stop();      // an outside monitor: asked again later
 	lit(); blade_bl_slept++; blade_dark_off = 0; steps(100); CHECK(!blade_off.off); blade_dark_off = 20; reg[0x68180] = 1u << 31; steps(20); CHECK(blade_dark_is.failed == 3 && !blade_off.off && panel_on);       // not as expected: three times, then never
 	blade_dark_is = {}; lit(); blade_bl_slept++; steps(20); CHECK(!blade_off.off && blade_dark_is.failed == 3 && !blade_dark_is.file);                    // no file
+	// the moving screen saver pauses only while the screen is really off
+	blade_deep_now = 0; blade_bl_dark = true; blade_dark_after(); CHECK(!paused); blade_deep_now = 7; blade_dark_after(); CHECK(paused); blade_bl_dark = false; blade_dark_after(); CHECK(!paused && !notes);
+	// the record: ten minutes at 6.6 W, a counter that runs over, C8 at 40 %; then two minutes and the end; less than a minute says nothing
+	msr[0x606] = 14 << 8; msr[0x64d] = 0xfffff000; blade_bl_dark = true; blade_dark_was = {}; blade_dark_after();
+	msr[0x10] += 1000000; msr[0x630] += 400000; msr[0x64d] = (uint32_t)(msr[0x64d] + 3960u * 16384); for (int i = 0; i < 120; i++) blade_dark_after();
+	CHECK(notes == 1 && !strcmp(noted, "blade-dark: 600 s, laptop 6.6 W, chip 0.0, cores 0.0, graphics 0.0, C2 0 C3 0 C6 0 C7 0 C8 40 C9 0 C10 0\n")); if (notes != 1 || !strstr(noted, "6.6")) puts(noted);
+	msr[0x10] += 1000; msr[0x64d] += 120u * 16384 * 12; for (int i = 0; i < 23; i++) blade_dark_after(); CHECK(notes == 1); blade_bl_dark = false; blade_dark_after(); CHECK(notes == 2 && strstr(noted, "120 s, laptop 12.0 W") && strstr(noted, ", end\n"));
+	blade_bl_dark = true; for (int i = 0; i < 5; i++) blade_dark_after(); blade_bl_dark = false; blade_dark_after(); CHECK(notes == 2 && !blade_dark_was.open); blade_deep_now = 0;
 	puts(wrong ? "WRONG" : "right"); return wrong != 0;
 }

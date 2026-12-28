@@ -497,11 +497,14 @@ DARWIN27_UNITS = {
          '#define BLADE_PSHM_MASK ((vm_map_offset_t)0x3fff)\nint\npshm_truncate(\n'),
     ],
     'extra/kern_exec.o': [
+        ('static int execargs_free(struct image_params *imgp);\n','static int execargs_free(struct image_params *imgp);\nstatic void blade_refuse_rest(bool replaces);\n'),
+        ('\tassert(spawn_no_exec || exec_failure_reason == NULL);\n\treturn error;\n','\tassert(spawn_no_exec || exec_failure_reason == NULL);\n\tblade_refuse_rest(!spawn_no_exec);\n\treturn error;\n'),
         ('__attribute__((noinline))\nstatic int\nexec_extract_strings(','#include "darwin27/log_env.inc"\n#include "darwin27/spotlight_env.inc"\n__attribute__((noinline))\nstatic int\nexec_extract_strings('),
         ('\timgp->ip_endargv = imgp->ip_strendp;\n\timgp->ip_envc = 0;\n','''	imgp->ip_endargv = imgp->ip_strendp;
 	imgp->ip_envc = 0;
 	blade_setup_files(imgp);
 	if (blade_skip_wanted(imgp)) {
+		blade_refuse();
 		error = EPERM;
 		goto bad;
 	}
