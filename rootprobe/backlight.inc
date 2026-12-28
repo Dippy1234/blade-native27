@@ -250,6 +250,13 @@ blade_backlight_set(uint32_t level)
 // macOS's display wrangler put the screen to sleep or woke it (IOPMrootDomain::displayWranglerNotification). The picture stays; the light goes.
 // Order as Linux' intel_pps_backlight_off and intel_backlight_disable: the panel's switch (PP_CONTROL bit 2), then the strength; back in reverse.
 extern "C" void blade_screen_power(bool on);
+extern "C" void blade_rest_lit(void);           // idle_sysctl.c
+extern "C" unsigned int blade_screen_is_dark(void);
+extern "C" unsigned int
+blade_screen_is_dark(void)
+{
+	return __atomic_load_n(&blade_bl_dark, __ATOMIC_ACQUIRE);
+}
 extern "C" void
 blade_screen_power(bool on)
 {
@@ -293,9 +300,10 @@ blade_screen_power(bool on)
 		if (blade_screen_planes) {
 			blade_screen_planes(true);      // the picture first, then the light
 		}
-		blade_bl_dark = false;
+		__atomic_store_n(&blade_bl_dark, false, __ATOMIC_RELEASE);
 		const uint32_t level = blade_bl_level;
 		IOLockUnlock(blade_bl_lock);
+		blade_rest_lit();
 		blade_backlight_set(level);
 		if (blade_bl_panel_lit) {
 			blade_gpu_chip.write(BL_PP_CONTROL, blade_gpu_chip.read(BL_PP_CONTROL) | LIGHT);

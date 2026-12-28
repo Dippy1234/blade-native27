@@ -8,19 +8,20 @@ def wait(raw):
     f=lambda h:None if not h>>15&1 else (h&0x3ff)*(1<<5*(h>>10&7)) if (h>>10&7)<6 else None
     return [f(raw&0xffff),f(raw>>16)]
 def load(p):
-    b=open(p,'rb').read();w=struct.unpack(f'<{len(b)//4}I',b);n,d=w[:2];return w[2:2+n],[w[2+n+4*i:6+n+4*i] for i in range(d)]
+    b=open(p,'rb').read();w=struct.unpack(f'<{len(b)//4}I',b);n,d,t=w[:3];return w[3:3+n],[w[3+n+7*i:10+n+7*i] for i in range(d)],t
 def main(a,b):
-    (x,_),(y,devices)=load(a),load(b)
+    (x,_,_),(y,devices,touch)=load(a),load(b)
     print('deepest rest (S0ix):',(y[0]-x[0])*122//1000,'ms in between;',y[0],'ticks since the start')
     print('controller answers' if any(v not in(0,0xffffffff) for v in y[:41]) else 'CONTROLLER DOES NOT ANSWER')
     print('longest wait each part accepts (us; none: no demand):')
     for k,name in enumerate(LTR):
         s=[v for v in wait(y[2+k]) if v is not None]
         if s:print(f'  {name}: {min(s)/1000:g}')
+    print('touch controller',f'{touch:08x}',{1:'impatient (50 us)',2:'patient'}.get(touch>>30,'?'),'overlooked wishes',hex(y[1]))
     now=y[33:39]
     for (title,names),v in zip(MAPS,now):print(title+':',', '.join(n for bit,n in names.items() if not v>>bit&1) or 'none')
     print('raw now',' '.join(f'{v:08x}' for v in now),'reached',' '.join(f'{v:08x}' for v in y[27:33]),'allowed',hex(y[39]),'kinds',[y[40+i]-x[40+i] for i in range(8)],'ppfear',' '.join(f'{v:08x}' for v in y[48:51]),'cfg',hex(y[51]))
     print('device: place, number, link rest (0 none, 1 L0s, 2 L1, 3 both), power state')
-    for place,number,link,power in devices:
-        print(f'  {place>>20}:{place>>15&31}.{place>>12&7} {number&0xffff:04x}:{number>>16:04x}','link -' if link==0xffffffff else f'link {link&3} speed {link>>16&15} width {link>>20&63}{" clock request" if link>>8&1 else ""}','power -' if power==0xffffffff else f'D{power&3}')
+    for place,number,link,power,able,on,told in devices:
+        print(f'  {place>>20}:{place>>15&31}.{place>>12&7} {number&0xffff:04x}:{number>>16:04x}','link -' if link==0xffffffff else f'link {link&3} speed {link>>16&15} width {link>>20&63}{" clock request" if link>>8&1 else ""}','power -' if power==0xffffffff else f'D{power&3}','' if able==0xffffffff else f'deeper rest able {able&31:05b} on {on&15:04b}','' if told==0xffffffff else f'told waits {told:08x}')
 if __name__=='__main__':main(*sys.argv[1:3])

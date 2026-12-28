@@ -1,15 +1,15 @@
 #!/bin/bash
-# What keeps the dark laptop from deeper rest, by the chip's own answers; and does it help to draw less in the dark? About 75 seconds, dark. Everything is put back.
+# What keeps the dark laptop from deeper rest, by the chip's own answers; and which part's wish holds it back? About 85 seconds, dark. Everything is put back.
 #   sudo bash tools/sleep_why.sh        Result: build/sleep-why.txt
 cd "$(dirname "$0")/.." || exit 1
 [ "$(id -u)" -eq 0 ] || { echo "STOPPED: run it with sudo"; exit 1; }
-pace="$(sysctl -n debug.blade_dark_pictures 2>/dev/null)" || { echo "STOPPED: the new kernel is not running"; exit 1; }
+sysctl -n debug.blade_rest_try >/dev/null 2>&1 || { echo "STOPPED: the new kernel is not running"; exit 1; }
 out=build/sleep-why.txt; PY="$(eval echo "~$(stat -f %Su build)")/.local/share/uv/python/cpython-3.12.16-macos-x86_64-none/bin/python3.12"; T="$(mktemp -d)"
-back() { trap - EXIT; sysctl debug.blade_dark_pictures="$pace" >/dev/null; caffeinate -u -t 2; rm -rf "$T"; }
+back() { trap - EXIT; sysctl debug.blade_rest_try=0 >/dev/null; caffeinate -u -t 2; rm -rf "$T"; }
 trap back EXIT; trap 'exit 1' INT TERM HUP
 used() { ps -axo time,comm | awk '/\/WindowServer$/{split($1,t,":"); print t[1]*60+t[2]; exit}'; }
 numbers() { sysctl -b debug.blade_power | perl -e 'local $/; print join(" ", unpack("Q<*", <STDIN>))'; }
-part() { local a b t w; a="$(numbers)"; w="$(used)"; t=$SECONDS; sysctl -b debug.blade_rest_why > "$T/a"; sleep 20; sysctl -b debug.blade_rest_why > "$T/b"; b="$(numbers)"; t=$((SECONDS - t))
+part() { local a b t w; a="$(numbers)"; w="$(used)"; t=$SECONDS; sysctl -b debug.blade_rest_why > "$T/a"; sleep 13; sysctl -b debug.blade_rest_why > "$T/b"; b="$(numbers)"; t=$((SECONDS - t))
   # shellcheck disable=SC2086
   perl -e 'my ($n,$s,$w,@v)=@ARGV; my @a=@v[0..14]; my @b=@v[15..29]; my $none=18446744073709551615; my $u=1/(1<<(($a[1]>>8)&31)); my @n=qw(chip cores graphics memory laptop); my $l="$n:";
     for my $i (0,1,2,4){ my($x,$y)=($a[2+$i],$b[2+$i]); next if $x==$none||$y==$none; my $e=($y&0xffffffff)-($x&0xffffffff); $e+=4294967296 if $e<0; $l.=sprintf(" %s %.1f W,",$n[$i],$e*$u/$s); }
@@ -18,8 +18,14 @@ part() { local a b t w; a="$(numbers)"; w="$(used)"; t=$SECONDS; sysctl -b debug
 echo "$(date '+%F %T') up $(($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = \([0-9]*\).*/\1/'))) s, $(pmset -g batt | head -1), $(sysctl -n debug.blade_fan_heat) degrees" > "$out"
 echo "The screen goes dark for about a minute and comes back by itself. Do not touch anything."; sleep 3
 pmset displaysleepnow; sleep 10
-sysctl debug.blade_dark_pictures=0 >/dev/null; part "dark, drawn as fast as when lit"
-sysctl debug.blade_dark_pictures=500 >/dev/null; sleep 2; part "dark, two pictures a second"
+part "dark, as it is"
+"$PY" -I tools/sleep_why.py "$T/a" "$T/b" > "$T/first" 2>&1
+try() { sysctl debug.blade_rest_try="$1" >/dev/null || echo "refused: $2" >> "$out"; sleep 2; part "dark, $2"; }
+try 16777216 "touch controller patient"
+try 18874368 "and its wish overlooked"                       # + bit 21
+try 18874386 "and USB and Wi-Fi port overlooked"             # + bits 4 and 1
+try 25165823 "all wishes overlooked"
+cat "$T/first" >> "$out"; echo "--- at the end:" >> "$out"
 "$PY" -I tools/sleep_why.py "$T/a" "$T/b" >> "$out" 2>&1
 back; [ -z "$SUDO_USER" ] || chown "$SUDO_USER" "$out"
-[ "$(grep -c '^dark' "$out")" = 2 ] && grep -q 'controller answers' "$out" && echo "DONE. Tell Claude: done" || echo "Not complete. Paste this to Claude."
+[ "$(grep -c '^dark' "$out")" = 5 ] && grep -q 'controller answers' "$out" && echo "DONE. Tell Claude: done" || echo "Not complete. Paste this to Claude."

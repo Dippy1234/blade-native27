@@ -17,16 +17,17 @@ static void IODelay(unsigned){}static uint32_t allowed=1;
 static bool PE_parse_boot_argn(const char *n,void *to,size_t){if(!strcmp(n,"blade-screen-off")){memcpy(to,&allowed,4);return true;}return false;}
 static void blade_say(const char *,...){}
 #include "backlight.inc"
+static int ended;extern "C" void blade_rest_lit(void){if(one.held||blade_screen_is_dark())__builtin_trap();ended++;}   // a trial ends with the light, without the lock
 #define CHECK(x) do{if(!(x)){printf("line %d: %s\\n",__LINE__,#x);return 1;}}while(0)
 int main(){auto &r=blade_gpu_chip.r;const uint32_t PP=0xC7204,D=0xC8258;
  blade_screen_power(false);CHECK(blade_gpu_chip.log.empty());                  // before the light is known: nothing
  r[0xC8250]=1u<<31;r[0xC8254]=1000;r[D]=500;r[PP]=0x67;blade_backlight_calls k;CHECK(blade_backlight_start(&k));
  k.set(512);const uint32_t lit=r[D];CHECK(lit>400&&lit<600);
- blade_gpu_chip.log.clear();blade_screen_power(false);CHECK(r[D]==0&&r[PP]==0x63);
+ blade_gpu_chip.log.clear();blade_screen_power(false);CHECK(r[D]==0&&r[PP]==0x63&&!ended&&blade_screen_is_dark());
  CHECK(blade_gpu_chip.log[0].first==PP);                                        // the switch first, then the strength
  size_t n=blade_gpu_chip.log.size();blade_screen_power(false);CHECK(blade_gpu_chip.log.size()==n);
  k.set(1024);CHECK(r[D]==0&&k.get()==1024);                                     // a change while asleep is kept for later
- blade_gpu_chip.log.clear();blade_screen_power(true);CHECK(r[D]==1000&&r[PP]==0x67&&blade_gpu_chip.log.back().first==PP);
+ blade_gpu_chip.log.clear();blade_screen_power(true);CHECK(r[D]==1000&&r[PP]==0x67&&blade_gpu_chip.log.back().first==PP&&ended==1&&!blade_screen_is_dark());
  n=blade_gpu_chip.log.size();blade_screen_power(true);CHECK(blade_gpu_chip.log.size()==n);
  allowed=0;blade_screen_power(false);CHECK(r[D]==1000);allowed=1;                // blade-screen-off=0
  r[PP]=0x63;blade_screen_power(false);blade_screen_power(true);CHECK(r[PP]==0x63);  // a switch that was off stays off

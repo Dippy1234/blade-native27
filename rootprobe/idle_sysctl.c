@@ -10,6 +10,7 @@
 #include <sys/kauth.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include <kern/locks.h>
 #include <pexpert/pexpert.h>
 
 extern int rdmsr64_carefully(uint32_t msr, uint64_t *value);
@@ -161,7 +162,7 @@ SYSCTL_UINT(_debug, OID_AUTO, blade_early_done, CTLFLAG_RW | CTLFLAG_ANYBODY | C
 extern unsigned int blade_dark_pictures;
 SYSCTL_UINT(_debug, OID_AUTO, blade_dark_pictures, CTLFLAG_RW | CTLFLAG_LOCKED, &blade_dark_pictures, 0, "ms for each picture while the screen is dark");
 
-// debug.blade_rest_why (root, only reads): what keeps the chip from deeper rest (rest_why.h): count of words, count of devices, words, devices.
+// debug.blade_rest_why (root, only reads): what keeps the chip from deeper rest (rest_why.h): count of words, count of devices, the touch controller's wait, words, devices.
 #include "rest_why.h"
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 static vm_offset_t rest_bus0, rest_page;
@@ -170,12 +171,40 @@ rest_at(uint32_t place, uint32_t offset)
 {
 	return *(volatile uint32_t *)((place >> 20 ? rest_page : rest_bus0 + (place & 0xff000)) + (offset & 0xffc));
 }
+static vm_offset_t rest_power;
+static int
+rest_ready(void)
+{
+	if (!rest_bus0) {
+		rest_bus0 = ml_io_map(REST_PCI, 0x100000);
+	}
+	if (!rest_bus0 || rest_at(0, 0) != REST_HOST) {
+		return ENOTSUP;
+	}
+	return rest_power || (rest_power = ml_io_map(REST_POWER, 0x2000)) ? 0 : ENOMEM;
+}
+// The touch controller's register, if it is there, awake and answers; after rest_ready()
+static volatile uint32_t *
+rest_touch_at(void)
+{
+	static vm_offset_t page;
+	uint32_t found[7];
+	if (!rest_device(REST_TOUCH, rest_at, found) || found[1] != REST_TOUCH_ID || (found[3] != 0xffffffff && (found[3] & 3)) || !(rest_at(REST_TOUCH, 4) & 2)) {
+		return NULL;
+	}
+	const uint32_t low = rest_at(REST_TOUCH, 0x10);
+	const uint64_t base = (low & ~0xfu) | ((low & 6) == 4 ? (uint64_t)rest_at(REST_TOUCH, 0x14) << 32 : 0);
+	if (!page && base) {
+		page = ml_io_map(base, 4096);
+	}
+	return page ? (volatile uint32_t *)(page + REST_TOUCH_WAIT) : NULL;
+}
 static int
 blade_rest_why_sysctl SYSCTL_HANDLER_ARGS
 {
 #pragma unused(arg1, arg2, oidp)
 	static uint32_t out[REST_OUT];
-	static vm_offset_t power, pages[2];
+	static vm_offset_t pages[2];
 	static uint32_t pages_bus[2];
 	static int busy;
 
@@ -185,22 +214,16 @@ blade_rest_why_sysctl SYSCTL_HANDLER_ARGS
 	if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {
 		return EBUSY;
 	}
-	if (!rest_bus0) {
-		rest_bus0 = ml_io_map(REST_PCI, 0x100000);
-	}
-	int error = rest_bus0 && rest_at(0, 0) == REST_HOST ? 0 : ENOTSUP;
-	if (!error && !power && !(power = ml_io_map(REST_POWER, 0x2000))) {
-		error = ENOMEM;
-	}
+	int error = rest_ready();
 	if (!error) {
 		uint32_t n = 0;
 		memset(out, 0, sizeof(out));
 		out[0] = REST_WORDS;
 		for (uint32_t i = 0; i < REST_WORDS; i++) {
-			out[2 + i] = *(volatile uint32_t *)(power + rest_words[i]);
+			out[3 + i] = *(volatile uint32_t *)(rest_power + rest_words[i]);
 		}
 		for (uint32_t f = 0; f < 256 && n < REST_DEVICES; f++) {
-			n += (uint32_t)rest_device(f << 12, rest_at, &out[2 + REST_WORDS + n * 4]);
+			n += (uint32_t)rest_device(f << 12, rest_at, &out[3 + REST_WORDS + n * 7]);
 		}
 		// behind the SSD's and the Wi-Fi's port; never the NVIDIA chip, which may be without power
 		static const uint32_t ports[2] = { 0x30000, 0xe0000 };
@@ -215,16 +238,91 @@ blade_rest_why_sysctl SYSCTL_HANDLER_ARGS
 			}
 			if (pages_bus[i]) {
 				rest_page = pages[i];
-				n += (uint32_t)rest_device(bus << 20, rest_at, &out[2 + REST_WORDS + n * 4]);
+				n += (uint32_t)rest_device(bus << 20, rest_at, &out[3 + REST_WORDS + n * 7]);
 			}
 		}
 		out[1] = n;
+		volatile uint32_t *const touch = rest_touch_at();
+		out[2] = touch ? *touch : 0xffffffff;
 		error = SYSCTL_OUT(req, out, sizeof(out));
 	}
 	__atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
 	return error;
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_rest_why, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_rest_why_sysctl, "S,blade_why", "what keeps the chip awake");
+
+// debug.blade_rest_try (root, a trial, only while the screen is dark; its light ends it): bits 0 to 22: the power controller does not wait for this part's
+// wish (its register 0x1b0c, order of rest_words); bit 24: the touch controller is told to be patient. 0: as before.
+enum { TRY_WISHES = 0x7fffff, TRY_TOUCH = 1 << 24 };
+extern unsigned int blade_screen_is_dark(void);          // backlight.inc
+static uint32_t rest_tried, rest_ignored_before;
+static lck_grp_t *rest_group;
+static lck_mtx_t *rest_lock;
+static void
+rest_set(uint32_t want)                                  // with rest_lock
+{
+	volatile uint32_t *const ignore = (volatile uint32_t *)(rest_power + 0x1b0c);
+	volatile uint32_t *touch;
+
+	if (!rest_tried) {
+		rest_ignored_before = *ignore;
+	}
+	*ignore = rest_ignored_before | (want & TRY_WISHES);
+	(void)*ignore;
+	if (((want ^ rest_tried) & TRY_TOUCH) && (touch = rest_touch_at())) {
+		rest_touch(touch, (want & TRY_TOUCH) != 0);
+	}
+	rest_tried = want;
+}
+void blade_rest_lit(void);
+void
+blade_rest_lit(void)                                     // backlight.inc: the screen is lit
+{
+	if (rest_lock) {
+		lck_mtx_lock(rest_lock);
+		if (rest_tried) {
+			rest_set(0);
+		}
+		lck_mtx_unlock(rest_lock);
+	}
+}
+static int
+blade_rest_try_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	int value = (int)rest_tried, changed = 0;
+	int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+
+	if (error || !changed) {
+		return error;
+	}
+	if (!kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
+	if ((uint32_t)value & ~(uint32_t)(TRY_WISHES | TRY_TOUCH)) {
+		return EINVAL;
+	}
+	if ((error = rest_ready())) {
+		return error;
+	}
+	if (!rest_lock) {
+		static int once;
+		if (__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) {
+			return EBUSY;
+		}
+		rest_group = lck_grp_alloc_init("blade-rest", LCK_GRP_ATTR_NULL);
+		__atomic_store_n(&rest_lock, lck_mtx_alloc_init(rest_group, LCK_ATTR_NULL), __ATOMIC_RELEASE);
+	}
+	lck_mtx_lock(rest_lock);
+	if (value && !blade_screen_is_dark()) {
+		error = EBUSY;                           // under the lock: the light coming on waits for it and then ends the trial
+	} else {
+		rest_set((uint32_t)value);
+	}
+	lck_mtx_unlock(rest_lock);
+	return error;
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_rest_try, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_rest_try_sysctl, "I", "dark screen: whose wishes the power controller overlooks");
 
 /* debug.blade_prof: darwin27/watch.inc measures. Only with the boot-arg blade-prof=1. */
 extern int blade_prof_begin(int seconds);

@@ -3299,3 +3299,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Now BLADE_FLIP_CALLS = 7 with a static_assert in flip.inc and a test; in g7xviqpd's code the guard is not written any more.
 - The crash screen had lost its message: painting it takes longer than another processor waits (a quarter second), whose NMI stopped it. panic() now sets pmap_tlb_flush_timeout first, which ends all such waiting (machine_timeout_suspended). Not seen in action yet.
 - 36kvf6m8 is in build/faulty. g7xviqpd (uuid 11B2D3B4-31DF-3B7D-9C38-7829D6E62CCD): built, all checks passed, not started. The dark pace has never run on the hardware.
+
+### g7xviqpd runs; first dark report; trial switch in hh114cba (28 December)
+- g7xviqpd started; the screen went dark and came back cleanly (owner). The dark pace works but saves next to nothing: laptop 11.9 W and 11.7 W, 13 to 20 s parts, 4 minutes after the start. Package C3 at most, S0ix counter 0.
+- The power controller's answers: longest waits accepted: touch controller 50 us, root port group B (Wi-Fi) 154 us, USB 500 us. The touch controller's 50 us is its "in use" value; Linux' drivers put it into the patient state, SurfaceTHC never does. A suspicion, not proven to be the blocker.
+- hh114cba (uuid D3D0832D-F5FE-388E-A269-4ED4C870730A): debug.blade_rest_try (root, dark screen only, ended by the light) relaxes the touch controller and lets the power controller overlook wishes; the report reads the links' deeper rest (L1 substates) and the waits told to SSD and Wi-Fi. tools/sleep_why.sh tries five states. Built, all checks passed, not started.

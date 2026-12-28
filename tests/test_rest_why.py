@@ -18,4 +18,8 @@ class RestWhy(unittest.TestCase):
         g=Path('rootprobe/blade_gpu.inc').read_text();a=Path('rootprobe/flip.inc').read_text();a=a[a.index('struct blade_flip_calls {'):];a=a[:a.index('};')]
         self.assertEqual(int(re.search(r'BLADE_FLIP_CALLS = (\d+)',g)[1]),len(re.findall(r'\(\*\w+\)',a)));self.assertIn('void *flip[BLADE_FLIP_CALLS]',g)
         self.assertIn('sizeof(blade_flip_calls) == BLADE_FLIP_CALLS',Path('rootprobe/flip.inc').read_text())
+    def test_a_trial_ends_with_the_light(self):
+        s=Path('rootprobe/idle_sysctl.c').read_text();b=Path('rootprobe/backlight.inc').read_text()
+        t=s[s.index('blade_rest_try_sysctl SYSCTL'):];self.assertLess(t.index('lck_mtx_lock(rest_lock)'),t.index('!blade_screen_is_dark()'))
+        self.assertLess(b.index('__atomic_store_n(&blade_bl_dark, false'),b.index('		blade_rest_lit();'))
 if __name__=='__main__':unittest.main()
