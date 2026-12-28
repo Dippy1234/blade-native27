@@ -3304,3 +3304,9 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - g7xviqpd started; the screen went dark and came back cleanly (owner). The dark pace works but saves next to nothing: laptop 11.9 W and 11.7 W, 13 to 20 s parts, 4 minutes after the start. Package C3 at most, S0ix counter 0.
 - The power controller's answers: longest waits accepted: touch controller 50 us, root port group B (Wi-Fi) 154 us, USB 500 us. The touch controller's 50 us is its "in use" value; Linux' drivers put it into the patient state, SurfaceTHC never does. A suspicion, not proven to be the blocker.
 - hh114cba (uuid D3D0832D-F5FE-388E-A269-4ED4C870730A): debug.blade_rest_try (root, dark screen only, ended by the light) relaxes the touch controller and lets the power controller overlook wishes; the report reads the links' deeper rest (L1 substates) and the waits told to SSD and Wi-Fi. tools/sleep_why.sh tries five states. Built, all checks passed, not started.
+
+### hh114cba runs; the waits are not what holds the chip at C3 (28 December)
+- tools/sleep_why.sh, 112 s after the start (too early, 64 degrees: the watts are not to be compared with other days): as it is 12.0 W; touch patient 11.4; its wish overlooked 11.2; USB and Wi-Fi port too 11.2; all overlooked 13.5 (cores busier just then). Package C6 and deeper 0 % in all five. The mask was accepted (reads back 0x7fffdf).
+- The touch controller was impatient again at the end of the trial (0x43042fcf): the patient state was not kept, or never taken. Without effect on the finding, its wish was overlooked as well.
+- Links: SSD L1 with substates on at both ends already (nothing to change). Wi-Fi: the port has L1 on, the card's own end has it off, so that link never rests. NVIDIA port: L1 off, power state D0.
+- Next suspects, none proven: the display engine, which goes on running without a picture (pipe, clocks; no DMC firmware, so no DC5/DC6), the Wi-Fi card's link, the NVIDIA port.
