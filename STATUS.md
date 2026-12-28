@@ -3278,3 +3278,7 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Translator out30: two checks at every call into Intel code: registers 59-97 -> 19-25 ns, "copies Swift values?" 22.5 -> 4.5 ns (alone, build/slow/checks.c). Expected 5 to 7 % less work for WindowManager; not measured there yet.
 - Checked: 28 translator tests on this build, Tips, Weather, Clock and Passwords opened on it, 85 kernel tests, 16721 patch places, four sums. 1208 ARM programs prepared ahead, 1 failed (not looked at).
 - To do after the start: drag with `build/tools-bin/turn-time pictures 10` (before 49 to 60); fan and heat during a drag.
+
+### q_cgrvft runs since 28 December 09:49
+- App-moved window at 1600x1067: 65 to 67 pictures a second at 3.3 GHz on the battery (6ymuroto: 55 at fixed 3.3), 72 to 77 on the charger with the burst. Dragged by hand by the owner: 58 (battery, just started), 60 (charger); before 49 to 60, so no clear gain there.
+- Fault: the burst fell back to 3.3 GHz during a movement, because the number of busy processors is one instant's look. Rule changed (speed_auto.h), in the next kernel.

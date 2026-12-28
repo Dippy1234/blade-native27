@@ -34,7 +34,10 @@ IS(go(60,8,95,1),33128)IS(go(200,8,80,1),33128)IS(go(200,8,72,1),38128)      /* 
 IS(go(1,8,60,0),33128)IS(go(100,8,60,0),33128)IS(go(100,8,0,1),33128)      /* battery; heat not known */
 s=(struct blade_speed_auto){0};for(int i=0;i<200;i++)IS(blade_speed_step(&s,i%3?0:4,50,1,0),33128)      /* short work */
 s=(struct blade_speed_auto){0};IS(go(16,4,64,1),38128)for(int i=0;i<200;i++)IS(blade_speed_step(&s,4,i%4?80:90,1,0),38128)      /* no going up and down */
-s=(struct blade_speed_auto){0};IS(mv(1,2,50,1,14),33128)IS(mv(1,2,50,1,14),43128)IS(mv(8,2,50,1,14),43128)IS(mv(1,1,50,1,14),43128)IS(mv(4,0,50,1,0),33128)      /* a drag */
+s=(struct blade_speed_auto){0};IS(mv(1,2,50,1,14),33128)IS(mv(1,2,50,1,14),43128)IS(mv(8,2,50,1,14),43128)IS(mv(5,1,50,1,14),43128)IS(mv(1,1,50,1,14),33128)      /* a drag; 1.5 s with one processor */
+s=(struct blade_speed_auto){0};mv(2,2,50,1,14);for(int i=0;i<60;i++)IS(blade_speed_step(&s,i%3?1:2,50,1,16),43128)IS(mv(2,0,50,1,0),33128)      /* looks that miss one; still */
+s=(struct blade_speed_auto){0};IS(mv(1,2,50,1,14),33128)IS(mv(1,1,50,1,14),33128)IS(mv(1,2,50,1,14),43128)      /* one missed at the beginning */
+s=(struct blade_speed_auto){0};for(int i=0;i<200;i++)IS(blade_speed_step(&s,i%5?1:2,50,1,15),33128)      /* a film with a second processor now and then */
 s=(struct blade_speed_auto){0};IS(mv(40,1,50,1,15),33128)IS(mv(40,3,50,1,2),38128)      /* a film: one processor; work without movement */
 s=(struct blade_speed_auto){0};IS(mv(81,2,60,1,30),43128)IS(mv(1,2,60,1,30),38128)IS(mv(400,2,60,1,30),38128)      /* a game: 20 s, then the usual fast */
 IS(mv(4,2,60,1,0),38128)IS(mv(2,2,60,1,30),43128)      /* stood still for a second: again */

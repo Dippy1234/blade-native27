@@ -44,12 +44,16 @@ blade_speed_step(struct blade_speed_auto *s, unsigned busy, unsigned degrees, bo
 	if (s->still >= BLADE_MOVING_REST) {
 		s->moved = 0;
 	}
-	if (pictures >= BLADE_MOVING_PICTURES && busy >= 2) {
-		s->moving += s->moving < 4;
+	/* Who is busy is seen for an instant only: during one drag two processors, then one, then two. It begins with two such looks (one missed between
+	 * them is allowed) and ends when the picture stands still or 1.5 s without a second busy processor. */
+	if (pictures < BLADE_MOVING_PICTURES) {
+		s->moving = s->moving > 3 ? s->moving - 3 : 0;
+	} else if (busy >= 2) {
+		s->moving = s->burst || s->moving >= 1 ? 6 : 2;
 	} else {
 		s->moving -= s->moving > 0;
 	}
-	s->burst = s->moved < BLADE_MOVING_MOST && (s->burst ? s->moving > 0 : s->moving >= 2);
+	s->burst = s->moved < BLADE_MOVING_MOST && (s->burst ? s->moving > 0 : s->moving > 2);
 	if (s->burst) {
 		s->moved++;
 		return BLADE_SPEED_MOVING;
