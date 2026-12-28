@@ -9,6 +9,8 @@
 
 // A size with this flag gets two pictures from CoreDisplay (Display::GetNextSurface: 3 ^ flag), one without it three. With two, WindowServer can begin a
 // picture only when the last has replaced the one before on the screen, and misses about every second refresh (53 to 75 of 120, 2026-12-27).
+// Only for sizes of exactly the screen's dots: a larger one without the flag comes to us unshrunk, for a display that shrinks by itself; ours showed
+// nothing then (0 pictures a second, 2026-12-28).
 // The old way: blade-pictures=2, and in Diagnose Mode (-v).
 static inline uint32_t
 bladeBacked(void)

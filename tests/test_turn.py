@@ -42,8 +42,10 @@ class Turn(unittest.TestCase):
         """CoreDisplay makes two pictures for a size that is said to be backed by the accelerator, else three."""
         import metal_bundle
         panel=metal_bundle.changed(metal_bundle.KEXTS/'XnuDisplay/XnuDisplay.cpp',metal_bundle.for_surface(metal_bundle.PANEL))
-        for text in (panel,Path('metal/kext/BladeOutside.cpp').read_text()):
-            self.assertNotIn('kDisplayModeAcceleratorBackedFlag',text);self.assertIn('bladeBacked()',text)
+        self.assertIn('bladeBacked()',Path('metal/kext/BladeOutside.cpp').read_text())
+        flags=panel[panel.index('::connectFlags('):];flags=flags[:flags.index('\n}\n')]
+        self.assertIn('if (scaledIndex(displayMode) >= 0) {\n		*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |\n		    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);',flags)
+        self.assertIn('turnedLarger(displayMode) >= 0 ? kDisplayModeAcceleratorBackedFlag : bladeBacked()',flags)      # larger: shrunk by CoreDisplay, or nothing is shown
 
     def test_a_copy_holds_nobody_up(self):
         """fLock is free while a picture is waited for, copied and turned to; taken again before the transactions are told as shown."""

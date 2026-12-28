@@ -3242,3 +3242,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - CoreDisplay (27.3.1): Display::IsReady = DisplaySurfacePool::IsReady: fewer pictures than the pool's limit, or one with use count 0. Display::GetNextSurface sets the limit to 3 ^ (bit 0x400000 of the device), which MPRebuildDevice takes from the size's flags: kDisplayModeAcceleratorBackedFlag, set by our driver for every size. So the limit was 2.
 - **Kernel surface-mount built 28 Dec 00:0x (name and number below), NOT RUN:** the flag is gone (panel and outside monitors); kept in Diagnose Mode and with blade-pictures=2. The count is told every 4th picture.
 - Name surface-mount-11h4apmn, F131E334. Checked: 85 tests in the usual groups, 3 known failures in the build, four checksums right.
+
+### 28 December, 00:15: 11h4apmn RAN: three pictures bring 79 to 88 a second at 1200x800 (75 before), 79 upside down; every larger or turned-larger size showed NOTHING (0 a second)
+- Without kDisplayModeAcceleratorBackedFlag CoreDisplay hands a larger desktop over unshrunk, for a display that shrinks by itself; scanoutSurfaceID takes only pictures of the panel's size. A way for later: the chip's own scaler (Linux: skl_scaler.c), which saves CoreDisplay's shrinking pass.
+- **surface-mount-xq0xmf4z [True, True, True, True] CBBED704-AA32-3D8D-ADB6-67E6710B9B5C BUILT, NOT RUN:** larger sizes have the flag again; the panel's own sizes and outside monitors do not. 85 tests, 3 known failures.
+- The main brake is still not known (two guesses were wrong). Next: sudo bash tools/ws_timeline.sh on this kernel, then python3 -I tools/timeline.py.

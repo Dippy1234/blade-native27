@@ -1163,13 +1163,13 @@ IOReturn XnuAppleIntelFramebuffer::getDisplayModes(IODisplayModeID *allDisplayMo
 	    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);""",
      """	if (scaledIndex(displayMode) >= 0) {
 		*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
-		    (fAccelerated ? bladeBacked() : 0);
+		    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);      // without it CoreDisplay leaves the shrinking to the display
 		return kIOReturnSuccess;
 	}
 	dw = fManySizes && fVideo.v_width >= kDefaultWidth ? kDefaultWidth : (uint32_t)fVideo.v_width;
 	*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
 	    (w == dw ? kDisplayModeDefaultFlag : 0) | (w == kPanelWidth || !fManySizes ? kDisplayModeNativeFlag : 0) |
-	    (fAccelerated ? bladeBacked() : 0);""",1),
+	    (!fAccelerated ? 0 : turnedLarger(displayMode) >= 0 ? kDisplayModeAcceleratorBackedFlag : bladeBacked());""",1),
     ('	OSSafeReleaseNULL(light);\n	return IOFramebuffer::start(provider);\n',"""	OSSafeReleaseNULL(light);
 	if (OSData *calls = provider ? OSDynamicCast(OSData, provider->getProperty("BladePointer")) : nullptr) {
 		fPointerPixels = calls->getLength() == sizeof(fPointer) ? (uint32_t *)IOMallocData(256 * 256 * 4) : nullptr;
@@ -1279,7 +1279,7 @@ IOReturn XnuAppleIntelFramebuffer::validateDetailedTiming(void *description, IOB
 		desc->info.refreshRate = (IOFixed1616)(fRefreshHz << 16);
 		desc->info.maxDepthIndex = 0;
 		desc->info.flags |= kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
-		    kDisplayModeAlwaysShowFlag | (fAccelerated ? bladeBacked() : 0) |
+		    kDisplayModeAlwaysShowFlag | (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0) |
 		    ((sw != t->horizontalActive || sh != t->verticalActive) ? kDisplayModeStretchedFlag : 0);
 		desc->info.imageWidth = kPanelWidthMM;
 		desc->info.imageHeight = kPanelHeightMM;
