@@ -157,6 +157,75 @@ SYSCTL_UINT(_debug, OID_AUTO, blade_panel_direct, CTLFLAG_RW | CTLFLAG_LOCKED, &
 extern unsigned int blade_early_done;
 SYSCTL_UINT(_debug, OID_AUTO, blade_early_done, CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &blade_early_done, 0, "the next picture may begin while the chip draws the last");
 
+// debug.blade_dark_pictures: while the laptop's screen is dark macOS gets a picture back only after so many milliseconds (flip.inc); 0: as fast as when lit.
+extern unsigned int blade_dark_pictures;
+SYSCTL_UINT(_debug, OID_AUTO, blade_dark_pictures, CTLFLAG_RW | CTLFLAG_LOCKED, &blade_dark_pictures, 0, "ms for each picture while the screen is dark");
+
+// debug.blade_rest_why (root, only reads): what keeps the chip from deeper rest (rest_why.h): count of words, count of devices, words, devices.
+#include "rest_why.h"
+extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+static vm_offset_t rest_bus0, rest_page;
+static uint32_t
+rest_at(uint32_t place, uint32_t offset)
+{
+	return *(volatile uint32_t *)((place >> 20 ? rest_page : rest_bus0 + (place & 0xff000)) + (offset & 0xffc));
+}
+static int
+blade_rest_why_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	static uint32_t out[REST_OUT];
+	static vm_offset_t power, pages[2];
+	static uint32_t pages_bus[2];
+	static int busy;
+
+	if (!kauth_cred_issuser(kauth_cred_get()) || req->newptr) {
+		return EPERM;
+	}
+	if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {
+		return EBUSY;
+	}
+	if (!rest_bus0) {
+		rest_bus0 = ml_io_map(REST_PCI, 0x100000);
+	}
+	int error = rest_bus0 && rest_at(0, 0) == REST_HOST ? 0 : ENOTSUP;
+	if (!error && !power && !(power = ml_io_map(REST_POWER, 0x2000))) {
+		error = ENOMEM;
+	}
+	if (!error) {
+		uint32_t n = 0;
+		memset(out, 0, sizeof(out));
+		out[0] = REST_WORDS;
+		for (uint32_t i = 0; i < REST_WORDS; i++) {
+			out[2 + i] = *(volatile uint32_t *)(power + rest_words[i]);
+		}
+		for (uint32_t f = 0; f < 256 && n < REST_DEVICES; f++) {
+			n += (uint32_t)rest_device(f << 12, rest_at, &out[2 + REST_WORDS + n * 4]);
+		}
+		// behind the SSD's and the Wi-Fi's port; never the NVIDIA chip, which may be without power
+		static const uint32_t ports[2] = { 0x30000, 0xe0000 };
+		for (uint32_t i = 0; i < 2 && n < REST_DEVICES; i++) {
+			const uint32_t bus = rest_at(ports[i], 0x18) >> 8 & 0xff;
+			if (rest_at(ports[i], 0) == 0xffffffff || !bus || bus == 0xff) {
+				continue;
+			}
+			if (pages_bus[i] != bus) {
+				pages[i] = ml_io_map(REST_PCI + ((vm_offset_t)bus << 20), 4096);
+				pages_bus[i] = pages[i] ? bus : 0;
+			}
+			if (pages_bus[i]) {
+				rest_page = pages[i];
+				n += (uint32_t)rest_device(bus << 20, rest_at, &out[2 + REST_WORDS + n * 4]);
+			}
+		}
+		out[1] = n;
+		error = SYSCTL_OUT(req, out, sizeof(out));
+	}
+	__atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+	return error;
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_rest_why, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_rest_why_sysctl, "S,blade_why", "what keeps the chip awake");
+
 /* debug.blade_prof: darwin27/watch.inc measures. Only with the boot-arg blade-prof=1. */
 extern int blade_prof_begin(int seconds);
 extern bool blade_prof_result(const void **head, const void **notes, size_t *size);

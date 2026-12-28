@@ -3288,3 +3288,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - The firmware's saved DSDT has SS3 = 0 and SS4 = 1: S3 is not offered, S4 (hibernation) is, and Modern Standby (PEPD, INT33A1). So: quiet S0 rest first; hibernation is the riskier second way.
 - Dark laptop 7.9 W, package C3 68 % (26 Dec). ioreg: every listed PCI device stands at power state 2 of 3; SSD and Wi-Fi links and their ports can do L1 and its substates, whether they are switched on is not known.
 - Next: tools/sleep_find.sh (sudo, about 70 s): dark, and dark without Wi-Fi.
+
+### Dark laptop, 28 December (sleep_find.sh on ht30g39m, about 3 minutes after the start)
+- 13.1 W with Wi-Fi and without: not what holds it now. C3 at most 54 %. Register 0xe2 = 0x74008008: C10 is allowed by the firmware. WindowServer 10 %, graphics 1.4 W while dark (26 Dec, longer after a start: 7.9 W).
+- Kernel 36kvf6m8 (built, checked, not started): debug.blade_dark_pictures=500: two pictures a second while the laptop's screen is dark, not once a monitor was offered by the dock (dark_pace.h); debug.blade_rest_why: the power controller's and the PCI links' answers, only read (rest_why.h, offsets from Linux 6.12).
+- Next: sudo bash tools/sleep_why.sh, at least 5 minutes after the start.

@@ -759,7 +759,7 @@ ACCELERATOR+=(("""		if (guessed && fAccel && fAccel->fSwapper) {
 			return kIOReturnSuccess;""","""		if (guessed && fAccel && fAccel->fSwapper) {
 			IOLockUnlock(fLock);
 			return kIOReturnNotReady;       // thrown away: BladeMetal.bundle need not prepare the next ones""",1),)
-ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nextern volatile bool bladePanelTurned;       // BladePanel.cpp\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); bool (*take)(void *, uint64_t, uint32_t, uint32_t, uint64_t); bool (*settled)(void); uint64_t (*early)(void); } bladeFlip;\n',1),
+ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const char *, ...);\nextern volatile bool bladePanelTurned;       // BladePanel.cpp\nstatic struct { uint8_t *(*next)(void); void (*show)(void); void (*shown)(void); bool (*take)(void *, uint64_t, uint32_t, uint32_t, uint64_t); bool (*settled)(void); uint64_t (*early)(void); uint32_t (*dark)(void); } bladeFlip;\n#include "dark_pace.h"\n',1),
     ('	uint8_t *dstBase = fFbHdr ? (fScanout + (size_t)nextSlot * fFbSlotStride) : fScanout;\n',"""	bool direct = false;
 	if (bladeFlip.take && !bladePanelTurned && format == kFormatBGRA && width == fVideo.v_width && height == fVideo.v_height && base + height * rowBytes <= memory->getLength()) {
 		outsideWatchLive(fLastSurface);
@@ -1616,6 +1616,7 @@ ACCELERATOR+=(
 	void outsideWatchLive(uint32_t surfaceID);
 	bool fLatch = false;                    // only on fSwapLoop's thread, as the next ones
 	uint32_t fDirectLast = 0, fDirectWrong = 0, fHeldCount = 0;
+	uint64_t fDarkLast = 0;         // dark_pace.h
 	struct { uint64_t block; uint32_t id; } fHeld[8] = {};
 """,1),
     ('		outsideShow(surf);\n','		outsideShow(surf, surfaceID);\n',1),
@@ -1645,6 +1646,18 @@ ACCELERATOR+=(
 			IOLockUnlock(self->fLock);
 			const bool drawn = self->waitDrawn(swap.surface);
 ""","""		bool told = false;
+		if (swap.surface && !newerSurface && !self->fOutside && bladeFlip.dark) {
+			for (;;) {
+				uint64_t since = 0;
+				absolutetime_to_nanoseconds(mach_absolute_time() - self->fDarkLast, &since);
+				const uint32_t wait = bladeDarkWait(bladeFlip.dark(), since / 1000000, self->fAccel && self->fAccel->fOutsideThere, self->fClosed);
+				if (!wait) break;
+				AbsoluteTime until = 0;
+				clock_interval_to_deadline(wait, kMillisecondScale, &until);
+				IOLockSleepDeadline(self->fLock, &self->fDarkLast, until, THREAD_UNINT);
+			}
+			self->fDarkLast = mach_absolute_time();
+		}
 		if (swap.surface && !newerSurface) {
 			// The picture before this one is copied by now (this thread does both), so macOS may have it back and
 			// begin the next while the chip still draws this one. That next one waits in fSwaps until this one is through.

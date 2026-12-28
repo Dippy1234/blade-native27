@@ -11,6 +11,7 @@ struct blade_flip_calls {
 	bool (*take)(void *memory, uint64_t base, uint32_t across, uint32_t down, uint64_t row);  // false: use next() and show()
 	bool (*settled)(void);                  // the chip has turned to the last picture: the one before it is free
 	uint64_t (*early)(void);                // tell macOS that a picture is through this many ns after it was handed in; 0: when it is
+	uint32_t (*dark)(void);                 // the screen is dark: ms for each picture; 0: lit, or no such pause wanted
 };
 enum : uint32_t { FLIP_AT = 0x71000000, FLIP_STEP = 0x1000000, FLIP_AHEAD = 168 * 4096, FLIP_PICTURES = 3 };
 static uint8_t *blade_flip_picture[FLIP_PICTURES];
@@ -22,7 +23,7 @@ static uint32_t blade_flip_across, blade_flip_down;
 enum : uint32_t { TAKE_AT = 0x90000000, TAKE_STEP = 0x2000000, TAKE_PLACES = 4, TAKE_OLD = 120 };
 static struct { IOMemoryDescriptor *memory; uint64_t base, bytes; uint32_t used; } blade_taken[TAKE_PLACES];
 static uint32_t blade_taken_shown;
-extern "C" { unsigned int blade_panel_direct, blade_early_done, blade_pictures_shown; }     // the last counts up: speed_auto.h
+extern "C" { unsigned int blade_panel_direct, blade_early_done, blade_pictures_shown, blade_dark_pictures = 500; }     // the last counts up: speed_auto.h
 
 // The chip's live address can change to the one it was told at any moment: neither is free.
 static uint8_t *
@@ -167,6 +168,14 @@ blade_flip_early(void)
 	return !wish || blade_panel_direct ? 0 : wish < 100 ? 500000 : wish < 5000 ? wish * 1000ULL : 5000000;
 }
 
+// macOS is not told that the screen sleeps (backlight.inc) and draws on, a moving screen saver with a tenth of a processor and the graphics chip.
+static uint32_t
+blade_flip_dark(void)
+{
+	const uint32_t pause = blade_dark_pictures;
+	return !blade_planes_off ? 0 : pause > 1000 ? 1000 : pause;
+}
+
 // Back to the firmware's picture, for text: shutdown and crashes. Takes no lock.
 extern "C" void blade_screen_home(void);
 extern "C" void
@@ -237,6 +246,7 @@ blade_flip_start(blade_flip_calls *calls)
 	calls->take = blade_flip_take;
 	calls->settled = blade_flip_settled;
 	calls->early = blade_flip_early;
+	calls->dark = blade_flip_dark;
 	PE_parse_boot_argn("blade-panel-direct", &blade_panel_direct, sizeof(blade_panel_direct));
 	blade_say("blade-flip: ready, %u pictures of %ux%u\n", (uint32_t)FLIP_PICTURES, width, height);
 	blade_supply_start(width * 4);
