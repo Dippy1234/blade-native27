@@ -3267,3 +3267,7 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - 1920x1280: 50 to 60 pictures a second in steady dragging, WindowManager at 92 to 100 % of a core, WindowServer 82 to 95 %. 1600x1067: 49 over 10 s (pauses included). So the size is not what holds dragging back; WindowManager, translated, very likely is.
 - Not tried: the same with macOS's window snapping switched off (System Settings, Desktop & Dock, Windows).
 - The owner is content with the present state; it stays installed. Next: hao's bridging in WindowManager (certified_patches, hao_thunk_native_args_mask, hao_swift_witness_native), then 1920x1280, then the time a turn takes (1.3 s).
+
+### 28 December: what WindowManager does while a window moves (sample of 1734 busy moments, 6ymuroto)
+- 48 % translator (20 the call path itself, 16 argument checks, 12 Swift values; the largest single function, hao_swift_objects_args, 7 %), 27 % Intel libraries, 24 % translated code. Even a translator without any cost would only halve it.
+- Next: `sudo bash tools/speed_moves.sh`, the same movement at 3.3 to 4.8 GHz (speed_auto.h speeds up only after 4 s of two busy processors, so a short drag stays at 3.3).
