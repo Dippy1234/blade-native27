@@ -3354,3 +3354,10 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - rootprobe/dark_record.inc: a line "blade-dark: ... s, laptop ... W ..." every ten minutes of screen-off and at the end. Look: log show --predicate 'process=="kernel" AND eventMessage CONTAINS "blade-dark"'.
 - The first build stopped: blade_refuse_rest was used before it was declared.
 - To test: 30 minutes and more with the lid closed on battery, screen saver on; wake; restart (does the waiting xpcproxy end at once?).
+
+### The closed laptop is silent and rests (28 December, z7ki6r4l runs)
+- Lid closed 13:37:48 to 14:55:47 on battery, 78 minutes, screen saver on. Fan 0 from about 13:39:30 to the end, 32 to 36 degrees. Kernel's record: laptop 2.5 to 2.7 W in the first 20 minutes, 3.2 to 3.3 W after the screen saver's start (13:58); C6 21 to 25 %, C8 13 to 17 %, C9 11 to 13 %, C10 0.
+- The battery says 3253 to 2666 mAh, 587 mAh: about 5.3 W. The chip's laptop counter reads lower than the battery; take the battery's figure for battery life. Before: 942 mAh in 38 minutes.
+- The film decoder used 19 s of processor time in 58 minutes (before: 23 min in 19 min); WallpaperAerialsExtension 2.7 s. WindowServer goes from under 1 % to 9.5 % when the screen saver starts and stays there: next.
+- On the charger the dark laptop took about 6.6 W this noon (another measurement: display just off, soon after the start).
+- Seen earlier: lid open and at rest the controller itself turns the fan at 3000 at 42 degrees, mode 1.
