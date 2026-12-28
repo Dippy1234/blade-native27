@@ -893,9 +893,9 @@ ACCELERATOR+=(('void (*bladeSay)(const char *, ...);\n','void (*bladeSay)(const 
 		fSameAgain = 0;
 """,1))
 # How many pictures really reached the laptop's screen since the start, the time spent waiting for the chip and copying (microseconds); for everybody
-# to read: ioreg, tools/turn_time.m. Every 16th picture.
+# to read: ioreg, tools/turn_time.m. Every 4th picture.
 ACCELERATOR+=(('	fCopyNsTotal += ns;\n',"""	fCopyNsTotal += ns;
-	if (!fOutside && fAccel && fFrames % 16 == 0) {
+	if (!fOutside && fAccel && fFrames % 4 == 0) {
 		const uint64_t numbers[6] = { fFrames, fWaitedAllNs / 1000ULL, fCopyNsTotal / 1000ULL, fVBLCount, fNotDrawn, fOverdrawn };
 		fAccel->setProperty("BladePictures", (void *)numbers, sizeof(numbers));
 	}
@@ -1163,13 +1163,13 @@ IOReturn XnuAppleIntelFramebuffer::getDisplayModes(IODisplayModeID *allDisplayMo
 	    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);""",
      """	if (scaledIndex(displayMode) >= 0) {
 		*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
-		    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);
+		    (fAccelerated ? bladeBacked() : 0);
 		return kIOReturnSuccess;
 	}
 	dw = fManySizes && fVideo.v_width >= kDefaultWidth ? kDefaultWidth : (uint32_t)fVideo.v_width;
 	*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
 	    (w == dw ? kDisplayModeDefaultFlag : 0) | (w == kPanelWidth || !fManySizes ? kDisplayModeNativeFlag : 0) |
-	    (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0);""",1),
+	    (fAccelerated ? bladeBacked() : 0);""",1),
     ('	OSSafeReleaseNULL(light);\n	return IOFramebuffer::start(provider);\n',"""	OSSafeReleaseNULL(light);
 	if (OSData *calls = provider ? OSDynamicCast(OSData, provider->getProperty("BladePointer")) : nullptr) {
 		fPointerPixels = calls->getLength() == sizeof(fPointer) ? (uint32_t *)IOMallocData(256 * 256 * 4) : nullptr;
@@ -1279,7 +1279,7 @@ IOReturn XnuAppleIntelFramebuffer::validateDetailedTiming(void *description, IOB
 		desc->info.refreshRate = (IOFixed1616)(fRefreshHz << 16);
 		desc->info.maxDepthIndex = 0;
 		desc->info.flags |= kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeBuiltInFlag |
-		    kDisplayModeAlwaysShowFlag | (fAccelerated ? kDisplayModeAcceleratorBackedFlag : 0) |
+		    kDisplayModeAlwaysShowFlag | (fAccelerated ? bladeBacked() : 0) |
 		    ((sw != t->horizontalActive || sh != t->verticalActive) ? kDisplayModeStretchedFlag : 0);
 		desc->info.imageWidth = kPanelWidthMM;
 		desc->info.imageHeight = kPanelHeightMM;

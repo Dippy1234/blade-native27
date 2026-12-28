@@ -373,7 +373,7 @@ IOReturn BladeOutsideFramebuffer::setAttributeForConnection(IOIndex index, IOSel
 IOReturn BladeOutsideFramebuffer::connectFlags(IOIndex index, IODisplayModeID mode, IOOptionBits *flags)
 {
 	if (index || !known(mode) || !flags) return kIOReturnBadArgument;
-	*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeDefaultFlag | kDisplayModeNativeFlag | kDisplayModeAcceleratorBackedFlag;
+	*flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeDefaultFlag | kDisplayModeNativeFlag | bladeBacked();
 	return kIOReturnSuccess;
 }
 

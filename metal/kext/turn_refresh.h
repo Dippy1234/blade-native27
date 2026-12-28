@@ -4,6 +4,20 @@
 // WindowServer switches off and on (16.7), and macOS drew 30 or 60 pictures a second instead of 120 (seen on the laptop, 2026-12-27).
 #pragma once
 #include <IOKit/graphics/IOFramebufferShared.h>
+#include <IOKit/graphics/IOGraphicsTypes.h>
+#include <pexpert/pexpert.h>
+
+// A size with this flag gets two pictures from CoreDisplay (Display::GetNextSurface: 3 ^ flag), one without it three. With two, WindowServer can begin a
+// picture only when the last has replaced the one before on the screen, and misses about every second refresh (53 to 75 of 120, 2026-12-27).
+// The old way: blade-pictures=2, and in Diagnose Mode (-v).
+static inline uint32_t
+bladeBacked(void)
+{
+	uint32_t pictures = 3;
+	char word[8];
+	PE_parse_boot_argn("blade-pictures", &pictures, sizeof(pictures));
+	return pictures == 2 || PE_parse_boot_argn("-v", word, sizeof(word)) ? kDisplayModeAcceleratorBackedFlag : 0;
+}
 
 // IOFramebuffer sets itself up for a size by asking for its pixels and then its timing, on one thread; a program's question is for the size's
 // information and then its timing. Only the first gets a timing. Any other order: none, as before.
