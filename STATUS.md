@@ -3386,7 +3386,7 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - uuid AA6E5516-E1D7-3EA9-BCFD-A36B2FDA02AB. keyboard/scroll_filter.cpp: our own filter in its place, only scroll events of a trackpad: 0.3125 (macOS's own) as before, 0.16 four fifths, limits 0.4 and 3. Pointer, mice and touch untouched. Handed over by the kernel like the keyboard filter (BLADE_SCROLL).
 - Look: hidutil dump services, "BladeScrollFilter", ScrollFactor. Not known: whether macOS hands the setting to the filter at login.
 
-### Kernel h3f4zdfc: scrolling ten times too fast, put right (28 December; built, all checks passed, not started)
+### Kernel h3f4zdfc: scrolling ten times too fast, put right (28 December; runs, owner: "perfect, works now")
 - 0wt5k4j3 ran: the filter was loaded and took the setting (tools/scroll_check.m, 16 strokes by the owner: 55.8 points for each point of the fingers at 0.3125, 32.9 at 0; ratio 0.59 as meant). The owner still found it as fast as before.
 - Cause: raw trackpad units (400 for an inch) are taken for lines, ten points each. Apple's filter multiplies by 0.1 and by a curve of the fingers' speed; the first version did neither.
 - uuid CA1202EF-EAFC-38AF-B7D5-CE51C48E6CCD. scroll_filter.cpp now uses Apple's published IOHIDAcceleration code (compiled from private/src-hid, not in this repository) and the driver's curves. Made-up strokes of 611 units: 210 points in 1.5 s, 477 in 0.3 s, 742 in 0.12 s (measured before: about 6,200). com.apple.trackpad.scrolling 0.16: 0.91, 0.79 and 0.76 of the usual.
