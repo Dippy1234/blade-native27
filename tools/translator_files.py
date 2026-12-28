@@ -115,6 +115,11 @@ def collect(out,embed,system):
         b=Path(keys).read_bytes()
         if b[:8]!=bytes.fromhex('cffaedfe07000001') or b'IOHIDKeyboardFilterFactory' not in b:raise ValueError('not the Intel keyboard filter')
         files.append(('System/Library/HIDPlugins/IOHIDKeyboardFilter.plugin/Contents/MacOS/IOHIDKeyboardFilter',0o755,b))
+    # Our filter for the trackpad's scrolling speed (keyboard/scroll_filter.cpp). translator.c, blade_tr_scroll_in.
+    if scroll:=os.environ.get('BLADE_SCROLL'):
+        b=Path(scroll).read_bytes()
+        if b[:8]!=bytes.fromhex('cffaedfe07000001') or b'IOHIDPointerScrollFilterFactory' not in b:raise ValueError('not the Intel scroll filter')
+        files.append(('System/Library/HIDPlugins/IOHIDPointerScrollFilter.plugin/Contents/MacOS/IOHIDPointerScrollFilter',0o755,b))
     stubs=[]
     for x in json.loads((embed/'manifest.json').read_text())['files']:
         b=(embed/x['stub']).read_bytes()

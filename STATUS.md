@@ -3380,3 +3380,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - The dark 185 s: 6.0 W, C8 27 %, C9 28 % (before: 13 and 10): the chip rests deeper; whether the notice does it is not proven.
 - Goal 15 s not reached. Next: the same from mode 1 and cool, before anything is built. Then perhaps the fan's own profile (group 5, command 0x0e, 1: battery saver; not known on this model) or D0 exit (0x33).
 - The owner skipped the second fan test (28 December): parked at 29 s. The log keeps every lid closing.
+
+### Kernel 0wt5k4j3: the trackpad's scrolling speed can be set (28 December; built, all checks passed, not started)
+- The owner wanted 20 % slower scrolling. com.apple.trackpad.scrolling set to 0.16 changed nothing: IOHIDPointerScrollFilter, which applies it, is ARM code only (the keyboard filter's fault again). The owner noticed; it had been reported as active too early.
+- uuid AA6E5516-E1D7-3EA9-BCFD-A36B2FDA02AB. keyboard/scroll_filter.cpp: our own filter in its place, only scroll events of a trackpad: 0.3125 (macOS's own) as before, 0.16 four fifths, limits 0.4 and 3. Pointer, mice and touch untouched. Handed over by the kernel like the keyboard filter (BLADE_SCROLL).
+- Look: hidutil dump services, "BladeScrollFilter", ScrollFactor. Not known: whether macOS hands the setting to the filter at login.

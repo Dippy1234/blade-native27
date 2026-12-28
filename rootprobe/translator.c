@@ -63,6 +63,7 @@ static vnode_t blade_tr_root, blade_tr_lib, blade_tr_libexec;   /* the last two:
 /* The keyboard filter (holding a key, Caps Lock, its light) is ARM only too, in a form hao cannot give to IOKit: ours, built for Intel from
  * Apple's source (tools/keyboard_filter.sh, BLADE_KEYS when building). */
 static const char blade_tr_keys_in[] = "System/Library/HIDPlugins/IOHIDKeyboardFilter.plugin/Contents/MacOS/";
+static const char blade_tr_scroll_in[] = "System/Library/HIDPlugins/IOHIDPointerScrollFilter.plugin/Contents/MacOS/";   /* keyboard/scroll_filter.cpp, BLADE_SCROLL */
 static const char blade_tr_d2d_in[] = "System/Library/PrivateFrameworks/DeviceToDeviceManager.framework/PlugIns/awdl_d2d.bundle/Contents/MacOS/";
 static struct {
 	const char *in, *file, *what;
@@ -70,6 +71,7 @@ static struct {
 } blade_tr_plugins[] = {
 	{ blade_tr_d2d_in, "awdl_d2d", "AirDrop's plug-in", NULLVP },
 	{ blade_tr_keys_in, "IOHIDKeyboardFilter", "the keyboard filter", NULLVP },
+	{ blade_tr_scroll_in, "IOHIDPointerScrollFilter", "the scroll filter", NULLVP },
 };
 #define BLADE_TR_PLUGINS (sizeof(blade_tr_plugins) / sizeof(blade_tr_plugins[0]))
 static bool blade_tr_on;
@@ -602,7 +604,7 @@ blade_translator_start(void)
 	cache_purge(blade_tr_libexec);
 	vnode_put(blade_tr_libexec);
 	for (size_t k = 0; k < BLADE_TR_PLUGINS; k++) {
-		char plugin[sizeof(blade_tr_d2d_in) + 24];
+		char plugin[sizeof(blade_tr_d2d_in) + 32];
 		snprintf(plugin, sizeof(plugin), "%s%s", blade_tr_plugins[k].in, blade_tr_plugins[k].file);
 		if (blade_tf_find(blade_tr_pack, 0, plugin, strlen(plugin)) == NULL) {
 			continue;

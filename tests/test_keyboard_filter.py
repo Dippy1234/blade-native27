@@ -19,5 +19,20 @@ class Keyboard(unittest.TestCase):
             self.assertEqual([m for f,m,_ in T.collect(t/'out',t/'e',t)[0] if f==IN+'IOHIDKeyboardFilter'],[0o755])
             (t/'bad').write_bytes(b'not it')
             with mock.patch.dict(os.environ,{'BLADE_KEYS':str(t/'bad')}),self.assertRaises(ValueError):T.collect(t/'out',t/'e',t)
+    @unittest.skipUnless((O/'scroll.o').exists() and CC.exists(),'needs tools/keyboard_filter.sh')
+    def test_scrolling(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([CC,'-O1','-fobjc-arc','-fblocks','-w','-std=gnu++20','-I',O/'include','-include',R/'keyboard/private.h',R/'tests/scroll_filter.mm',O/'scroll.o',
+                *'-framework IOKit -framework Foundation -framework CoreFoundation -lobjc -o'.split(),f'{d}/check'],check=True,capture_output=True)
+            out=subprocess.run([f'{d}/check',str(O/'IOHIDPointerScrollFilter')],capture_output=True,text=True,timeout=30);self.assertEqual(out.returncode,0,out.stdout+out.stderr);self.assertIn('PASSED',out.stdout)
+    @unittest.skipUnless((O/'IOHIDPointerScrollFilter').exists(),'needs tools/keyboard_filter.sh')
+    def test_the_scroll_filter_is_where_macos_and_the_kernel_look(self):
+        s=(R/'rootprobe/translator.c').read_text();where=re.search(r'blade_tr_scroll_in\[\] = "([^"]+)"',s)[1]
+        self.assertIn('{ blade_tr_scroll_in, "IOHIDPointerScrollFilter"',s);longest=re.search(r'blade_tr_d2d_in\[\] = "([^"]+)"',s)[1]
+        self.assertLess(len(where+'IOHIDPointerScrollFilter')+2,len(longest)+1+32)
+        if Path('/System/Library/HIDPlugins').exists():self.assertTrue(Path('/'+where+'IOHIDPointerScrollFilter').exists())
+        with tempfile.TemporaryDirectory() as d,mock.patch.dict(os.environ,{'BLADE_SCROLL':str(O/'IOHIDPointerScrollFilter')}):
+            t=Path(d);(t/'out/usr/lib').mkdir(parents=True);(t/'e').mkdir();(t/'e/manifest.json').write_text('{"files":[]}')
+            self.assertEqual([m for f,m,_ in T.collect(t/'out',t/'e',t)[0] if f==where+'IOHIDPointerScrollFilter'],[0o755])
     @unittest.skipUnless(Path('/System/Library/HIDPlugins').exists(),'not macOS')
     def test_the_folder_is_in_this_macos(self):self.assertTrue(Path('/'+IN+'IOHIDKeyboardFilter').exists())
