@@ -3258,3 +3258,7 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 
 ### 28 December: the overlap is the default (owner saw no flicker with the switch)
 - **surface-mount-6ymuroto [True, True, True, True] 2818C268-EFF4-325E-A822-D07216FAB368 BUILT, NOT RUN:** turned and larger pictures overlap from the start; off while /var/tmp/blade-apart exists. 85 tests, 3 known failures in the build's own run.
+
+### 28 December, 01:07: 6ymuroto (2818C268) RUNS: 118 to 120 real pictures a second in all four directions and upright at 1200, 1440, 1600 and 1800 wide
+- Counted with tools/inside_test.m (movement inside a window, like scrolling), 2.2 s each, no switch files. 1920x1280 only 71 (83 before): the chip needs 8.5 ms and the copy 1.9 ms, one after the other, against 8.3 ms a refresh.
+- Not measured: dragging a window by hand. A program that moves its own window: still about 75 (WindowManager, translated).
