@@ -3255,3 +3255,6 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Ruled out by measurement: SkyLight's back-off rule (starts at 90 % drawing, we have 30 %), asking twice for the same refresh, two instead of three pictures, the moment at which the test window moves.
 - So all earlier counts with move_test measured WindowManager as well, not only the pictures.
 - Open: whether dragging a window by its title bar goes through WindowManager too.
+
+### 28 December: the overlap is the default (owner saw no flicker with the switch)
+- **surface-mount-6ymuroto [True, True, True, True] 2818C268-EFF4-325E-A822-D07216FAB368 BUILT, NOT RUN:** turned and larger pictures overlap from the start; off while /var/tmp/blade-apart exists. 85 tests, 3 known failures in the build's own run.

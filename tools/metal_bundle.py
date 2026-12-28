@@ -279,14 +279,15 @@ static bool bladeLargerDesktop() {
     bladeLookTurned();
     return bladeScreenSize() > panel || gBladeAnyTurned.load(std::memory_order_relaxed);
 }
-// Turned or larger pictures drawn while the chip still works on the last: on while /var/tmp/blade-together exists (looked for every 250 ms).
+// Turned or larger pictures are drawn while the chip still works on the last (120 instead of 77 to 89 a second; the owner saw no flicker,
+// 2026-12-28). Off while /var/tmp/blade-apart exists (looked for every 250 ms).
 static bool bladeTogether() {
     static std::atomic<uint64_t> read{0};
-    static std::atomic<bool> on{false};
+    static std::atomic<bool> on{true};
     const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (now - read.load(std::memory_order_relaxed) > 250000000ull) {
         read.store(now, std::memory_order_relaxed);
-        on.store(access("/var/tmp/blade-together", F_OK) == 0, std::memory_order_relaxed);
+        on.store(access("/var/tmp/blade-apart", F_OK) != 0, std::memory_order_relaxed);
     }
     return on.load(std::memory_order_relaxed);
 }

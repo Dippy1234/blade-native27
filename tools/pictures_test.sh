@@ -7,10 +7,10 @@ B=build/tools-bin
 back() { "$B/blade-turn" BladeTurn 0 >/dev/null; sleep 2; "$B/set-size" "$first" $((first * 2)) >/dev/null 2>&1; }
 first="$("$B/set-size" now)"; trap back EXIT
 look() { "$B/move-test" 1 > /tmp/blade-move.$$ 2>/dev/null & sleep 1; printf '%-22s ' "$1"; "$B/turn-time" pictures 3; wait $!; sed 's/^/    macOS: /' /tmp/blade-move.$$; rm -f /tmp/blade-move.$$; }
-together() { if [ "$1" = 1 ]; then touch /var/tmp/blade-together; else rm -f /var/tmp/blade-together; fi; }
+together() { if [ "$1" = 1 ]; then rm -f /var/tmp/blade-apart; else touch /var/tmp/blade-apart; fi; }
 early() { sysctl debug.blade_early_done="$1" >/dev/null 2>&1 || echo "    (early $1: this kernel does not let me)"; }
-if [ "${1:-}" = switches ]; then        # the two ways of overlapping, off and on, about 60 s; both off again at the end
-	trap 'early 0; together 0; back' EXIT
+if [ "${1:-}" = switches ]; then        # the two ways of overlapping, off and on, about 60 s; as at the start again at the end
+	trap 'early 0; together 1; back' EXIT
 	early 0; together 0; "$B/set-size" 1200 2400 >/dev/null 2>&1; sleep 1
 	for e in 0 500 1000; do early $e; look "1200, early $e"; done
 	"$B/set-size" 1600 3200 >/dev/null 2>&1; sleep 1; early 0; look "1600, neither"; together 1; look "1600, together"; early 500; look "1600, both"
