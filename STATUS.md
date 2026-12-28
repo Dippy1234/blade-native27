@@ -3340,3 +3340,9 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - tools/dark_now.sh, 602 s after the start, charger, 42 degrees: laptop 6.6 W (11.8 and 12.1 W before on the same day), chip 3.7 W, C6 20 % C8 15 % C9 11 %, C10 0 %. The screen came back at the first try, 106 ms; picture right (owner).
 - The owner reports it working. The log shows no dark time since the start but the test's own, so lid and a long rest are not confirmed yet; on battery and with a dock: untested.
 - Open: C10 and S0ix, graphics 1.1 W and cores 1.3 W while dark (WindowServer and others go on), hibernation.
+
+### Lid closed 12:35 to 13:13 on battery: fan on, 100 to 77 % (28 December, lqh8s88f)
+- About 17 W on average (942 mAh). VTDecoderXPCService started 12:54:57, 20 minutes after the dark began (the screen saver's default time): 23 min 19 s of processor time by 13:14; WallpaperAgent active in the same second. The old fault: WindowServer is not told that the screen is dark, so the moving screen saver plays under the lid. The screen itself came back.
+- Also: modelmanagerd is refused by our own blade-skip and launchd tries it again every second (2945 times since the start), in the dark too.
+- Not known: whether the deep rest was reached in the first 20 minutes (no reading of it from that time).
+- To do: tell WindowServer about the dark (keep the moving screen saver when lit); quiet modelmanagerd without the retries; a record of the dark time (watts, rest levels) in the kernel's log.
