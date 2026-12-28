@@ -115,6 +115,15 @@ Diagnose Mode: hold space at power-on), an Intel build of Apple's keyboard filte
 - **Chess and everything with Apple's image library** lost 12 seconds at the start through a repair of ours for old games (`metal/old_copy.h`); 0.15 seconds in a test now, and Chess opens in 2 seconds and rests.
 - **Less work for the window server's main thread** (`translator/`).
 
+**28 December 2026**, running on the laptop:
+
+- **Deep rest in the dark** (`rootprobe/screen_dark.inc`, `screen_deep.inc`, `screen_off.inc`): when the screen has been dark for 20 seconds (5 with the lid closed) it is switched off
+  completely and the chip rests deeper. 12 to 7 W by the laptop's own counter while the screen is dark; with the lid closed, 78 minutes took about 5.3 W from the battery. It is not a real
+  sleep: that is about 11 % of the (worn) battery in an hour. The deepest rest (C10) is not reached. It needs Intel's display firmware `tgl_dmc_ver2_12.bin` (linux-firmware, not included).
+- **A closed lid is quiet**: the fan stops about half a minute after it, and moving screen savers pause while the screen is off.
+- **Trackpad scrolling** (`keyboard/scroll_filter.cpp`): macOS 27's filter for it is ARM code only; without it scrolling was about ten times too fast and the setting did nothing. Now both are right.
+  The setting for the pointer's speed probably still does nothing.
+
 All findings, day by day, with what went wrong: `STATUS.md`.
 
 **The model name** programs see is the laptop's own: `SurfaceLaptopStudio1964,1` (1964 is Microsoft's model number; macOS wants the form "letters digits,digits"), by the start argument
@@ -189,10 +198,14 @@ This work stands on other people's projects and documentation. Thank you to all 
   the licences named in each file
 - Mesa's NVK (Vulkan for NVIDIA chips), built with NullMoth's patches: https://gitlab.freedesktop.org/mesa/mesa
 - hao-patcher by lythka (MIT; not included, our changes are in `hao/`): https://github.com/lythka/hao-patcher
-- Apple's IOHIDFamily source (the keyboard filter; not included): https://github.com/apple-oss-distributions/IOHIDFamily
+- Apple's IOHIDFamily source (the keyboard filter and the scrolling curves; not included): https://github.com/apple-oss-distributions/IOHIDFamily
 - Written with Claude Code; second opinions and some drafts by OpenAI's Codex and Google's Gemini (named where a file began as such a draft)
 - Linux's `intel_idle` (the rest states of Tiger Lake and when each is worth it, `rootprobe/deep_idle.h`) and i915 (the order for switching a panel's light off and on,
   and the cache table that led to the black band's likely cause), Intel Corporation and the Linux contributors: https://www.kernel.org
+- For the deep rest in the dark: Linux's i915 (display firmware, power wells, switching a panel off and on; MIT, Intel Corporation) and its power controller driver `intel_pmc_core`
+  (GPL-2.0), https://www.kernel.org; quo's ithc-linux (the touch controller): https://github.com/quo/ithc-linux
+- Linux's Surface drivers `surface_aggregator` and `surface_platform_profile` (the fan's modes, the notice that the display is off; GPL-2.0), Maximilian Luz and the linux-surface project:
+  https://github.com/linux-surface
 - Mesa's Intel driver (the same cache settings seen from the other side), MIT: https://gitlab.freedesktop.org/mesa/mesa
 - For AirDrop: Eric-AirportItlwm by Ersiter, source of 21 December (GPL-2.0; compiled by `tools/airportitlwm_build.py`, not included), which stands on itlwm by
   zxystd / OpenIntelWireless, laobamac's itlwm (https://github.com/laobamac/itlwm), OpenBSD's drivers by Stefan Sperling and others, ForbiddenItlwm and
