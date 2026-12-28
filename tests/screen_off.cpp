@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <map>
 static int wrong;
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); wrong++; } } while (0)
@@ -36,11 +37,17 @@ static bool answers() { if (reg[0x45504] & 3) __builtin_trap(); return panel_on 
 static bool blade_dpcd_read_locked(uint32_t at, uint8_t *to, uint32_t n) { if (!answers()) return false;
 	const bool ready = sink[0x600] == 1 && sink[0x101] == 0x84 && sink[0x115] == 5 && sink[0x108] == 1 && sink[0x10a] == 1 && !memcmp(sink + 0x103, "\1\2\1\2", 4);
 	if (at == 0x202 && panel_on_at) { const uint8_t p = sink[0x102]; bool cr = ready && ((p == 0x21 && sending(0)) || (p == 0x23 && sending(4))) && (p != 0x21 || !bad_trainings || !bad_trainings--);
-		uint8_t s[3] = {(uint8_t)(cr ? p == 0x23 ? 0x77 : 0x11 : 0), (uint8_t)(cr ? p == 0x23 ? 0x77 : 0x11 : 0), (uint8_t)(cr && p == 0x23)}; if (cr && p == 0x23) trained = true; memcpy(to, s, n); return true; }
+		if (!p && trained) { memcpy(to, "\x77\x77\1", n); return true; } uint8_t s[3] = {(uint8_t)(cr ? p == 0x23 ? 0x77 : 0x11 : 0), (uint8_t)(cr ? p == 0x23 ? 0x77 : 0x11 : 0), (uint8_t)(cr && p == 0x23)}; if (cr && p == 0x23) trained = true; memcpy(to, s, n); return true; }
 	memcpy(to, sink + at, n); return true; }
 static bool blade_dpcd_write_locked(uint32_t at, const uint8_t *in, uint32_t n) { if (!answers()) return false; memcpy(sink + at, in, n); return true; }
 static IOLock lock_, *blade_bl_lock = &lock_; static void (*blade_screen_deep_stop)(void); static bool blade_bl_dark = true, blade_planes_off = true;
 #include "../rootprobe/screen_deep.inc"
+typedef void *thread_t; typedef int wait_result_t; enum { KERN_SUCCESS }; static int kernel_thread_start(void (*)(void *, wait_result_t), void *, thread_t *) { return 1; } static void thread_deallocate(thread_t) {}
+static void blade_say(const char *, ...) {} static bool PE_parse_boot_argn(const char *, void *, size_t) { return false; } static void *IOMallocData(size_t n) { return malloc(n); } static void IOFreeData(void *p, size_t) { free(p); }
+static uint32_t blade_bl_slept; static int file_there, wishes;
+#include "../rootprobe/screen_dark.inc"
+extern "C" bool blade_display_file(uint8_t *to, size_t) { *to = 7; return file_there; } extern "C" int blade_rest_dark(void) { return wishes++, 0; }
+static void steps(int n) { while (n--) blade_dark_step(blade_dark_is); }
 static void lit() {
 	reg.clear(); memset(sink, 0, sizeof sink); panel_on = true; panel_on_at = 0; now_us = 9000000; panel_off_at = 0; trained = true; blade_off = {}; blade_deep_now = blade_deep_flags = blade_deep_changed = 0; bad_trainings = 0; frames_dead = false; pipe_stuck = false;
 	reg[0x70008] = 0xc0000024; reg[0x60400] = 0x8a000106; reg[0x60540] = 0x80040300; reg[0x64000] = 0x80000007; reg[0x46140] = 0x10000000; reg[0x46010] = 0xcc000000; reg[0x164280] = 0x1800; reg[0x45454] = reg[0x45444] = 3; reg[0xc7204] = 0x63;
@@ -51,6 +58,7 @@ static void lit() {
 static bool same(const std::map<uint32_t, uint32_t> &a) { bool ok = true; for (auto &[at, v] : a) if (blade_gpu_chip.read(at) != v && at != 0x70040) { printf("  %#x: %#x, was %#x\n", at, blade_gpu_chip.read(at), v); ok = false; } return ok; }
 static std::map<uint32_t, uint32_t> all() { std::map<uint32_t, uint32_t> m; for (auto &[at, v] : std::map(reg)) m[at] = blade_gpu_chip.read(at); m.erase(0x45504); return m; }
 int main() {
+	blade_dark_start(); CHECK(blade_dark_off == 20);
 	for (int crash = 0; crash < 2; crash++) {
 		lit(); blade_screen_no_sleep = false; const auto start = all();
 		CHECK(!blade_screen_deep_ask(7) && blade_off.off && !panel_on && !(reg[0x46010] >> 27 & 0x11) && !(reg[0x45454] & 2) && (reg[0x45504] & 3) == 2 && !(reg[0x70008] >> 31) && !(reg[0x45404] & 0x2a0));
@@ -67,5 +75,13 @@ int main() {
 	for (auto [at, v] : strange) { lit(); reg[at] = v; start = all(); CHECK(blade_screen_deep_ask(7) == EIO && !blade_off.off && panel_on && same(start)); }      // not as expected: nothing is touched
 	lit(); sink[0x203] = 0x70; panel_on_at = 0; start = all(); CHECK(blade_screen_deep_ask(7) == EIO && same(start));
 	lit(); CHECK(!blade_screen_deep_ask(7) && !blade_screen_deep_ask(0) && !blade_off.off && trained);
+	// it comes back at a later key if the first three tries failed
+	lit(); start = all(); CHECK(!blade_screen_deep_ask(7)); bad_trainings = 1000; blade_screen_deep_stop(); CHECK((blade_deep_flags & DEEP_BLACK) && blade_off.off); bad_trainings = 0; blade_screen_deep_stop(); CHECK(!blade_off.off && !(blade_deep_flags & DEEP_BLACK) && same(start));
+	// by itself: after 20 dark seconds, once, and never while it is lit
+	lit(); blade_bl_dark = false; steps(50); CHECK(!blade_off.off); blade_bl_dark = true; blade_bl_slept++; blade_dark_is.file = true; steps(4); CHECK(!blade_off.off); steps(1); CHECK(blade_off.off && wishes == 1); steps(100); CHECK(wishes == 1);
+	blade_screen_deep_stop(); blade_bl_dark = false; steps(1); blade_bl_dark = true; blade_bl_slept++; steps(4); CHECK(!blade_off.off); blade_bl_slept++; steps(4); CHECK(!blade_off.off); steps(2); CHECK(blade_off.off && wishes == 2); blade_screen_deep_stop();
+	lit(); blade_bl_slept++; reg[0x72008] = 1u << 31; steps(8); CHECK(!blade_off.off && blade_dark_is.pause && !blade_dark_is.failed); reg[0x72008] = 0; steps(14); CHECK(blade_off.off && wishes == 3); blade_screen_deep_stop();      // an outside monitor: asked again later
+	lit(); blade_bl_slept++; blade_dark_off = 0; steps(100); CHECK(!blade_off.off); blade_dark_off = 20; reg[0x68180] = 1u << 31; steps(20); CHECK(blade_dark_is.failed == 3 && !blade_off.off && panel_on);       // not as expected: three times, then never
+	blade_dark_is = {}; lit(); blade_bl_slept++; steps(20); CHECK(!blade_off.off && blade_dark_is.failed == 3 && !blade_dark_is.file);                    // no file
 	puts(wrong ? "WRONG" : "right"); return wrong != 0;
 }

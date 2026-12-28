@@ -51,6 +51,9 @@ blade_deep_end(void)
 	blade_gpu &g = blade_gpu_chip;
 
 	if (!blade_deep_now) {
+		if (blade_off.off && blade_off_back()) {        // it did not come back the last time: every key is another try
+			blade_deep_flags &= ~DEEP_BLACK;
+		}
 		return;
 	}
 	bool well = blade_deep_allow(0);

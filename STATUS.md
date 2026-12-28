@@ -3330,3 +3330,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Dark as it is: laptop 11.8 W, C3 57 %, nothing deeper. Screen really off: 9.7 W, still C3. Screen really off, all waits overlooked, Wi-Fi link at rest: 6.7 W, chip 3.6 W, C6 16 %, C8 14 %, C9 12 %. Both are needed: the waits alone had not helped before.
 - The screen came back three times, picture right (owner pressed Return). How many tries it took is unknown: tools/deep_words.py still read 48 words of 56 and failed, so the automatic restart on a black screen would not have worked either; only the Return key watched. Corrected, with a test.
 - S0ix still 0: C10 not reached.
+
+### Kernel lqh8s88f: the dark laptop rests deeply by itself (28 December; built, all checks passed, not started)
+- Second run of sleep_why.sh on mr8loox8 (898 s after the start, 44 degrees): the screen came back 6 of 6 times at the first try, about 106 ms, DC5 and DC6 entered. As it is 12.1 W; screen off and touch overlooked 10.3 W, C3; touch and Wi-Fi port overlooked and the Wi-Fi link at rest 7.0 W, C6 19 % C8 13 % C9 12 %; USB or all overlooked besides: no better.
+- uuid FB77553E-8DA1-3E55-869D-EC402DCD55E1. rootprobe/screen_dark.inc: after debug.blade_dark_off (20) dark seconds the screen is really off and those two wishes are overlooked; light ends it; not in Diagnose Mode (-v), not with an outside monitor; three failures and it stops until the next start; a screen that did not come back is tried again at every key. The firmware file: /System/Volumes/Preboot/blade-display-firmware, put there by the installer, checked by the kernel.
+- Test: tools/dark_now.sh (build/dark-now.txt).

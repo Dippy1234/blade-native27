@@ -4,7 +4,7 @@ export DYLD_SHARED_CACHE_DIR=/System/Volumes/Preboot/Cryptexes/OS/System/Library
 #   sudo bash tools/install_main.sh --check  looks only
 #   sudo bash tools/install_main.sh          sudo bash tools/install_main.sh --undo    the kernel that was there before
 # Writes MAC.EFI, FLAT.BIN and last the start-up menu (BOOTX64.EFI) on the laptop's start-up partition (disk0s1), which has room for one kernel only: 27.2.1 then starts
-# from the stick. So the stick is read and checked first. On the Preboot volume it writes one file, blade-cs4k, and it renews
+# from the stick. So the stick is read and checked first. On the Preboot volume it writes two files, blade-cs4k and blade-display-firmware, and it renews
 # the script of the job that prepares ARM apps, if that is installed. The rest of the macOS volumes and the firmware settings are not touched.
 set -euo pipefail
 stop() { echo; echo "STOPPED: $1"; exit 1; }
@@ -76,6 +76,12 @@ cs4k="${test:+$test/preboot/blade-cs4k}"; cs4k="${cs4k:-/System/Volumes/Preboot/
 if [ -n "${cs4k_sum:-}" ] && ! same "$cs4k" "$cs4k_sum"; then
   if cp "$new/blade-cs4k" "$cs4k.new" && chmod 644 "$cs4k.new" && sync && same "$cs4k.new" "$cs4k_sum" && mv -f "$cs4k.new" "$cs4k"; then echo "   The checksums for a quick start are in place."
   else rm -f "$cs4k.new" 2>/dev/null || true; echo "   NOTE: the checksums file could not be written: the laptop starts, but not faster. Tell Claude."; fi
+fi
+# Intel's display firmware, for the deep rest of a dark screen (rootprobe/screen_dark.inc). Without it the screen only goes dark, as before.
+fw_sum=3c013ef0ad96ba73aee8e5bd04a8e27cc9b1c6e9183b1a83ce124485f325afca; fw="$build/display-firmware/tgl_dmc_ver2_12.bin"; fw_to="$(dirname "$cs4k")/blade-display-firmware"
+if [ "$mode" != --undo ] && [ -f "$fw" ] && ! same "$fw_to" "$fw_sum"; then
+  if same "$fw" "$fw_sum" && cp "$fw" "$fw_to.new" && chmod 644 "$fw_to.new" && sync && same "$fw_to.new" "$fw_sum" && mv -f "$fw_to.new" "$fw_to"; then echo "   The display firmware for the deep rest is in place."
+  else rm -f "$fw_to.new" 2>/dev/null || true; echo "   NOTE: the display firmware could not be written: the dark laptop saves less. Tell Claude."; fi
 fi
 # The job that prepares ARM apps (tools/ready_apps.sh put it there): its newer script, which does not read everything again at each start.
 net="${test:+$test/dotnet}"; net="${net:-/Library/Application Support/Blade/dotnet}"                 # Microsoft's compiler for apps with .NET (Rhino), used by that job

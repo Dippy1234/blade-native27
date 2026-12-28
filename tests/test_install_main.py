@@ -86,4 +86,11 @@ class InstallMain(unittest.TestCase):
         (j.parent/'blade-cs4k').write_bytes(b'sums');code,out=self.run_it();self.assertEqual(code,0,out);self.assertIn('NOTE',out);self.assertEqual(self.files(),self.NEW)    # no such volume: the kernel still goes on
         (self.d/'preboot').mkdir();code,out=self.run_it();self.assertEqual(code,0,out)                                     # the kernel is there already, the file is not
         self.assertEqual([x.name for x in (self.d/'preboot').iterdir()],['blade-cs4k']);self.assertEqual((self.d/'preboot/blade-cs4k').read_bytes(),b'sums')
+class DisplayFirmware(unittest.TestCase):
+    setUp=InstallMain.setUp;run_it=InstallMain.run_it
+    def test_firmware_for_the_dark_screen(self):
+        real=Path(__file__).resolve().parent.parent/'build/display-firmware/tgl_dmc_ver2_12.bin'
+        if not real.exists():self.skipTest('no firmware file')
+        d=self.d/'build/display-firmware';d.mkdir();(self.d/'preboot').mkdir(exist_ok=True);(d/real.name).write_bytes(b'damaged')
+        code,out=self.run_it();self.assertEqual(code,0,out);self.assertIn('NOTE: the display firmware',out);self.assertFalse((self.d/'preboot/blade-display-firmware').exists())
 if __name__=='__main__':unittest.main()

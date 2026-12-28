@@ -287,7 +287,7 @@ blade_off_back(void)
 	for (uint32_t i = 0; i < 3 && !well; i++) {
 		blade_off_said[1] = i + 1;
 		well = blade_off_try_back();
-		if (!well && i < 2) {                   // from the beginning, the panel's power too
+		if (!well) {                            // from the beginning, the panel's power too; after the last one a later key begins there
 			blade_off_set(OFF_CONF, OFF_TOP, 0);
 			(void)blade_off_wait(OFF_CONF, OFF_NEXT, 0, 100);
 			blade_off_set(OFF_FUNC, OFF_TOP, 0);

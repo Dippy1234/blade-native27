@@ -111,3 +111,21 @@ out:
 	    good ? "checksums taken from the file" : why);
 	return good;
 }
+
+/* Intel's display firmware for the dark screen (screen_dark.inc). The installer puts it there; it is not part of this kernel. */
+#define BLADE_DISPLAY_FILE "/System/Volumes/Preboot/blade-display-firmware"
+extern bool blade_display_file(uint8_t *to, size_t size);
+bool
+blade_display_file(uint8_t *to, size_t size)
+{
+	static const char wanted[] = "3c013ef0ad96ba73aee8e5bd04a8e27cc9b1c6e9183b1a83ce124485f325afca";
+	uint8_t sum[32];
+	vnode_t vp = NULLVP;
+
+	if (!blade_cs4k_wanted(wanted, sum) || vnode_lookup(BLADE_DISPLAY_FILE, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_kernel()) != 0) {
+		return false;
+	}
+	const bool good = vnode_isreg(vp) && blade_cs4k_read(vp, to, size, 0) && blade_cs4k_sum_is(to, size, sum);
+	vnode_put(vp);
+	return good;
+}

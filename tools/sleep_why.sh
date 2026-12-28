@@ -7,7 +7,8 @@ sysctl -n debug.blade_screen_deep >/dev/null 2>&1 || { echo "STOPPED: the new ke
 fw=build/display-firmware/tgl_dmc_ver2_12.bin
 [ "$(shasum -a 256 "$fw" 2>/dev/null | cut -d' ' -f1)" = 3c013ef0ad96ba73aee8e5bd04a8e27cc9b1c6e9183b1a83ce124485f325afca ] || { echo "STOPPED: the display firmware file is missing or changed"; exit 1; }
 out=build/sleep-why.txt; PY="$(eval echo "~$(stat -f %Su build)")/.local/share/uv/python/cpython-3.12.16-macos-x86_64-none/bin/python3.12"; T="$(mktemp -d)"
-back() { trap - EXIT; sysctl debug.blade_screen_deep=0 >/dev/null; sysctl debug.blade_rest_try=0 >/dev/null; caffeinate -u -t 2; rm -rf "$T"; }
+after="$(sysctl -n debug.blade_dark_off 2>/dev/null || echo 0)"; sysctl debug.blade_dark_off=0 >/dev/null 2>&1      # by hand here, not by itself
+back() { trap - EXIT; sysctl debug.blade_dark_off="$after" >/dev/null 2>&1; sysctl debug.blade_screen_deep=0 >/dev/null; sysctl debug.blade_rest_try=0 >/dev/null; caffeinate -u -t 2; rm -rf "$T"; }
 trap back EXIT; trap 'exit 1' INT TERM HUP
 used() { ps -axo time,comm | awk '/\/WindowServer$/{split($1,t,":"); print t[1]*60+t[2]; exit}'; }
 numbers() { sysctl -b debug.blade_power | perl -e 'local $/; print join(" ", unpack("Q<*", <STDIN>))'; }

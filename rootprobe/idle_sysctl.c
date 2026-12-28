@@ -306,6 +306,40 @@ blade_rest_lit(void)                                     // backlight.inc: the s
 	}
 }
 static int
+rest_ask(uint32_t want)
+{
+	int error = rest_ready();
+
+	if (error) {
+		return error;
+	}
+	if (!rest_lock) {
+		static int once;
+		if (__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) {
+			return EBUSY;
+		}
+		rest_group = lck_grp_alloc_init("blade-rest", LCK_GRP_ATTR_NULL);
+		__atomic_store_n(&rest_lock, lck_mtx_alloc_init(rest_group, LCK_ATTR_NULL), __ATOMIC_RELEASE);
+	}
+	lck_mtx_lock(rest_lock);
+	if (want && !blade_screen_is_dark()) {
+		error = EBUSY;                           // under the lock: the light coming on waits for it and then ends the trial
+	} else {
+		rest_set(want);
+	}
+	lck_mtx_unlock(rest_lock);
+	return error;
+}
+// The touch screen (21) and the Wi-Fi port (1): enough for the deep states, measured 28 December 2026. screen_dark.inc
+int blade_rest_dark(void);
+int
+blade_rest_dark(void)
+{
+	return rest_ask(1 << 21 | 1 << 1 | TRY_WIFI);
+}
+extern unsigned int blade_dark_off;
+SYSCTL_UINT(_debug, OID_AUTO, blade_dark_off, CTLFLAG_RW | CTLFLAG_LOCKED, &blade_dark_off, 0, "seconds until a dark screen is really off");
+static int
 blade_rest_try_sysctl SYSCTL_HANDLER_ARGS
 {
 #pragma unused(arg1, arg2, oidp)
@@ -321,25 +355,7 @@ blade_rest_try_sysctl SYSCTL_HANDLER_ARGS
 	if ((uint32_t)value & ~(uint32_t)(TRY_WISHES | TRY_TOUCH | TRY_WIFI)) {
 		return EINVAL;
 	}
-	if ((error = rest_ready())) {
-		return error;
-	}
-	if (!rest_lock) {
-		static int once;
-		if (__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) {
-			return EBUSY;
-		}
-		rest_group = lck_grp_alloc_init("blade-rest", LCK_GRP_ATTR_NULL);
-		__atomic_store_n(&rest_lock, lck_mtx_alloc_init(rest_group, LCK_ATTR_NULL), __ATOMIC_RELEASE);
-	}
-	lck_mtx_lock(rest_lock);
-	if (value && !blade_screen_is_dark()) {
-		error = EBUSY;                           // under the lock: the light coming on waits for it and then ends the trial
-	} else {
-		rest_set((uint32_t)value);
-	}
-	lck_mtx_unlock(rest_lock);
-	return error;
+	return rest_ask((uint32_t)value);
 }
 SYSCTL_PROC(_debug, OID_AUTO, blade_rest_try, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, blade_rest_try_sysctl, "I", "dark screen: whose wishes the power controller overlooks");
 

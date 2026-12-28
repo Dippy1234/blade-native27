@@ -38,7 +38,10 @@ static void blade_publish_display(bool metal)
     if (metal && blade_pointer_start(&pointer)) nub->setProperty("BladePointer", (void *)&pointer, sizeof(pointer));   // the driver takes it away
     blade_backlight_calls backlight;
     if (metal && blade_backlight_start(&backlight)) nub->setProperty("BladeBacklight", (void *)&backlight, sizeof(backlight));
-    if (metal) blade_screen_rest_start();
+    if (metal) {
+        blade_screen_rest_start();
+        blade_dark_start();
+    }
     uint64_t (*vbl)(uint64_t, bool) = nullptr;
     if (metal && blade_vbl_start(&vbl)) nub->setProperty("BladeVBL", (void *)&vbl, sizeof(vbl));
     const uint8_t *edid = metal ? blade_panel_start() : nullptr;
