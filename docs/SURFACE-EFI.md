@@ -19,10 +19,10 @@ So a ready EFI folder from someone else would not start your laptop even if it c
 
 ## What can be downloaded: our own drivers
 
-[Surface Laptop Studio kexts, 23 December 2026](https://github.com/Dippy1234/blade-native27/releases/tag/surface-kexts-20261223), GPL-2.0, made from this source:
+[Surface Laptop Studio kexts, 28 December 2026](https://github.com/Dippy1234/blade-native27/releases/tag/surface-kexts-20261228), GPL-2.0, made from this source with `tools/pack_kexts.py`:
 
 - BladeBattery (battery and fan) and BladeLight (light sensor) need BigSurface. They may work with Intel macOS 26 under OpenCore; **nobody has tried that**.
-- BladeCamera, BladeLid, BladeTouch and BladeBluetooth do nothing useful without this project's kernel.
+- BladeCamera, BladeLid, BladeTouch, BladeBluetooth and BladeThunder (the dock) do nothing useful without this project's kernel.
 
 They were tried on one laptop only. Have a start-up USB stick ready and add one at a time.
 

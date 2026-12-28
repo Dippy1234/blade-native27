@@ -7,6 +7,11 @@
 A source-built Apple XNU kernel (xnu-12377, Intel) that starts macOS 27 (27.2.1 and 27.3.1) directly on the hardware: no
 OpenCore, no Linux and no virtual machine underneath.
 
+
+**Want this on your own Surface Laptop Studio?** Open this folder in Claude Code: it reads [`CLAUDE.md`](CLAUDE.md), a guide from the first check (`bash tools/new_laptop.sh`, only looks) to the first start.
+There is no ready installer: the kernel holds Apple's drivers, which may not be passed on, so everybody builds it from their own macOS. Nobody has done it on a second laptop yet, and some steps
+still have no recipe; the guide names them. Our own drivers are ready to download under [releases](https://github.com/Dippy1234/blade-native27/releases).
+
 ## What works and what does not
 
 Surface Laptop Studio 2021 with macOS 27.3.1, as of 27 December 2026. One laptop, one tester.

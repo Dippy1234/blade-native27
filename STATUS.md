@@ -3407,3 +3407,7 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 
 ### Kernel wv_cj7ea: the two Thunderbolt ports rest too (28 December; built, all checks passed, not started)
 - uuid CA322F9F-FA45-389E-933F-69557D4B14D5. Their first 256 bytes of settings are given back after the rest; debug.blade_rest_ports counts how many words. Test as before: tools/sleep_ports.sh, now with the graphics part's sleep in each part. By hand only.
+
+### For other owners of the same laptop (28 December)
+- The owner asked for everything another Surface Laptop Studio needs. Published: CLAUDE.md (guide), tools/new_laptop.sh (looks only), outside/xnulinux (two GPL build scripts the build needs), our seven drivers of wv_cj7ea as a release (tools/pack_kexts.py). Not published: FLAT.BIN (Apple's drivers), MAC.EFI (this disk's identifiers, Apple's logo). Never tried on a second laptop; three inputs have no recipe yet.
+- wv_cj7ea runs (uuid read on 28 December); its dark test is still to come.
