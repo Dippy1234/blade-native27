@@ -22,7 +22,7 @@ static uint32_t blade_flip_across, blade_flip_down;
 enum : uint32_t { TAKE_AT = 0x90000000, TAKE_STEP = 0x2000000, TAKE_PLACES = 4, TAKE_OLD = 120 };
 static struct { IOMemoryDescriptor *memory; uint64_t base, bytes; uint32_t used; } blade_taken[TAKE_PLACES];
 static uint32_t blade_taken_shown;
-extern "C" { unsigned int blade_panel_direct, blade_early_done; }
+extern "C" { unsigned int blade_panel_direct, blade_early_done, blade_pictures_shown; }     // the last counts up: speed_auto.h
 
 // The chip's live address can change to the one it was told at any moment: neither is free.
 static uint8_t *
@@ -85,6 +85,7 @@ blade_flip_show(void)
 {
 	__asm__ volatile("mfence" ::: "memory");
 	blade_flip_told = blade_flip_drawing;
+	blade_pictures_shown++;
 	blade_gpu_chip.write(0x70188, blade_flip_across * 4 / 64);              // waits in the chip for the address
 	blade_gpu_chip.write(0x7019c, blade_flip_told);
 	blade_supply_check();
@@ -141,6 +142,7 @@ blade_flip_take(void *from, uint64_t base, uint32_t across, uint32_t down, uint6
 		place = oldest;
 	}
 	blade_taken[place].used = ++blade_taken_shown;
+	blade_pictures_shown++;
 	__asm__ volatile("mfence" ::: "memory");
 	blade_flip_told = TAKE_AT + place * TAKE_STEP;
 	g.write(0x70188, (uint32_t)(row / 64));

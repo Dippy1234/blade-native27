@@ -160,6 +160,7 @@ blade_speed_set(int value)
 /* debug.blade_speed_auto 1 (boot-arg blade-speed-auto=1, never in Diagnose Mode): speed_auto.h decides. Setting debug.blade_speed by hand ends it. */
 #include "speed_auto.h"
 extern unsigned int blade_busy_processors(void);        /* threads.c */
+extern unsigned int blade_pictures_shown;               /* flip.inc */
 unsigned int blade_speed_auto;
 extern bool blade_charger_in(void);             /* probe.inc */
 
@@ -169,8 +170,9 @@ blade_speed_thread(__unused void *parameter, __unused wait_result_t result)
 	static int wake;
 	static struct blade_speed_auto state;
 	uint32_t turn = 0, eax = 6, ebx = 0, ecx = 0, edx = 0;
-	bool charger = false;
+	bool charger = false, no_burst = false;
 	int last = 0;
+	unsigned shown = blade_pictures_shown;
 
 	__asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
 	const bool sensor = (eax & (1u << 6)) != 0;
@@ -195,14 +197,22 @@ blade_speed_thread(__unused void *parameter, __unused wait_result_t result)
 			const unsigned limit = (unsigned)(target >> 16) & 0xff, below = (unsigned)(status >> 16) & 0x7f;
 			degrees = limit < 80 || limit > 115 || below + 10 > limit ? 0 : limit - below;
 		}
-		const int wanted = blade_speed_step(&state, busy, degrees, charger);
+		const unsigned pictures = blade_pictures_shown - shown;
+		shown += pictures;
+		const int wanted = blade_speed_step(&state, busy, degrees, charger, no_burst ? 0 : pictures);
 		if (wanted != last && blade_speed_auto) {
 			if (blade_speed_set(wanted) != 0) {
+				if (wanted == BLADE_SPEED_MOVING) {     /* a chip that does not reach it */
+					no_burst = true;
+					continue;
+				}
 				blade_say("blade-speed: the chip refuses %d, the automatic is off\n", wanted);
 				blade_speed_auto = 0;
 				continue;
 			}
-			blade_say("blade-speed: %d (%u busy, %u degrees, charger %d)\n", wanted, busy, degrees, charger);
+			if (wanted != BLADE_SPEED_MOVING && last != BLADE_SPEED_MOVING) {       /* not each drag */
+				blade_say("blade-speed: %d (%u busy, %u degrees, charger %d)\n", wanted, busy, degrees, charger);
+			}
 			last = wanted;
 		}
 		(void)tsleep(&wake, PWAIT, "bladespeed", hz / 4);

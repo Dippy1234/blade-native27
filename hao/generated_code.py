@@ -2748,3 +2748,45 @@ edit('src/translate/a64_regs.c',
         if ((e & BOTH) && depth < 4 && walk(fetch, ctx, pc + (uint64_t)off, depth + 1, budget) == YES) return YES;
 '''),
 ('    return walk(fetch, ctx, entry, 0, &budget);','    return walk(fetch, ctx, entry, 0, &budget) == YES;'))
+
+# --- Checks made at every call into Intel code (28 December 2026, a sample of WindowManager while a window moves: 7 % and 3 % of its time).
+# "Is one of nine registers a Swift object of the program?": the filter had 65536 places for up to 32768 objects that never leave it, so in a program that has run for
+# a while up to 4 of 10 other addresses passed and were looked up in a table of a megabyte. Eight times the places (64 KB, only in programs with such objects), and the
+# nine range checks without a branch each.
+edit('src/bridge/swift/swiftobjects.c',
+('static uint64_t object_bits[1024];\n','static uint64_t object_bits[8192];\n'),
+('0x9E3779B97F4A7C15ull) >> 48); }\nstatic size_t hash','0x9E3779B97F4A7C15ull) >> 45); }\nstatic size_t hash'),
+('''    for (int k = 0; k < 8; k++)
+        if (maybe_object(t->cpu.x[k], lo, hi)) prepare(t, t->cpu.x[k]);
+    if (maybe_object(t->cpu.x[20], lo, hi)) prepare(t, t->cpu.x[20]);   /* native swiftself is outside the C argument mask */
+''','''    if (lo > hi) return;
+    uint64_t span = hi - lo;
+    unsigned in = 0;
+    for (unsigned k = 0; k < 8; k++) in |= (unsigned)((t->cpu.x[k] - lo <= span) & !(t->cpu.x[k] & 7)) << k;
+    in |= (unsigned)((t->cpu.x[20] - lo <= span) & !(t->cpu.x[20] & 7)) << 20;   /* native swiftself is outside the C argument mask */
+    for (; in; in &= in - 1) {
+        uint64_t a = t->cpu.x[__builtin_ctz(in)];
+        if (maybe_object(a, lo, hi)) prepare(t, a);
+    }
+'''))
+# "Is the target one of the functions that copy Swift values?": nearly always no. 4 KB of bits answer that before the table is asked. A bit is set before its entry shows.
+edit('src/bridge/swift/swiftvalue.c',
+('static hao_gmap witness_pcs = HAO_GMAP_INIT(2, 1, 8, 16);\n','''static hao_gmap witness_pcs = HAO_GMAP_INIT(2, 1, 8, 16);
+static uint64_t witness_filter[512];
+static inline unsigned witness_bit(uint64_t pc) { return (unsigned)((pc * 0x9E3779B97F4A7C15ull) >> 49); }
+'''),
+('    if (fresh) { e[1] = 1ull << slot; hao_gmap_publish1(&witness_pcs,e,pc); }\n','''    if (fresh) {
+        unsigned b = witness_bit(pc);
+        __atomic_fetch_or(&witness_filter[b >> 6],1ull << (b & 63),__ATOMIC_RELEASE);
+        e[1] = 1ull << slot; hao_gmap_publish1(&witness_pcs,e,pc);
+    }
+'''),
+('''    hao_cpu *c = &t->cpu;
+    const uint64_t *e = hao_gmap_get1(&witness_pcs,pc);
+    if (!e) return false;
+''','''    unsigned b = witness_bit(pc);
+    if (!(__atomic_load_n(&witness_filter[b >> 6],__ATOMIC_ACQUIRE) >> (b & 63) & 1)) return false;
+    hao_cpu *c = &t->cpu;
+    const uint64_t *e = hao_gmap_get1(&witness_pcs,pc);
+    if (!e) return false;
+'''))

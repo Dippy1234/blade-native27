@@ -3271,3 +3271,10 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 ### 28 December: what WindowManager does while a window moves (sample of 1734 busy moments, 6ymuroto)
 - 48 % translator (20 the call path itself, 16 argument checks, 12 Swift values; the largest single function, hao_swift_objects_args, 7 %), 27 % Intel libraries, 24 % translated code. Even a translator without any cost would only halve it.
 - Next: `sudo bash tools/speed_moves.sh`, the same movement at 3.3 to 4.8 GHz (speed_auto.h speeds up only after 4 s of two busy processors, so a short drag stays at 3.3).
+- Measured with tools/speed_moves.sh at 1600x1067 (app-moved window): 3.3 GHz 55 pictures a second, 3.8 61, 4.3 67, 4.8 67. 1200 wide at the automatic speed: 81 to 83.
+
+### Kernel q_cgrvft, 28 December (built and checked, not started yet)
+- Speed burst: while at least 32 pictures a second are shown and two processors are busy, up to 4.3 GHz, for 20 s at most until the picture stood still for a second. Not on the battery, not when hot (speed_auto.h, tests/test_speed.py).
+- Translator out30: two checks at every call into Intel code: registers 59-97 -> 19-25 ns, "copies Swift values?" 22.5 -> 4.5 ns (alone, build/slow/checks.c). Expected 5 to 7 % less work for WindowManager; not measured there yet.
+- Checked: 28 translator tests on this build, Tips, Weather, Clock and Passwords opened on it, 85 kernel tests, 16721 patch places, four sums. 1208 ARM programs prepared ahead, 1 failed (not looked at).
+- To do after the start: drag with `build/tools-bin/turn-time pictures 10` (before 49 to 60); fan and heat during a drag.

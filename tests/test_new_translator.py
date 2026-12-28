@@ -1,7 +1,7 @@
 """Our own build of the translator (hao/generated_code.py): small ARM programs run by build/new-translator, started the normal way."""
 import os,plistlib,subprocess,sys,tempfile,unittest
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[1];NEW=ROOT/'build/new-translator'
+ROOT=Path(__file__).resolve().parents[1];NEW=Path(os.environ.get('BLADE_TRANSLATOR',ROOT/'build/new-translator')).resolve()
 sys.path.insert(0,str(ROOT/'tests'))
 from test_translator_fix import COUNTS,SDK,TOOLS,library,program
 ENV={**os.environ,'DYLD_LIBRARY_PATH':str(NEW)}
