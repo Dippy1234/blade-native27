@@ -3379,3 +3379,4 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - Lid closed 15:31:16, under 3 minutes after the start, fan in mode 3 until then, 45 degrees, battery. "Display off" taken by the controller 0.4 s after the lid, mode 2 at 0.5 s, fan 0 at 28.6 s (read every 5 s; z7ki6r4l: about 95 s). Lid open 15:34:25: "display on" taken after 0.2 s, mode 1.
 - The dark 185 s: 6.0 W, C8 27 %, C9 28 % (before: 13 and 10): the chip rests deeper; whether the notice does it is not proven.
 - Goal 15 s not reached. Next: the same from mode 1 and cool, before anything is built. Then perhaps the fan's own profile (group 5, command 0x0e, 1: battery saver; not known on this model) or D0 exit (0x33).
+- The owner skipped the second fan test (28 December): parked at 29 s. The log keeps every lid closing.
