@@ -3374,3 +3374,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - zcjl28mx (lid closed 15:12:10 to 15:18:12, 2 minutes after the start): deep rest 7 s after the lid, 7.0 W over 355 s, keys, trackpad and all else worked. No "display off" line: sysctl_root() refuses a driver every setting without CTLFLAG_KERN, and debug.blade_dark_alone had none. The tests before did not cover it.
 - 156bnjhy, uuid 00B0199E-B314-3EAE-9001-A3B8DFA34635: the flag set (seen in the finished kernel), a test for it, a log line "the kernel's word about the lid: readable"; quiet begins below 50 degrees and ends at a mean of 58 or one reading of 75.
 - Not known still: whether the controller stops the fan sooner.
+
+### 156bnjhy: the fan stands still 29 s after the lid (28 December, runs)
+- Lid closed 15:31:16, under 3 minutes after the start, fan in mode 3 until then, 45 degrees, battery. "Display off" taken by the controller 0.4 s after the lid, mode 2 at 0.5 s, fan 0 at 28.6 s (read every 5 s; z7ki6r4l: about 95 s). Lid open 15:34:25: "display on" taken after 0.2 s, mode 1.
+- The dark 185 s: 6.0 W, C8 27 %, C9 28 % (before: 13 and 10): the chip rests deeper; whether the notice does it is not proven.
+- Goal 15 s not reached. Next: the same from mode 1 and cool, before anything is built. Then perhaps the fan's own profile (group 5, command 0x0e, 1: battery saver; not known on this model) or D0 exit (0x33).
