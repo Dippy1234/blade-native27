@@ -3262,3 +3262,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 ### 28 December, 01:07: 6ymuroto (2818C268) RUNS: 118 to 120 real pictures a second in all four directions and upright at 1200, 1440, 1600 and 1800 wide
 - Counted with tools/inside_test.m (movement inside a window, like scrolling), 2.2 s each, no switch files. 1920x1280 only 71 (83 before): the chip needs 8.5 ms and the copy 1.9 ms, one after the other, against 8.3 ms a refresh.
 - Not measured: dragging a window by hand. A program that moves its own window: still about 75 (WindowManager, translated).
+
+### 28 December, 01:20: dragging a window by hand is NOT at 120 yet (owner's own counts on 6ymuroto)
+- 1920x1280: 50 to 60 pictures a second in steady dragging, WindowManager at 92 to 100 % of a core, WindowServer 82 to 95 %. 1600x1067: 49 over 10 s (pauses included). So the size is not what holds dragging back; WindowManager, translated, very likely is.
+- Not tried: the same with macOS's window snapping switched off (System Settings, Desktop & Dock, Windows).
+- The owner is content with the present state; it stays installed. Next: hao's bridging in WindowManager (certified_patches, hao_thunk_native_args_mask, hao_swift_witness_native), then 1920x1280, then the time a turn takes (1.3 s).
