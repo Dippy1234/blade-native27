@@ -56,7 +56,7 @@ fanStep(FanPolicy &p, uint32_t degrees)
 
 // The lid is closed and no screen is lit: the owner wants silence within 15 seconds. The controller is told so (BladeFan.cpp) unless the laptop is warm:
 // a bag is no place for a silent hot laptop. The controller keeps its own limits, and the processor its own.
-enum { kQuietUntil = 55, kQuietAtOnce = 75, kQuietAgain = 47 };
+enum { kQuietUntil = 58, kQuietAtOnce = 75, kQuietBelow = 50 };         // begins below 50 now, ends at a mean of 58 or one reading of 75
 static inline bool
 fanQuiet(bool quiet, bool shut, uint32_t degrees, uint32_t smooth)
 {
@@ -64,5 +64,5 @@ fanQuiet(bool quiet, bool shut, uint32_t degrees, uint32_t smooth)
 	if (!shut || degrees == 0 || degrees >= kQuietAtOnce) {
 		return false;
 	}
-	return quiet ? t < kQuietUntil : t < kQuietAgain;
+	return t < kQuietUntil && (quiet || degrees < kQuietBelow);
 }

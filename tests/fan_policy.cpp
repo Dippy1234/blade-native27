@@ -30,7 +30,7 @@ int main() {
 	printf("%u ", run(0, 1));       // no temperature: more air
 	run(95, 10);
 	printf("%u\n", run(0, 1));      // and never less
-	// lit; closed and cool; it stays quiet at 50; warm; not again at 50; no temperature; again at 46; one hot reading; closed but warm
-	printf("%d %d %d %d %d %d %d %d %d\n", fanQuiet(false, false, 40, 400), fanQuiet(false, true, 42, 420), fanQuiet(true, true, 50, 500), fanQuiet(true, true, 56, 550), fanQuiet(false, true, 50, 500),
-	    fanQuiet(true, true, 0, 0), fanQuiet(false, true, 46, 460), fanQuiet(true, true, 75, 480), fanQuiet(false, true, 50, 520));
+	// lit; closed and cool; it stays quiet at 57; a mean of 58; not again at 50; no temperature; again at 49 though the mean is 55; one hot reading; the mean still warm
+	printf("%d %d %d %d %d %d %d %d %d\n", fanQuiet(false, false, 40, 400), fanQuiet(false, true, 42, 420), fanQuiet(true, true, 57, 570), fanQuiet(true, true, 56, 580), fanQuiet(false, true, 50, 500),
+	    fanQuiet(true, true, 0, 0), fanQuiet(false, true, 49, 550), fanQuiet(true, true, 75, 480), fanQuiet(false, true, 45, 590));
 }

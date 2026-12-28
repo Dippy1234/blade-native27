@@ -55,6 +55,7 @@ class BladeFan : public IOService {
 	uint32_t fSent = 0, fRound = 0, fFailed = 0, fSpeedMissed = 0;
 	bool fListed = false, fQuiet = false, fToldOff = false, fStill = false;
 	bool fWasQuiet = false;
+	int fNoNews = -1;
 	uint32_t fShut = 0, fTold = 0, fSecond = 0, fAgain = 0;
 	bool display(bool on);
 	void quiet(uint32_t heat);
@@ -186,7 +187,13 @@ BladeFan::quiet(uint32_t heat)
 {
 	int alone = 0;
 	size_t size = sizeof(alone);
-	const bool shut = sysctlbyname("debug.blade_dark_alone", &alone, &size, nullptr, 0) == 0 && alone == 2;
+	const int error = sysctlbyname("debug.blade_dark_alone", &alone, &size, nullptr, 0);
+	const bool shut = error == 0 && alone == 2;
+
+	if (error != fNoNews) {
+		fNoNews = error;
+		IOLog("blade-fan: the kernel's word about the lid: %s (%d)\n", error ? "NOT readable" : "readable", error);
+	}
 
 	fShut = shut ? fShut + 1 : 0;
 	if (!shut) {

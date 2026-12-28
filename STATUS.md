@@ -3369,3 +3369,8 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - NOT KNOWN: whether the controller stops the fan sooner for either; how keys and trackpad behave in the second after opening. The driver logs "the fan stands still, N s after the lid".
 - Credit: Linux surface_aggregator (controller.c, core.c), surface_platform_profile.c.
 - WindowServer in the dark: under 1 % until the screen saver starts, then about 9.5 %; cause not found.
+
+### zcjl28mx ran; the notice was never sent; corrected kernel 156bnjhy (28 December; built, all checks passed, not started)
+- zcjl28mx (lid closed 15:12:10 to 15:18:12, 2 minutes after the start): deep rest 7 s after the lid, 7.0 W over 355 s, keys, trackpad and all else worked. No "display off" line: sysctl_root() refuses a driver every setting without CTLFLAG_KERN, and debug.blade_dark_alone had none. The tests before did not cover it.
+- 156bnjhy, uuid 00B0199E-B314-3EAE-9001-A3B8DFA34635: the flag set (seen in the finished kernel), a test for it, a log line "the kernel's word about the lid: readable"; quiet begins below 50 degrees and ends at a mean of 58 or one reading of 75.
+- Not known still: whether the controller stops the fan sooner.
