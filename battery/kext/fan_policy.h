@@ -53,3 +53,16 @@ fanStep(FanPolicy &p, uint32_t degrees)
 	}
 	return p.mode;
 }
+
+// The lid is closed and no screen is lit: the owner wants silence within 15 seconds. The controller is told so (BladeFan.cpp) unless the laptop is warm:
+// a bag is no place for a silent hot laptop. The controller keeps its own limits, and the processor its own.
+enum { kQuietUntil = 55, kQuietAtOnce = 75, kQuietAgain = 47 };
+static inline bool
+fanQuiet(bool quiet, bool shut, uint32_t degrees, uint32_t smooth)
+{
+	const uint32_t t = smooth / 10;
+	if (!shut || degrees == 0 || degrees >= kQuietAtOnce) {
+		return false;
+	}
+	return quiet ? t < kQuietUntil : t < kQuietAgain;
+}

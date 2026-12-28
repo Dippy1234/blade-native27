@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // BladeFan: more air when the processor is hot. The Surface's controller runs the fan itself; macOS can only tell it which of four
 // modes to be in, as Linux does on this model (surface_platform_profile.c, MSHW0123). The fan's speed is never set directly.
+// Under a closed lid with no screen lit it is told what Linux tells it before a sleep: the display is off (aggregator/controller.c, group 1, commands 0x15 and
+// 0x16; an answer of 0 is yes), and the battery mode. When the lid opens, or it gets warm, the display is on again: then keys and trackpad report as before.
 // Every five seconds: read the processor's temperature, choose the mode (fan_policy.h), send it when it changes.
+//   sudo sysctl debug.blade_fan_quiet=N   0: not quiet under the lid, 1: the battery mode only, 2: the display notice only, 3: both
 //   Boot argument blade-fan=0: it stays away.     sudo sysctl debug.blade_fan_held=N   0: by temperature, 1 to 4: this mode always
 #include <TargetConditionals.h>
 #undef TARGET_OS_OSX
@@ -13,6 +16,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/sysctl.h>
 #include "fan_policy.h"
+extern "C" int sysctlbyname(const char *name, void *old, size_t *oldSize, void *replace, size_t size);  // the kernel's own (Libkern.exports); the header hides it
 
 // Group, target (1: the controller), instance, command, what to send, its length; then where the answer goes.
 class SurfaceSerialHubDriver : public IOService {
@@ -22,10 +26,12 @@ public:
 	    UInt8 *answer, UInt16 room, UInt16 *length);
 };
 
-enum { kHeat = 0x03, kModeGet = 0x02, kModeSet = 0x03, kFan = 0x05, kFanSpeed = 0x01 };
+enum { kHeat = 0x03, kModeGet = 0x02, kModeSet = 0x03, kFan = 0x05, kFanSpeed = 0x01, kSystem = 0x01, kDisplayOff = 0x15, kDisplayOn = 0x16 };
+enum { kQuietMode = 1, kQuietNotice = 2 };
 enum { kSeconds = 5, kAgainEvery = 12, kSpeedTries = 3 };
 
 static int fan_held = 0;                        // the owner's choice; 0: by temperature
+static int fan_quiet = kQuietMode | kQuietNotice;
 static int fan_heat = 0, fan_mode = 0, fan_rpm = -1;
 // Not SYSCTL_INT: with the kernel's own headers it marks the setting permanent, and sysctl_register_oid() panics on that.
 SYSCTL_DECL(_debug);
@@ -34,10 +40,11 @@ SYSCTL_DECL(_debug);
 	    (int)(CTLTYPE_INT | CTLFLAG_OID2 | CTLFLAG_LOCKED | CTLFLAG_KERN | (access)), &name, 0, "blade_" #name, sysctl_handle_int, "I", about, \
 	    SYSCTL_OID_VERSION, 0 }
 FAN_OID(fan_held, CTLFLAG_RW, "0 by temperature, 1-4 the controller's mode");
+FAN_OID(fan_quiet, CTLFLAG_RW, "under a closed lid: 1 battery mode, 2 display notice, 3 both, 0 neither");
 FAN_OID(fan_heat, CTLFLAG_RD, "processor, degrees C");
 FAN_OID(fan_mode, CTLFLAG_RD, "mode the controller says it is in");
 FAN_OID(fan_rpm, CTLFLAG_RD, "turns a minute, -1: it does not say");
-static struct sysctl_oid *const fan_oids[] = { &fan_held_oid, &fan_heat_oid, &fan_mode_oid, &fan_rpm_oid };
+static struct sysctl_oid *const fan_oids[] = { &fan_held_oid, &fan_quiet_oid, &fan_heat_oid, &fan_mode_oid, &fan_rpm_oid };
 
 class BladeFan : public IOService {
 	OSDeclareDefaultStructors(BladeFan)
@@ -46,7 +53,11 @@ class BladeFan : public IOService {
 	IOTimerEventSource *fTimer = nullptr;
 	FanPolicy fPolicy = { kFanNormal, 0, 0, 0, 0 };
 	uint32_t fSent = 0, fRound = 0, fFailed = 0, fSpeedMissed = 0;
-	bool fListed = false;
+	bool fListed = false, fQuiet = false, fToldOff = false, fStill = false;
+	bool fWasQuiet = false;
+	uint32_t fShut = 0, fTold = 0, fSecond = 0, fAgain = 0;
+	bool display(bool on);
+	void quiet(uint32_t heat);
 	void tick(IOTimerEventSource *);
 	bool put(uint32_t mode);
 	uint32_t get();
@@ -112,6 +123,9 @@ BladeFan::stop(IOService *provider)
 		fTimer->cancelTimeout();
 		fTimer->disable();
 		fLoop->removeEventSource(fTimer);   // waits for a question that is under way
+		if (fToldOff) {
+			fToldOff = !display(true);
+		}
 	}
 	if (fListed) {
 		for (struct sysctl_oid *o : fan_oids) {
@@ -153,12 +167,54 @@ BladeFan::get()
 	return r == kIOReturnSuccess && length == 8 ? room[0] : 0;
 }
 
+bool
+BladeFan::display(bool on)
+{
+	UInt8 room[32] = {};
+	UInt16 length = 0;
+	const IOReturn r = fHub->getResponse(kSystem, 1, 0, on ? kDisplayOn : kDisplayOff, nullptr, 0, room, sizeof(room), &length);
+	const bool good = r == kIOReturnSuccess && length == 1 && room[0] == 0;
+	if (fTold++ < 40) {
+		IOLog("blade-fan: display %s told, %s (%#x, %u, %u)\n", on ? "on" : "off", good ? "taken" : "NOT taken", r, length, room[0]);
+	}
+	return good;
+}
+
+// Every second: the lid's news must not wait. "On" is sent until it is taken, "off" only once for each closing.
+void
+BladeFan::quiet(uint32_t heat)
+{
+	int alone = 0;
+	size_t size = sizeof(alone);
+	const bool shut = sysctlbyname("debug.blade_dark_alone", &alone, &size, nullptr, 0) == 0 && alone == 2;
+
+	fShut = shut ? fShut + 1 : 0;
+	if (!shut) {
+		fStill = false;
+	}
+	const bool was = fQuiet;
+	fQuiet = fan_quiet != 0 && fanQuiet(fQuiet, shut, heat, fPolicy.smooth);
+	if (fToldOff && !(fQuiet && (fan_quiet & kQuietNotice))) {
+		fToldOff = !display(true) && ++fAgain < 10;     // ten times is enough for any lost answer
+	} else if (fQuiet && !was && (fan_quiet & kQuietNotice)) {
+		fAgain = 0;
+		fToldOff = true;                        // also if the answer was lost
+		(void)display(false);
+	}
+}
+
 void
 BladeFan::tick(IOTimerEventSource *)
 {
+	quiet(heatNow());
+	if (fSecond++ % kSeconds != 0 && fQuiet == fWasQuiet) {
+		fTimer->setTimeoutMS(1000);
+		return;
+	}
+	fWasQuiet = fQuiet;
 	const uint32_t heat = heatNow(), chosen = fanStep(fPolicy, heat);
 	const int held = fan_held;
-	const uint32_t want = held >= kFanNormal && held <= kFanMost ? (uint32_t)held : chosen;
+	const uint32_t want = held >= kFanNormal && held <= kFanMost ? (uint32_t)held : fQuiet && (fan_quiet & kQuietMode) ? (uint32_t)kFanSaver : chosen;
 	const bool look = fRound % kAgainEvery == 0;
 
 	fan_heat = (int)heat;
@@ -187,11 +243,15 @@ BladeFan::tick(IOTimerEventSource *)
 		if (fHub->getResponse(kFan, 1, 1, kFanSpeed, nullptr, 0, room, sizeof(room), &length) == kIOReturnSuccess && length == 2) {
 			fan_rpm = room[0] | room[1] << 8;
 			fSpeedMissed = 0;
+			if (fan_rpm == 0 && fShut && !fStill) {
+				fStill = true;
+				IOLog("blade-fan: the fan stands still, %u s after the lid, %u degrees\n", fShut, heat);
+			}
 		} else if (++fSpeedMissed == kSpeedTries) {
 			fan_rpm = -1;
 			IOLog("blade-fan: the controller does not tell the fan's speed\n");
 		}
 	}
 	fRound++;
-	fTimer->setTimeoutMS(kSeconds * 1000);
+	fTimer->setTimeoutMS(1000);
 }

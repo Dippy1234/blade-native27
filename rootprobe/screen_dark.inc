@@ -5,11 +5,13 @@
  */
 extern "C" unsigned int blade_dark_off;
 unsigned int blade_dark_off = 20;
+extern "C" unsigned int blade_lid_shut;
+unsigned int blade_lid_shut;                                    // the root domain (tools/root_mount.py)
 extern "C" bool blade_display_file(uint8_t *to, size_t size);   // cs4k.h
 extern "C" int blade_rest_dark(void);                           // idle_sysctl.c
 extern "C" void blade_apps_dark(void), blade_apps_lit(void);   // darwin27/dark_apps.inc: the moving screen saver pauses
 #include "dark_record.inc"
-enum : uint32_t { DARK_STEP = 5, DARK_FILE = 19760 };
+enum : uint32_t { DARK_SHUT = 5, DARK_STEP = 5, DARK_FILE = 19760 };
 struct blade_dark_state { uint32_t slept, seconds, pause, failed; bool file; };
 static blade_dark_state blade_dark_is;
 static blade_dark_record blade_dark_was;
@@ -28,7 +30,8 @@ blade_dark_step(blade_dark_state &s)
 		s.pause--;
 		return;
 	}
-	if (s.seconds < blade_dark_off || blade_deep_now || s.failed >= 3) {
+	// Under a closed lid nobody is about to touch a key: sooner.
+	if (s.seconds < (blade_lid_shut && blade_dark_off > DARK_SHUT ? (unsigned int)DARK_SHUT : blade_dark_off) || blade_deep_now || s.failed >= 3) {
 		return;
 	}
 	if (!s.file) {
@@ -52,6 +55,24 @@ blade_dark_step(blade_dark_state &s)
 	} else {
 		(void)blade_rest_dark();
 	}
+}
+
+// For the fan (battery/kext/BladeFan.cpp, debug.blade_dark_alone): 0: a screen is lit, or may be; 1: ours is dark and no outside one runs; 2: and the lid is closed.
+extern "C" unsigned int blade_dark_alone(void);
+extern "C" unsigned int
+blade_dark_alone(void)
+{
+	unsigned int is = 0;
+
+	if (!blade_bl_lock || !blade_gpu_chip.regs) {
+		return 0;
+	}
+	IOLockLock(blade_bl_lock);
+	if (blade_bl_dark && (blade_deep_now || !((blade_gpu_chip.read(0x71008) | blade_gpu_chip.read(0x72008) | blade_gpu_chip.read(0x73008)) >> 31))) {
+		is = blade_lid_shut ? 2 : 1;
+	}
+	IOLockUnlock(blade_bl_lock);
+	return is;
 }
 
 // Only while the screen is really off: with an outside monitor the owner may be looking at a film there.

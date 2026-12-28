@@ -86,6 +86,10 @@ int main() {
 	lit(); blade_bl_slept++; reg[0x72008] = 1u << 31; steps(8); CHECK(!blade_off.off && blade_dark_is.pause && !blade_dark_is.failed); reg[0x72008] = 0; steps(14); CHECK(blade_off.off && wishes == 3); blade_screen_deep_stop();      // an outside monitor: asked again later
 	lit(); blade_bl_slept++; blade_dark_off = 0; steps(100); CHECK(!blade_off.off); blade_dark_off = 20; reg[0x68180] = 1u << 31; steps(20); CHECK(blade_dark_is.failed == 3 && !blade_off.off && panel_on);       // not as expected: three times, then never
 	blade_dark_is = {}; lit(); blade_bl_slept++; steps(20); CHECK(!blade_off.off && blade_dark_is.failed == 3 && !blade_dark_is.file);                    // no file
+	// under a closed lid sooner, and what the fan is told
+	blade_dark_is = {}; blade_dark_is.file = true; lit(); blade_bl_slept++; blade_bl_dark = true; blade_lid_shut = 1; steps(1); CHECK(!blade_off.off && blade_dark_alone() == 2); steps(1); CHECK(blade_off.off && blade_dark_alone() == 2);
+	blade_screen_deep_stop(); blade_lid_shut = 0; CHECK(blade_dark_alone() == 1); reg[0x72008] = 1u << 31; CHECK(!blade_dark_alone()); reg[0x72008] = 0; blade_bl_dark = false; CHECK(!blade_dark_alone());
+	blade_bl_dark = true; blade_lid_shut = 1; blade_dark_off = 0; blade_bl_slept++; steps(9); CHECK(!blade_off.off); blade_dark_off = 20; blade_lid_shut = 0;
 	// the moving screen saver pauses only while the screen is really off
 	blade_deep_now = 0; blade_bl_dark = true; blade_dark_after(); CHECK(!paused); blade_deep_now = 7; blade_dark_after(); CHECK(paused); blade_bl_dark = false; blade_dark_after(); CHECK(!paused && !notes);
 	// the record: ten minutes at 6.6 W, a counter that runs over, C8 at 40 %; then two minutes and the end; less than a minute says nothing

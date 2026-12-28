@@ -692,7 +692,9 @@ DARWIN27_UNITS = {
         ('''IOReturn
 IOPMrootDomain::displayWranglerNotification(''','''#ifdef BLADE_SURFACE
 extern "C" void blade_screen_power(bool on);    // rootprobe/backlight.inc
-static bool blade_input_seen, blade_lid_closed;
+extern "C" unsigned int blade_lid_shut;         // the same, screen_dark.inc reads it
+#define blade_lid_closed blade_lid_shut
+static bool blade_input_seen;
 #endif
 IOReturn
 IOPMrootDomain::displayWranglerNotification(''')],

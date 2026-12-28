@@ -3361,3 +3361,11 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - The film decoder used 19 s of processor time in 58 minutes (before: 23 min in 19 min); WallpaperAerialsExtension 2.7 s. WindowServer goes from under 1 % to 9.5 % when the screen saver starts and stays there: next.
 - On the charger the dark laptop took about 6.6 W this noon (another measurement: display just off, soon after the start).
 - Seen earlier: lid open and at rest the controller itself turns the fan at 3000 at 42 degrees, mode 1.
+
+### Kernel zcjl28mx: silence soon after the lid closes (28 December; built, all checks passed, not started)
+- uuid 6B98E8D6-7D95-3168-A40E-D7AC038774EE. The owner wants the fan off within 15 s of closing the lid; on z7ki6r4l it took about 95 s.
+- BladeFan: lid closed and no screen lit (debug.blade_dark_alone 2): the notice "display off" (group 1, command 0x15, as Linux before a sleep) and the battery mode (2), within about 2 s; lid open or 55 degrees (75 at once): "display on" (0x16) and the normal rule. Begins only below 47 degrees. debug.blade_fan_quiet: 0 none, 1 mode, 2 notice, 3 both (now).
+- Deep rest after 5 dark seconds under a closed lid instead of 20.
+- NOT KNOWN: whether the controller stops the fan sooner for either; how keys and trackpad behave in the second after opening. The driver logs "the fan stands still, N s after the lid".
+- Credit: Linux surface_aggregator (controller.c, core.c), surface_platform_profile.c.
+- WindowServer in the dark: under 1 % until the screen saver starts, then about 9.5 %; cause not found.

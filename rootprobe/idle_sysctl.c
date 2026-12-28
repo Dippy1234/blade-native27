@@ -337,6 +337,14 @@ blade_rest_dark(void)
 {
 	return rest_ask(1 << 21 | 1 << 1 | TRY_WIFI);
 }
+extern unsigned int blade_dark_alone(void);
+static int
+blade_dark_alone_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	return sysctl_io_number(req, (int)blade_dark_alone(), sizeof(int), NULL, NULL);
+}
+SYSCTL_PROC(_debug, OID_AUTO, blade_dark_alone, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, blade_dark_alone_sysctl, "I", "0 lit, 1 dark, 2 dark under a closed lid");
 extern unsigned int blade_dark_off;
 SYSCTL_UINT(_debug, OID_AUTO, blade_dark_off, CTLFLAG_RW | CTLFLAG_LOCKED, &blade_dark_off, 0, "seconds until a dark screen is really off");
 static int
