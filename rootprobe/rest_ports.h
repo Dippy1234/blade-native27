@@ -4,11 +4,11 @@
 #pragma once
 #include <stdint.h>
 
-enum { PORTS_ALL = 4, PORTS_USB = 3 };
+enum { PORTS_ALL = 4, PORTS_USB = 3, PORTS_WORDS = 64 };
 struct rest_port { uint32_t place, number; };
 static const struct rest_port rest_ports[PORTS_ALL] = { {0x38000, 0x9a238086}, {0x39000, 0x9a258086}, {0x6a000, 0x9a1b8086}, {0x68000, 0x9a138086} };
 enum rest_port_says { PORT_LEFT = 0, PORT_RESTS = 1, PORT_BACK = 2, PORT_ABSENT = 3, PORT_BUSY = 4, PORT_FORGETS = 5, PORT_NO_STOP = 6, PORT_LOST = 7, PORT_REFUSED = 8 };
-struct rest_ports_state { uint32_t says[PORTS_ALL], power[PORTS_ALL], kept[PORTS_ALL][16], usb_config, usb_table[2]; };
+struct rest_ports_state { uint32_t says[PORTS_ALL], power[PORTS_ALL], given[PORTS_ALL], kept[PORTS_ALL][PORTS_WORDS], usb_config, usb_table[2]; };
 struct rest_ports_io {
 	uint32_t (*at)(uint32_t place, uint32_t offset);
 	void (*set)(uint32_t place, uint32_t offset, uint32_t value);
@@ -57,7 +57,8 @@ rest_ports_down(struct rest_ports_state *s, const struct rest_ports_io *io, uint
 		}
 		const uint32_t cap = rest_ports_cap(io, place, 1), link = i < 2 ? rest_ports_cap(io, place, 0x10) : 0;
 		const uint32_t power = cap ? io->at(place, cap + 4) : 0;
-		if (!cap || !(power & 8) || (power & 3)) {      // bit 3: it keeps its settings over the rest
+		// Bit 3: it keeps its settings over the rest. The two ports do not; with nothing behind them all of theirs are given back, as Linux does.
+		if (!cap || (i >= 2 && !(power & 8)) || (power & 3)) {
 			s->says[i] = PORT_FORGETS;
 			continue;
 		}
@@ -90,7 +91,7 @@ rest_ports_down(struct rest_ports_state *s, const struct rest_ports_io *io, uint
 				continue;
 			}
 		}
-		for (uint32_t k = 0; k < 16; k++) {
+		for (uint32_t k = 0; k < PORTS_WORDS; k++) {
 			s->kept[i][k] = io->at(place, k * 4);
 		}
 		s->power[i] = power;
@@ -102,6 +103,11 @@ rest_ports_down(struct rest_ports_state *s, const struct rest_ports_io *io, uint
 			r[(r[0] & 0xff) / 4] |= 1;
 		}
 	}
+}
+static inline int
+power_keeps(const struct rest_ports_state *s, uint32_t i)
+{
+	return s->power[i] >> 3 & 1;
 }
 static inline void
 rest_ports_up(struct rest_ports_state *s, const struct rest_ports_io *io)
@@ -130,11 +136,16 @@ rest_ports_up(struct rest_ports_state *s, const struct rest_ports_io *io)
 		if (io->at(place, 0) != rest_ports[i].number || !cap || (io->at(place, cap + 4) & 3)) {
 			continue;
 		}
-		for (uint32_t k = 15; k >= 1; k--) {        // addresses before the switch (word 1); its upper half is status, cleared by writing ones
-			const uint32_t want = k == 1 ? s->kept[i][1] & 0xffff : s->kept[i][k];
-			if (k != 2 && k != 3 && k != 7 && (k == 1 ? io->at(place, 4) & 0xffff : io->at(place, k * 4)) != want) {
-				io->set(place, k * 4, want);
+		// Addresses before the switch (word 1). Status is cleared by writing ones: 0 there (word 1, 7 and the port's own device, link, slot and root status).
+		const uint32_t link = i < 2 ? rest_ports_cap(io, place, 0x10) / 4 : 0;
+		s->given[i] = 0;
+		for (uint32_t k = (power_keeps(s, i) ? 16 : PORTS_WORDS) - 1; k >= 1; k--) {
+			const uint32_t half = k == 1 || k == 7 || (link && (k == link + 2 || k == link + 4 || k == link + 6 || k == link + 12)) ? 0xffff : 0xffffffff;
+			if (k == 2 || k == 3 || k == cap / 4 + 1 || (link && k == link + 8) || !((io->at(place, k * 4) ^ s->kept[i][k]) & half)) {
+				continue;
 			}
+			io->set(place, k * 4, s->kept[i][k] & half);
+			s->given[i]++;
 		}
 		if (i == PORTS_USB) {
 			volatile uint32_t *const r = io->usb();

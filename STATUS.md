@@ -3397,3 +3397,13 @@ The refresh time told to macOS when turned works (30 to 60 before). The count ha
 - uuid 85DAFA48-E043-3A62-B0A5-CC822D888E0A. rootprobe/rest_ports.h: into D3hot and back, only when nothing is plugged in and the part keeps its settings; the USB controller is stopped before and compared after. By hand only: debug.blade_rest_try bits 26 and 27; debug.blade_rest_ports tells what happened, with the processor's limits for C8 to C10.
 - Test: tools/sleep_ports.sh (sudo, about 80 s dark). Risk: USB-C sockets deaf until a restart. Only tried on a pretend chip (tests/rest_ports.c).
 - 28 December's changes were published up to 921d99a with the owner's yes.
+
+### zplp2_jm ran: the USB-C part rests and comes back, nothing saved yet (28 December)
+- tools/sleep_ports.sh, 602 s after the start, battery, 36 degrees: 5.8 W in all three parts, C8 13 to 14 % C9 11 to 12 %, C10 0. Thunderbolt controller and USB controller: went to rest and came back; screen back in 106 ms, seen by the owner.
+- The two Thunderbolt ports were left awake: they forget their settings (No_Soft_Reset 0). So the trial was not complete. Next: they rest too and get their settings back. No limits (IRTL) set by the firmware for C8 to C10.
+- C9 can only come from processors that all asked for C10 (our levels are C8 and C10): something else on the chip refuses it.
+- Graphics 1.1 to 1.4 W in short dark tests, 0.0 W in the 78 minutes under the lid: not understood; the test now shows how long the graphics part is asleep.
+- Same boot, after the test: a USB stick shows up on TXHC, the USB controller that had rested (owner, ioreg).
+
+### Kernel wv_cj7ea: the two Thunderbolt ports rest too (28 December; built, all checks passed, not started)
+- uuid CA322F9F-FA45-389E-933F-69557D4B14D5. Their first 256 bytes of settings are given back after the rest; debug.blade_rest_ports counts how many words. Test as before: tools/sleep_ports.sh, now with the graphics part's sleep in each part. By hand only.

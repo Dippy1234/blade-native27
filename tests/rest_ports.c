@@ -36,10 +36,14 @@ int main(void)
 	rest_ports_down(&s, &io, 15); CHECK(s.says[3] == PORT_RESTS); rest_ports_up(&s, &io); CHECK(s.says[3] == PORT_BACK);     // and again
 	fresh(&s); usb[32 + 0x100 + 8] = 1; space[0][40] = 1u << 29; space[1][42] = 1u << 22; rest_ports_down(&s, &io, 15);     // plugged in: left alone
 	CHECK(s.says[0] == PORT_BUSY && s.says[1] == PORT_BUSY && s.says[2] == PORT_RESTS && s.says[3] == PORT_BUSY && (usb[32] & 1));
-	fresh(&s); space[3][33] = 0; space[2][0] = 0xffffffff; rest_ports_down(&s, &io, 15); CHECK(s.says[3] == PORT_FORGETS && s.says[2] == PORT_ABSENT && (usb[32] & 1));
+	fresh(&s); space[3][33] = 0; space[2][0] = 0xffffffff; space[0][33] = 0; rest_ports_down(&s, &io, 15); CHECK(s.says[0] == PORT_RESTS && s.says[3] == PORT_FORGETS && s.says[2] == PORT_ABSENT && (usb[32] & 1));
 	fresh(&s); usb[32] = 0; usb[33] = 1; rest_ports_down(&s, &io, 8); CHECK(s.says[3] == PORT_NO_STOP && !orders);
 	fresh(&s); stuck = 1; rest_ports_down(&s, &io, 8); CHECK(s.says[3] == PORT_REFUSED && (usb[32] & 1));
 	fresh(&s); rest_ports_down(&s, &io, 15); forgets = 1; rest_ports_up(&s, &io);       // power was cut: settings given back, the USB controller is honestly lost
 	CHECK(s.says[0] == PORT_BACK && space[0][4] == 0x1000 && (space[0][1] & 0xffff) == 6 && s.says[3] == PORT_LOST && space[3][4] == 0x4000);
+	fresh(&s); space[0][33] = 0x100; space[0][38] = 0x00100027; space[0][42] = 0x00401028; space[0][42] &= ~(1u << 22); space[0][40] = 0x10110040; space[0][7] = 0x200030f0; space[0][60] = 0xabc;    // a port that forgets
+	rest_ports_down(&s, &io, 1); CHECK(s.says[0] == PORT_RESTS);
+	space[0][38] = 0; space[0][42] = 0x00080000; space[0][40] = 0x10110000; space[0][7] = 0; space[0][60] = 0; space[0][4] = 0; space[0][1] = 0x100000; rest_ports_up(&s, &io);
+	CHECK(s.says[0] == PORT_BACK && space[0][38] == 0x27 && space[0][42] == 0x1028 && space[0][40] == 0x40 && space[0][7] == 0x30f0 && space[0][60] == 0xabc && space[0][4] == 0x1000 && (space[0][1] & 0xffff) == 6 && s.given[0] == 7);
 	puts("right"); return 0;
 }

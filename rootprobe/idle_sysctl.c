@@ -410,7 +410,7 @@ blade_rest_ports_sysctl SYSCTL_HANDLER_ARGS
 {
 #pragma unused(arg1, arg2, oidp)
 	static const uint32_t which[4] = { 0x633, 0x634, 0x635, 0xe2 };
-	uint32_t out[PORTS_ALL * 2 + 4];
+	uint32_t out[PORTS_ALL * 3 + 4];
 
 	if (!kauth_cred_issuser(kauth_cred_get()) || req->newptr) {
 		return EPERM;
@@ -418,6 +418,7 @@ blade_rest_ports_sysctl SYSCTL_HANDLER_ARGS
 	for (int i = 0; i < PORTS_ALL; i++) {
 		out[i] = rest_ports_were[i];
 		out[PORTS_ALL + i] = rest_ports_are.says[i];
+		out[PORTS_ALL * 2 + 4 + i] = rest_ports_are.given[i];
 	}
 	for (int i = 0; i < 4; i++) {
 		uint64_t v = 0;
